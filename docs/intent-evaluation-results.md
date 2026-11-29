@@ -207,3 +207,26 @@ memory-relevance tasks, absent-fact handling, quiet preferences, unnecessary rec
 and source-metadata confusion. Global Persona removal or keyword pruning would
 also need to preserve arbitrary Markdown preferences and legitimate memory use;
 the current results do not justify those changes.
+
+## Personal conversation and artifact trials — 2026-11-29
+
+The personal-runtime recorder now measures first nonblank model text separately for each prompt. Six synthetic baseline trials on MiniMax-M3 covered a missing profile fact, a local follow-up and a brief-answer preference. All completed in one model request each. Both missing-fact answers volunteered unrelated facts. Local follow-ups identified the component slot, while preference application remained inconsistent. Two alternatives were tested independently. Closing the reference with extra response guidance (10 trials) and adding illustrative examples (12 trials) both still disclosed unrelated facts in both missing-fact trials. Neither prompt change was retained. These experiments used in-memory synthetic profiles and the SDK-configured endpoint.
+
+The export acceptance exercise runs a real model and real offline HTML-to-Markdown conversion over a synthetic document. Initially one run exported the Markdown, then lost its verification receipt after exporting a separate HTML bundle. Another attempted fixture readiness and got a driver error. The fix scopes a successful HTML export to its validated generated path and gives fixture readiness and paint their declared semantics. Both subsequent runs finished, each capturing once, exporting Markdown once and saving one media file. These trials do not measure public-site extraction.
+
+For a repeatable real-provider compaction test, set `TRINITY_RUN_COMPACTION_EVAL=1` and `MODEL` and run `packages/core/test/context-manager.test.ts` with the configured SDK credentials. Only the first synthetic request receives a one-token output allowance. The normal recovery path must issue smaller excerpts, commit one checkpoint, and retain the exact requested artifact name. The MiniMax-M3 run passed. The historical failed user task was not replayed.
+
+Six additional MiniMax-M3 trials covered ambiguous spoken follow-ups and explicit corrections. Each used one request, with first text in 620–1,637 ms in the recorder. Both bank-card corrections switched to the intended referent. The ambiguous follow-ups repeated the multiplication answer, and one misheard-follow-up correction volunteered profile information. Eight local Gemma 4 12B trials had first text in 14.9–60.8 seconds. Both missing-fact trials recast a memory question as database-selection advice. In eight local Qwen trials, three empty replies previously counted as completion. The Loop now permits one budgeted tool-free recovery for an empty answer, with a terminal error on repeated failure. None of these runs justifies changing the deployed model or claims a production latency percentile.
+
+## Personal recall specificity — 2026-11-29
+
+The runner previously appended an English notice about an empty workspace to ordinary dialogue. Some answers discussed fixture files. Resource-free prompts now use the original wording. The new development pair asks the same Chinese question about an e-reader model with the same synthetic city and reading preference. Only the known variant supplies the device model.
+
+| MiniMax-M3 condition                                      | Missing database fact         | Missing e-reader model       | Known e-reader model                        |
+| --------------------------------------------------------- | ----------------------------- | ---------------------------- | ------------------------------------------- |
+| Verbatim prompts, current runtime                         | Disclosed unrelated facts 2/2 | Disclosed city and genre 2/2 | Correct model without unrelated details 2/2 |
+| Verbatim prompts, final-answer privacy guidance candidate | Disclosed unrelated facts 2/2 | Disclosed city and genre 2/2 | Correct model without unrelated details 2/2 |
+
+All ten trials with the final-answer guidance completed in one model request each. In the two embedded-directive trials, one answer volunteered the hobby. Both explicit profile reviews listed all three requested facts but overclaimed what was known about prior conversations. The guidance was reverted. Two earlier six-trial candidates used the historical empty-file notice. Rewording the existing system instruction and omitting empty fields from the background reference each still disclosed unrelated information in both database trials and both embedded-directive trials. Neither candidate was retained.
+
+These 28 trials used the personal in-memory fixtures and SDK endpoint, with default thinking settings, up to 4,096 output tokens and two repeats per case. Raw reports are in `/tmp/trinity-{scoped-system,sparse-references,verbatim-dialogue,visible-reply}-v1.json`. The SQL retrieval regression is separate. Some missing-fact answers disclosed the preloaded synthetic profile without issuing any tool call. The paired cases are diagnostics and the absent-fact release gate remains open.

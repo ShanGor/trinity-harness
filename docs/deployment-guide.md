@@ -417,3 +417,7 @@ loopback TLS forwarder; configure a lasting HTTPS endpoint and exact operator-or
 policy before a real deployment. Do not weaken endpoint checks or copy live credentials
 to a disposable evaluation database. The runner now checks database identity and
 emptiness before migration, then rechecks before seeding.
+
+### Personal Work outcomes and notifications
+
+Apply migrations 0029 and 0030 and roll compatible Web, API, agent-worker and control-worker images together. Deploy compatible readers before new writers. Older clients reject the additional task states and nullable schedule IDs, and older event readers may reject the empty-answer recovery kind. Before enabling closed-app delivery, configure the four WEB_PUSH values documented in .env.example on the API and workers. The owner enrolls the device and explicitly opts into personal Work and scheduled task notifications in Calendar preferences. Updates retains the execution and opens its original session. A missing push configuration leaves in-app access available. Validate the device with the browser closed and with quiet hours active.

@@ -94,3 +94,8 @@ it('retains the baseline if discovery fails or changes, and propagates cancellat
   expect((await f.context.select(meta, randomUUID(), 'Tea')).injectedFacts).toBeUndefined();
   await expect(f.context.select(meta, randomUUID(), 'Tea', AbortSignal.abort())).rejects.toThrow();
 });
+it('keeps a substring in an unrelated word out of automatic context', async () => {
+  const f = fixture([fact('The user teaches physics', 1), fact('Prefers black tea', 2)]);
+  const receipt = await f.context.select(meta, randomUUID(), 'tea');
+  expect(receipt.injectedFacts?.map((item) => item.text)).toEqual(['Prefers black tea']);
+});

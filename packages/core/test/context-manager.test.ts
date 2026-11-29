@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { LLMRequest, SessionEvent } from '@trinity-harness/contracts';
 
 import {
+  AiSdkGateway,
   ContextManager,
   exchangeGroups,
   MemorySessionStore,
@@ -424,7 +425,7 @@ describe('checkpoint safety and bounded summarization', () => {
     const llm = new FakeLLM(
       ...Array.from(
         { length: 20 },
-        () => () => textChunks('Requirements, evidence and next action retained.'),
+        () => () => textChunks('Requirements and evidence retained. '.repeat(40)),
       ),
     );
     const manager = new ContextManager({
@@ -439,7 +440,7 @@ describe('checkpoint safety and bounded summarization', () => {
     expect((await manager.compact('s')).compacted).toBe(true);
     expect(llm.requests.length).toBeGreaterThan(1);
     for (const request of llm.requests) {
-      expect(request.messages[0]!.content.length).toBeLessThan(6500);
+      expect(request.messages[0]!.content.length).toBeLessThan(5800);
       expect(request.maxOutputTokens).toBe(256);
     }
     const projected = toModelMessages(await store.load('s'));
@@ -508,3 +509,40 @@ it('uses per-request deployment windows/output without changing another session 
   );
   expect((await manager.compact('bootstrap-deployment')).compacted).toBe(false);
 });
+
+it.skipIf(process.env['TRINITY_RUN_COMPACTION_EVAL'] !== '1')(
+  'recovers an output-limited excerpt through the configured model and retains the requested artifact',
+  async () => {
+    const model = process.env['MODEL'];
+    if (!model) throw new Error('Set MODEL for the compaction evaluation');
+    const gateway = new AiSdkGateway();
+    const store = new MemorySessionStore();
+    await store.append('synthetic', [
+      user('Prepare a report named OrchardReview.md. Keep this exact file name in the summary.'),
+      assistant('Inspected orchard records. '.repeat(80)),
+    ]);
+    let requests = 0;
+    const manager = new ContextManager({
+      store,
+      model,
+      maxTokens: 64,
+      keepTokens: 0,
+      outputTokens: 4096,
+      windowTokens: 32768,
+      llm: {
+        stream: (request) =>
+          gateway.stream({
+            ...request,
+            maxOutputTokens: ++requests === 1 ? 1 : request.maxOutputTokens,
+          }),
+      },
+    });
+    const result = await manager.compact('synthetic', { signal: AbortSignal.timeout(120000) });
+    expect(requests).toBeGreaterThan(1);
+    expect(result.summary).toContain('OrchardReview.md');
+    expect(
+      (await store.load('synthetic')).filter((e) => e.type === 'compaction/summary'),
+    ).toHaveLength(1);
+  },
+  130000,
+);

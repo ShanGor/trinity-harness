@@ -35,14 +35,26 @@ export class EvolutionPersonalContext implements PersonalContextPort {
       signal?.throwIfAborted();
       if ((await this.memory.contextRevision(owner)) !== revision)
         throw new Error('Memory changed during selection');
-      const score = (fact: MemoryFact): number =>
-        terms.filter((term) => fact.text.toLocaleLowerCase().includes(term)).length;
-      const ranked = [...matches.values()]
-        .filter((fact) => fact.validTo === null && score(fact) > 0)
+      const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+      const scored = [...matches.values()]
+        .filter((fact) => fact.validTo === null)
+        .map((fact) => {
+          const words = new Set(
+            [...segmenter.segment(fact.text.toLowerCase())]
+              .filter((part) => part.isWordLike)
+              .map((part) => part.segment),
+          );
+          return { fact, score: terms.filter((term) => words.has(term)).length };
+        });
+      const ranked = scored
+        .filter(({ score }) => score > 0)
         .sort(
           (a, b) =>
-            score(b) - score(a) || b.revision - a.revision || a.factId.localeCompare(b.factId),
-        );
+            b.score - a.score ||
+            b.fact.revision - a.fact.revision ||
+            a.fact.factId.localeCompare(b.fact.factId),
+        )
+        .map(({ fact }) => fact);
       const injectedFacts: MemoryFact[] = [];
       for (const fact of ranked) {
         if (injectedFacts.length >= 5) break;

@@ -50,6 +50,8 @@ beforeAll(async () => {
     'assistant_schedules',
     'schedule_occurrences',
     'users',
+    'personal_calendar_preferences',
+    'personal_work_updates',
     'sessions',
     'session_events',
     'conversation_episodes',

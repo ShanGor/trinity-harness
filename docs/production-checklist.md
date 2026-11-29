@@ -4,6 +4,15 @@
 > Walk top to bottom before declaring a release ready; record evidence
 > (command output / screenshot) next to each item.
 
+## Returning to personal Work (2026-11-29)
+
+- [x] Apply additive migrations 0029 and 0030 locally and exercise terminal reconciliation, quiet-hour deferral and duplicate ticks with an isolated PostgreSQL schema.
+- [x] Exercise a real MiniMax-M3 output-limit recovery using synthetic input and verify the exact requested filename in the committed checkpoint.
+- [x] Exercise Markdown export with the configured model against the synthetic document driver and inspect saved Markdown/media from both trials.
+- [ ] Roll matching application images and exercise an authenticated Main → Work handoff, a late answer, a fresh approval and artifact retrieval after a service restart.
+- [ ] Enroll an owner device with its own notification permission and verify closed-app delivery and return to Updates. Real device delivery requires operator VAPID configuration.
+- [ ] Accept profile relevance, correction handling and response length on held-out real-model conversations. The November 29 prompt alternatives failed the missing-fact case and were discarded.
+
 ## Compaction output-limit recovery (2026-11-27)
 
 - [x] Deterministic regressions cover smaller-excerpt recovery, complete source
@@ -14,9 +23,7 @@
       server/worker source hashes passed. Packaged in-memory recovery smoke passed
       without external calls. No active application turns preceded rollout; the
       old API required the script's forced-stop fallback after 60 seconds.
-- [ ] Verify MiniMax-M3 can finish a real compaction after output-limit recovery.
-      Preserve the historical failed turn;
-      deterministic tests do not establish real-model recovery or task completion.
+- [x] MiniMax-M3 finished compaction after a forced output limit on synthetic input and preserved the required filename (November 29). The historical failed turn remains intact.
 
 ## Memory Evolution (locally enabled 2026-11-24; broader acceptance open)
 

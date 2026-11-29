@@ -92,6 +92,14 @@ export function ScheduledTasks({
   useEffect(() => {
     void load();
   }, [load]);
+  const acknowledge = async (id: string): Promise<void> => {
+    try {
+      await client.acknowledgeNotification(id);
+      await load();
+    } catch {
+      setError('Could not mark this update as read. Refresh and try again.');
+    }
+  };
   const change = async (schedule: ScheduleRecord): Promise<void> => {
     try {
       await client.setScheduleEnabled(schedule, !schedule.enabled);
@@ -105,6 +113,38 @@ export function ScheduledTasks({
   return (
     <section className="scheduled-page" aria-labelledby="scheduled-title">
       <CalendarUpdates client={client} />
+      {available && inbox.some((item) => item.scheduleId === null) && (
+        <>
+          <Typography.Title level={2}>Work updates</Typography.Title>
+          <List
+            dataSource={inbox.filter((item) => item.scheduleId === null)}
+            renderItem={(item) => {
+              const status = item.status;
+              return (
+                <List.Item
+                  actions={[
+                    <Button
+                      key="open"
+                      onClick={() => {
+                        void acknowledge(item.id);
+                        if (item.sessionId) onOpen(item.sessionId);
+                      }}
+                    >
+                      {status === 'needs_input'
+                        ? 'Answer in task'
+                        : status === 'needs_approval'
+                          ? 'Review approval'
+                          : 'Open task'}
+                    </Button>,
+                  ]}
+                >
+                  <List.Item.Meta title={item.title} description={status.replaceAll('_', ' ')} />
+                </List.Item>
+              );
+            }}
+          />
+        </>
+      )}
       <Typography.Title id="scheduled-title" level={2}>
         Scheduled tasks
       </Typography.Title>
@@ -253,45 +293,55 @@ export function ScheduledTasks({
             stay here when opened and do not appear in Recent sessions.
           </Typography.Paragraph>
           <List
-            dataSource={inbox}
+            dataSource={inbox.filter((item) => item.scheduleId !== null)}
             locale={{
               emptyText:
                 'No scheduled runs recorded yet. Completed digests and memory results will appear here.',
             }}
-            renderItem={(item) => (
-              <List.Item
-                actions={[
-                  ...(item.sessionId
-                    ? [
-                        <Button
-                          key="open"
-                          onClick={() => {
-                            void client.acknowledgeNotification(item.id).then(load);
-                            onOpen(item.sessionId!);
-                          }}
-                        >
-                          View run
-                        </Button>,
-                      ]
-                    : []),
-                  ...(!item.readAt
-                    ? [
-                        <Button
-                          key="read"
-                          onClick={() => void client.acknowledgeNotification(item.id).then(load)}
-                        >
-                          Mark read
-                        </Button>,
-                      ]
-                    : []),
-                ]}
-              >
-                <List.Item.Meta
-                  title={`${item.readAt ? '' : '● '}${item.title}`}
-                  description={`${item.status} · ${item.reason === 'expired' ? 'Older catch-up dates expired (seven-day limit)' : item.reason === 'access_revoked' ? 'Source Work session closed or access changed; schedule stopped' : (item.reason ?? '')} · ${new Date(item.at).toLocaleString()}${item.attempts ? ` · Attempt ${item.attempts}` : ''}${item.retryAt ? ` · Retry after ${new Date(item.retryAt).toLocaleString()}` : ''}`}
-                />
-              </List.Item>
-            )}
+            renderItem={(item) => {
+              const taskState = sessions.find(
+                (session) => session.sessionId === item.sessionId,
+              )?.taskState;
+              const displayStatus =
+                item.status === 'needs_input'
+                  ? 'Waiting for your answer'
+                  : item.status === 'partial'
+                    ? 'Partial result'
+                    : item.status;
+              return (
+                <List.Item
+                  actions={[
+                    ...(item.sessionId
+                      ? [
+                          <Button
+                            key="open"
+                            onClick={() => {
+                              void acknowledge(item.id);
+                              onOpen(item.sessionId!);
+                            }}
+                          >
+                            {item.status === 'needs_input' && taskState === 'needs_input'
+                              ? 'Answer in task'
+                              : 'View run'}
+                          </Button>,
+                        ]
+                      : []),
+                    ...(!item.readAt
+                      ? [
+                          <Button key="read" onClick={() => void acknowledge(item.id)}>
+                            Mark read
+                          </Button>,
+                        ]
+                      : []),
+                  ]}
+                >
+                  <List.Item.Meta
+                    title={`${item.readAt ? '' : '● '}${item.title}`}
+                    description={`${displayStatus} · ${item.reason === 'expired' ? 'Older catch-up dates expired (seven-day limit)' : item.reason === 'access_revoked' ? 'Source Work session closed or access changed; schedule stopped' : (item.reason ?? '')} · ${new Date(item.at).toLocaleString()}${item.attempts ? ` · Attempt ${item.attempts}` : ''}${item.retryAt ? ` · Retry after ${new Date(item.retryAt).toLocaleString()}` : ''}`}
+                  />
+                </List.Item>
+              );
+            }}
           />
         </>
       )}

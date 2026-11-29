@@ -360,6 +360,26 @@ describe('CoreAgentLoop', () => {
     expect((await store.load('s1')).at(-1)).toMatchObject({ type: 'turn/end', reason: 'aborted' });
   });
 
+  it('recovers a reasoning-only finish once without offering tools or committing an empty answer', async () => {
+    const llm = new FakeLLM(
+      () => [...reasoningChunks('private'), { kind: 'finish', reason: 'stop' }],
+      (req) => {
+        expect(req.tools).toEqual([]);
+        return textChunks('Here is the answer.');
+      },
+    );
+    const { loop, store } = makeLoop(llm);
+    expect(await loop.run('s', 'Question', new CollectingSink())).toMatchObject({
+      reason: 'completed',
+      steps: 2,
+    });
+    const history = await store.load('s');
+    expect(
+      history.filter((e) => e.type === 'message/assistant' && e.phase === 'final'),
+    ).toHaveLength(1);
+    expect(history.find((e) => e.type === 'task/recovery')).toMatchObject({ kind: 'empty-answer' });
+  });
+
   it('persists reasoning for audit but excludes it from a completed turn context', async () => {
     const llm = new FakeLLM(
       () => [...reasoningChunks('Let me think. '), ...textChunks('answer: 4')],

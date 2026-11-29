@@ -184,6 +184,25 @@ export const personalCalendarReminders = pgTable(
   ],
 );
 
+export const personalWorkUpdates = pgTable(
+  'personal_work_updates',
+  {
+    sessionId: uuid('session_id').primaryKey(),
+    noticeId: uuid('notice_id').notNull().unique(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    status: text('status').notNull(),
+    at: timestamp('at', { withTimezone: true, mode: 'string' }).notNull(),
+    readAt: timestamp('read_at', { withTimezone: true, mode: 'string' }),
+    pushAfter: timestamp('push_after', { withTimezone: true, mode: 'string' }),
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (t) => [
+    index('work_updates_owner').on(t.tenantId, t.userId, t.at),
+    index('work_updates_push_due').on(t.pushAfter),
+  ],
+);
+
 export const scheduleOccurrences = pgTable(
   'schedule_occurrences',
   {
@@ -199,11 +218,14 @@ export const scheduleOccurrences = pgTable(
     status: text('status').notNull(),
     reason: text('reason').notNull(),
     attempts: bigint('attempts', { mode: 'number' }).notNull().default(0),
+    taskPushAfter: timestamp('task_push_after', { withTimezone: true, mode: 'string' }),
+    taskPushAttempts: integer('task_push_attempts').notNull().default(0),
     retryAt: timestamp('retry_at', { withTimezone: true, mode: 'string' }),
     readAt: timestamp('read_at', { withTimezone: true, mode: 'string' }),
   },
   (t) => [
     uniqueIndex('schedule_occurrence_unique').on(t.scheduleId, t.revision, t.scheduledAt),
+    index('schedule_task_push_due').on(t.taskPushAfter),
     index('schedule_inbox_owner').on(t.tenantId, t.userId, t.scheduledAt),
   ],
 );

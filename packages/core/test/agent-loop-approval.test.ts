@@ -158,6 +158,102 @@ describe('CoreAgentLoop permission gate (M3)', () => {
     expect(sinkEvents.some((e) => e.type === 'approval-resolved')).toBe(true);
   });
 
+  it('reports timeout as an unexecuted action requiring fresh approval', async () => {
+    const { store, run } = setup({
+      policy: ASK_BASH,
+      approvals: {
+        requests: [],
+        replyWith: (req) => ({
+          approvalId: req.approvalId,
+          outcome: 'rejected',
+          decidedBy: 'timeout',
+        }),
+      },
+    });
+    await run('later');
+    expect((await store.load('later')).find((e) => e.type === 'tool/result')).toMatchObject({
+      isError: true,
+      value: { code: 'APPROVAL_EXPIRED', effect: 'none' },
+    });
+  });
+
+  it('reopens a timed-out Work with fresh approval on a later turn', async () => {
+    const store = new MemorySessionStore(),
+      sessionId = crypto.randomUUID();
+    await store.append(sessionId, [
+      {
+        type: 'session/created',
+        eventId: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        kind: 'work',
+        workspaceUri: '/ws',
+        sessionRole: 'task',
+      },
+    ]);
+    const tools = new CoreToolRegistry(new FakeSandbox());
+    tools.register(writeFileTool);
+    const policy: PermissionPolicy = {
+      onAsk: 'ask',
+      tools: { write_file: 'ask' },
+      allowWorkspaceInternalBash: false,
+    };
+    const ids: string[] = [];
+    const run = async (llm: FakeLLM, allow: boolean) => {
+      const loop = new CoreAgentLoop({
+        llm,
+        store,
+        tools,
+        workspaceRoot: '/ws',
+        model: 'fake/model',
+        approvals: {
+          request: async (req) => {
+            ids.push(req.approvalId);
+            return {
+              approvalId: req.approvalId,
+              outcome: allow ? 'allowed' : 'rejected',
+              decidedBy: allow ? 'owner' : 'timeout',
+            };
+          },
+        },
+      });
+      return loop.run(
+        sessionId,
+        allow ? 'Continue the pending save.' : 'Save the file.',
+        { emit: () => undefined },
+        { policy },
+      );
+    };
+    const write = () =>
+      toolCallThenFinish('first', 'write_file', { path: 'report.txt', content: 'report' });
+    await run(
+      new FakeLLM(write, (req) => {
+        expect(req.tools).toEqual([]);
+        return textChunks('Please return when ready to approve the save.');
+      }),
+      false,
+    );
+    const first = await store.load(sessionId);
+    expect(first.find((e) => e.type === 'task/outcome')).toMatchObject({
+      outcome: 'needs-clarification',
+    });
+    expect(first.find((e) => e.type === 'tool/result')).toMatchObject({
+      isError: true,
+      value: { effect: 'none' },
+    });
+    await run(
+      new FakeLLM(
+        () => toolCallThenFinish('later', 'write_file', { path: 'report.txt', content: 'report' }),
+        () => textChunks('Saved.'),
+      ),
+      true,
+    );
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(
+      (await store.load(sessionId)).find((e) => e.type === 'tool/result' && e.callId === 'later'),
+    ).toMatchObject({ isError: false });
+  });
+
   it('rejected approval: tool never runs, model gets an isError result', async () => {
     const requests: ApprovalRequest[] = [];
     const { store, run } = setup({

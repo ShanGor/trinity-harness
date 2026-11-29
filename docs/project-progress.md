@@ -5,6 +5,18 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Personal recall specificity — 2026-11-29
+
+PostgreSQL lexical history searches with no searchable terms now return an empty page. A search for a literal underscore in a column name also stays scoped to that spelling. Fact and playbook searches escape PostgreSQL pattern characters. The personal evaluation runner now submits resource-free dialogue verbatim and records the submitted prompt. Paired synthetic trials identified disclosure on missing facts even without a recall call. The PostgreSQL fix is verified locally and awaits rollout. [Trial results](intent-evaluation-results.md#personal-recall-specificity--2026-11-29)
+
+### Personal Work, conversation and delivery — 2026-11-29
+
+- Personal Work persists owner-scoped approval, clarification, partial and terminal updates. The owner can answer in the original task. Expired approval ends the current Work turn without replaying effects and a later attempt requires current authorization. Scheduled history retains the original prompt outcome across follow-ups. Closed-app delivery uses a separate consent setting, quiet hours and retryable database rows.
+- Personal context and tool-schema construction reuse stable inputs. Archival fact ranking uses whole words. A reasoning-only reply gets one bounded recovery opportunity before failure. A real-provider forced truncation recovered its artifact name, and two real-model export runs each delivered Markdown with one image from a synthetic browser document.
+- Applied additive migrations 0029 and 0030 to the configured local PostgreSQL. Application rollout, an enrolled physical notification device and a durable approved embedding endpoint remain deployment gates. Short-turn relevance and missing-profile-fact behavior still fail live-model examples. See [trial results](intent-evaluation-results.md) and [rollout instructions](deployment-guide.md).
+
+Verification on this checkout: 2,023 tests passed and 78 skipped in the default suite. Lint, workspace typechecks and the web production build passed. A Chromium fixture opened the original Work from the task list. Physical-device push and deployed authenticated handoff still require acceptance.
+
 ### Compaction output-limit recovery — 2026-11-27
 
 Main's latest failed turn ended at 03:06:53 UTC after 48 completed tool calls.

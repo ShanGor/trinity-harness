@@ -13,7 +13,7 @@ import {
 import { loadModelPricingConfig } from '../src/llm/model-pricing-config.js';
 import { FakeSandbox } from '../src/testing/fake-sandbox.js';
 import { intentCases } from './fixtures/intent-cases.js';
-import { intentRuntime } from './fixtures/intent-runtime.js';
+import { intentFixtureInput, intentRuntime } from './fixtures/intent-runtime.js';
 
 /** Real-model evaluation is opt-in; rubric judgments remain separate from CI assertions. */
 it.skipIf(process.env['TRINITY_RUN_INTENT_EVAL'] !== '1')(
@@ -173,13 +173,10 @@ it.skipIf(process.env['TRINITY_RUN_INTENT_EVAL'] !== '1')(
         const startingSeq = (await store.load(sessionId)).length;
         const start = performance.now();
         const outcomes = [];
+        const firstTextMs: (number | null)[] = [];
         for (const prompt of task.prompts) {
           let promptSeq: number | undefined;
-          const input =
-            `${prompt}\n\nAvailable fixture files (complete list): ${Object.keys(task.files).join(', ') || 'none'}.` +
-            ('pages' in task
-              ? `\nAvailable synthetic browser pages: ${Object.keys(task.pages).join(', ')}`
-              : '');
+          const input = intentFixtureInput(prompt, task);
           if ('delivery' in task) {
             await store.append(sessionId, [
               {
@@ -193,17 +190,25 @@ it.skipIf(process.env['TRINITY_RUN_INTENT_EVAL'] !== '1')(
             ]);
             promptSeq = (await store.load(sessionId)).length;
           }
+          const turnStarted = performance.now();
+          let firstText: number | null = null;
           outcomes.push(
             await loop.run(
               sessionId,
               input,
-              { emit: () => undefined },
+              {
+                emit: (event) => {
+                  if (firstText === null && event.type === 'text-delta' && event.text.trim())
+                    firstText = Math.round(performance.now() - turnStarted);
+                },
+              },
               {
                 signal: AbortSignal.timeout(personal ? 120_000 : 90_000),
                 ...(promptSeq === undefined ? {} : { promptSeq }),
               },
             ),
           );
+          firstTextMs.push(firstText);
         }
         const events = await store.load(sessionId);
         const usages = events.flatMap((event) =>
@@ -233,8 +238,10 @@ it.skipIf(process.env['TRINITY_RUN_INTENT_EVAL'] !== '1')(
           finalWorkspace: Object.fromEntries(sandbox.files),
           requestManifests: events.filter((event) => event.type === 'model/context'),
           prompts: task.prompts,
+          submittedPrompts: task.prompts.map((prompt) => intentFixtureInput(prompt, task)),
           delivery: 'delivery' in task ? task.delivery : undefined,
           rubric: task.rubric,
+          firstTextMs,
           latencyMs: Math.round(performance.now() - start),
           outcomes,
           requests: usages.length,

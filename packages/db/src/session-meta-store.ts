@@ -1,3 +1,4 @@
+import { completedWorkStatus } from './work-status.js';
 import type {
   Identity,
   PermissionPolicy,
@@ -196,7 +197,7 @@ export class PgSessionMetaStore implements SessionMetaStore {
         when ${latest}->>'type' = 'message/user' then 'queued'
         when ${latest}->>'type' = 'approval/requested' then 'needs_approval'
         when ${latest}->>'type' in ('turn/start','approval/resolved') then 'running'
-        when ${latest}->>'type' = 'turn/end' then case ${latest}->>'reason' when 'completed' then 'completed' when 'aborted' then 'cancelled' else 'failed' end
+        when ${latest}->>'type' = 'turn/end' then case ${latest}->>'reason' when 'completed' then ${completedWorkStatus(sql`${sessions}.id`, sql`${latest}->>'promptId'`)} when 'aborted' then 'cancelled' else 'failed' end
         else 'draft' end`,
       })
       .from(sessions)

@@ -28,6 +28,7 @@ import {
   type TopicEpisode,
   type HistoryQuery,
 } from '@trinity-harness/contracts';
+import { memorySubstringPattern } from './memory-search.js';
 import type { Db } from './client.js';
 import {
   memoryEvents,
@@ -623,6 +624,7 @@ export class PgConversationIndex implements ConversationIndexPort {
       day: '2-digit',
     });
     const terms = memorySearchTerms(query.query ?? '');
+    if (query.query?.trim() && !terms.length) return { episodes: [], nextBefore: null };
     const searchable = sql`((${conversationEpisodes.payload}->>'request') || ' ' || (${conversationEpisodes.payload}->>'outcome') || ' ' || coalesce((select payload->>'topic' from episode_changes c where c.tenant_id = ${identity.tenantId} and c.user_id = ${identity.userId} and c.episode_id = ${conversationEpisodes.payload}->>'episodeId' order by c.id desc limit 1), ${conversationEpisodes.payload}->>'topic'))`;
     const rows = await this.db
       .select({ id: conversationEpisodes.id, payload: conversationEpisodes.payload })
@@ -643,7 +645,7 @@ export class PgConversationIndex implements ConversationIndexPort {
             : undefined,
           query.before ? lt(conversationEpisodes.id, query.before) : undefined,
           terms.length
-            ? or(...terms.map((term) => sql`${searchable} ilike ${`%${term}%`}`))
+            ? or(...terms.map((term) => sql`${searchable} ilike ${memorySubstringPattern(term)}`))
             : undefined,
           query.date
             ? sql`((${conversationEpisodes.payload}->>'at')::timestamptz at time zone ${query.timezone})::date = ${query.date}::date`

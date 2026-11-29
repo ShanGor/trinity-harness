@@ -346,6 +346,9 @@ describe.skipIf(!url)('memory evolution PostgreSQL + pgvector acceptance', () =>
     expect(merged.text).toBe('Prefers  tea.');
     expect(await new PgMemoryEvolutionStore(db, now).merge(f.owner, f.command)).toEqual(merged);
     expect(await evolution.activeFacts(f.owner, { limit: 10 })).toEqual([merged]);
+    for (const query of ['%', '_', '\\']) {
+      expect(await evolution.activeFacts(f.owner, { limit: 10, query })).toEqual([]);
+    }
     const history = await evolution.history(f.owner, { limit: 10 });
     expect(history.facts.filter((fact) => fact.invalidatedBy === merged.factId)).toHaveLength(2);
     expect(await evolution.contextRevision(f.owner)).toBe(3);
@@ -681,6 +684,7 @@ describe.skipIf(!url)('memory evolution PostgreSQL + pgvector acceptance', () =>
     expect(await evolution.list(f.owner, { limit: 10 })).toMatchObject([
       { taskType: 'Preparing tea', referenceOnly: true },
     ]);
+    expect(await evolution.list(f.owner, { limit: 10, query: '%' })).toEqual([]);
     await index.revise(f.owner, f.source.sourceEpisodeId, { excluded: true });
     expect(await evolution.list(f.owner, { limit: 10 })).toEqual([]);
   });

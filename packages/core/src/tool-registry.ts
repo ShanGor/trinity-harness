@@ -27,6 +27,11 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 export class CoreToolRegistry implements ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition>();
 
+  private readonly parameterSchemas = new WeakMap<
+    ToolDefinition['parameters'],
+    Record<string, unknown>
+  >();
+
   constructor(private readonly sandbox: SandboxPort) {}
 
   register(def: ToolDefinition): Disposable {
@@ -46,20 +51,25 @@ export class CoreToolRegistry implements ToolRegistry {
 
   schemas(): ToolSchema[] {
     return [...this.tools.values()].map((def) => {
-      const parameters = z.toJSONSchema(def.parameters, { io: 'input' });
-      const branches = parameters.oneOf ?? parameters.anyOf;
-      // Object unions already require object inputs. Some compatible providers
-      // additionally require that type at the root; retain every branch constraint.
-      if (
-        parameters.type === undefined &&
-        branches?.length &&
-        branches.every((branch) => branch.type === 'object')
-      )
-        parameters.type = 'object';
+      let parameters = this.parameterSchemas.get(def.parameters);
+      if (!parameters) {
+        const generated = z.toJSONSchema(def.parameters, { io: 'input' });
+        const branches = generated.oneOf ?? generated.anyOf;
+        // Object unions already require object inputs. Some compatible providers
+        // additionally require that type at the root; retain every branch constraint.
+        if (
+          generated.type === undefined &&
+          branches?.length &&
+          branches.every((branch) => branch.type === 'object')
+        )
+          generated.type = 'object';
+        parameters = generated as Record<string, unknown>;
+        this.parameterSchemas.set(def.parameters, parameters);
+      }
       return {
         name: def.name,
         description: def.description,
-        parameters: parameters as Record<string, unknown>,
+        parameters: structuredClone(parameters),
       };
     });
   }

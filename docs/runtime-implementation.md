@@ -19,6 +19,8 @@
 
 `running` 在当前环境 API 中只表示 systemd 确认 VMM 进程运行，**不表示 guest、Agent 工具、浏览器或安全隔离已就绪**。
 
+个人 Work 的审批到期会结束当前轮，保留未执行的动作与待答状态。用户可从 Updates 回到原任务继续；新一轮重新检查权限，必要时发起新的审批。定时执行的历史结果按原 prompt 保存。
+
 Cold-start guest requests wait up to 60 seconds for the environment to leave
 `starting` before dispatch. The worker publishes a normal assistant progress hint:
 “I’m getting your PC ready. This may take a moment…” Startup failures and deadline

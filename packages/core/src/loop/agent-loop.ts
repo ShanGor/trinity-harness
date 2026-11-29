@@ -69,6 +69,52 @@ const DEFAULT_MAX_PARALLEL_TOOLS = 4;
 /** M4 spill default: tool results above 50 KB go to the BlobStore (§7). */
 const DEFAULT_SPILL_THRESHOLD_BYTES = 50_000;
 
+function currentTaskOutcome(
+  events: readonly SessionEvent[],
+  prompt: Extract<SessionEvent, { type: 'message/user' }>,
+): Extract<SessionEvent, { type: 'task/outcome' }> | undefined {
+  const promptId = prompt.eventId;
+  const index = events.findLastIndex(
+    (event) => event.type === 'task/outcome' && event.promptId === promptId,
+  );
+  const outcome = events[index];
+  if (outcome?.type !== 'task/outcome') return undefined;
+  const plan = events.findLast(
+    (event) => event.type === 'task/plan' && event.promptId === promptId,
+  );
+  const later = events.slice(index + 1);
+  if (
+    outcome.planId !== plan?.eventId ||
+    later.some((e) => e.type === 'steering/applied' && e.promptId === promptId) ||
+    hasTaskEffects([prompt, ...later], promptId)
+  )
+    return undefined;
+  return outcome;
+}
+
+function expiredWorkApproval(
+  events: readonly SessionEvent[],
+  promptSeq: number,
+): string | undefined {
+  const turn = events.slice(promptSeq);
+  const after = turn.findLastIndex((event) => event.type === 'steering/applied');
+  const result = turn
+    .slice(after + 1)
+    .findLast(
+      (event) =>
+        event.type === 'approval/resolved' &&
+        event.outcome === 'rejected' &&
+        event.decidedBy === 'timeout',
+    );
+  if (result?.type !== 'approval/resolved') return undefined;
+  const request = turn.find(
+    (event) => event.type === 'approval/requested' && event.approvalId === result.approvalId,
+  );
+  return request?.type === 'approval/requested' && request.toolName !== 'prompt'
+    ? request.toolName
+    : undefined;
+}
+
 export interface AgentLoopOptions {
   personalContext?: PersonalContextPort | undefined;
   /** Opt-in stable dialogue segments; legacy selection remains the rollout fallback. */
@@ -269,7 +315,8 @@ export class CoreAgentLoop implements AgentLoop {
             )
           : null;
       const promptSeq = runOpts?.promptSeq ?? appendedUser!.from;
-      const committedPrompt = (await store.load(sessionId))[promptSeq - 1]!;
+      const committedHistory = await store.load(sessionId);
+      const committedPrompt = committedHistory[promptSeq - 1]!;
       const promptId = committedPrompt.eventId;
       ctx.userPromptId = promptId;
       ctx.personalCalendarAllowed = !!this.opts.sessionMetas && !actor?.startsWith('subagent:');
@@ -285,7 +332,7 @@ export class CoreAgentLoop implements AgentLoop {
         ctx.personalMemoryChanged = (before, after, archival): void => {
           personalMemoryChange = { before, after, archival };
         };
-      const previousStart = (await store.load(sessionId)).findLast(
+      const previousStart = committedHistory.findLast(
         (event) => event.type === 'turn/start' && event.promptId === promptId,
       );
       const executionVersion =
@@ -296,10 +343,9 @@ export class CoreAgentLoop implements AgentLoop {
         .filter((block) => block.kind === 'text')
         .map((block) => block.text)
         .join('\n');
-      const attachmentHistory = await store.load(sessionId);
       for (const block of committedPrompt.content) {
         if (block.kind !== 'file' || block.mimeType !== 'text/plain') continue;
-        const source = attachmentHistory.find(
+        const source = committedHistory.find(
           (event) =>
             event.type === 'session/attachment' &&
             event.uri === block.uri &&
@@ -685,7 +731,7 @@ export class CoreAgentLoop implements AgentLoop {
         })();
       };
       const recover = async (
-        kind: 'retry' | 'overflow' | 'length' | 'interrupted' | 'verification',
+        kind: Extract<SessionEvent, { type: 'task/recovery' }>['kind'],
         advice: string,
         limit: number,
         failure?: unknown,
@@ -884,7 +930,7 @@ export class CoreAgentLoop implements AgentLoop {
           appendOpts,
           signal,
         );
-        if (outcome === 'rejected') {
+        if (outcome !== 'allowed') {
           await store.remove?.(sessionId, promptSeq);
           reason = 'error';
           detail = 'prompt rejected by permission policy';
@@ -1146,12 +1192,26 @@ export class CoreAgentLoop implements AgentLoop {
             planned &&
             verification.status !== 'verified' &&
             (steps >= stepLimit - 2 || budgetConcluding);
-          const conclusionReason =
-            steps === stepLimit
-              ? `step limit (${stepLimit}) reached`
-              : budgetFinalizing || (budgetConcluding && !verifying)
-                ? 'Task request/tool/token/cost budget reached'
-                : undefined;
+          const lastDirection = history.findLast(
+            (e) =>
+              (e.type === 'task/recovery' || e.type === 'steering/applied') &&
+              e.promptId === promptId,
+          );
+          const waitingApproval =
+            creation?.type === 'session/created' &&
+            creation.kind === 'work' &&
+            executionVersion === 2
+              ? expiredWorkApproval(history, promptSeq)
+              : undefined;
+          const conclusionReason = waitingApproval
+            ? `Approval for ${waitingApproval} expired before execution. Work is waiting for the user. Explain what was completed and what is waiting, and ask them to reply here when ready to review a fresh approval`
+            : lastDirection?.type === 'task/recovery' && lastDirection.kind === 'empty-answer'
+              ? 'The model finished without user-visible text'
+              : steps === stepLimit
+                ? `step limit (${stepLimit}) reached`
+                : budgetFinalizing || (budgetConcluding && !verifying)
+                  ? 'Task request/tool/token/cost budget reached'
+                  : undefined;
           const concluding = conclusionReason !== undefined;
           lane = concluding ? 'final' : verifying ? 'verification' : 'work';
           const conclusion = concluding
@@ -1462,8 +1522,18 @@ export class CoreAgentLoop implements AgentLoop {
                       event.type === 'tool/call' &&
                       !['task', 'skill', 'recall', 'persona'].includes(event.name),
                   ));
-          const assessment = taskVerification(await store.load(sessionId), promptId);
-          const rejectedCompletion = needsVerification && assessment.status !== 'verified';
+          const evaluated = await store.load(sessionId);
+          const assessment = taskVerification(evaluated, promptId);
+          const outcome =
+            executionVersion === 2 ? currentTaskOutcome(evaluated, committedPrompt) : undefined;
+          const pendingAnswer =
+            outcome?.outcome === 'needs-clarification' &&
+            outcome.unresolved.some((question) => question.trim());
+          const rejectedCompletion =
+            needsVerification &&
+            assessment.status !== 'verified' &&
+            !pendingAnswer &&
+            !waitingApproval;
           let repairCompletion = false;
           if (rejectedCompletion) {
             if (executionVersion === 2) {
@@ -1543,6 +1613,20 @@ export class CoreAgentLoop implements AgentLoop {
               .join('');
             text = prefix + text;
           }
+          if (!toolCalls.length && !truncated && !text.trim() && !repairCompletion) {
+            if (
+              !concluding &&
+              (await recover(
+                'empty-answer',
+                'Provide a visible answer to the current request using the recorded context. Do not repeat tool actions.',
+                1,
+              ))
+            )
+              continue;
+            reason = 'error';
+            detail = 'The model finished without a visible answer.';
+            break;
+          }
           if (text.length > 0 || reasoningText.length > 0) {
             const phase =
               toolCalls.length === 0 && !truncated && !repairCompletion
@@ -1561,24 +1645,28 @@ export class CoreAgentLoop implements AgentLoop {
             const completionEvents: SessionEvent[] = [];
             if (phase === 'final' && reason === 'completed' && executionVersion === 2) {
               const current = await store.load(sessionId);
-              const plan = current.findLast(
-                (event) => event.type === 'task/plan' && event.promptId === promptId,
-              );
-              const outcomeIndex = current.findLastIndex(
-                (event) => event.type === 'task/outcome' && event.promptId === promptId,
-              );
-              const outcome = current[outcomeIndex];
+              let outcome = currentTaskOutcome(current, committedPrompt);
+              if (waitingApproval) {
+                const plan = current.findLast(
+                  (e) => e.type === 'task/plan' && e.promptId === promptId,
+                );
+                outcome = {
+                  ...meta(),
+                  type: 'task/outcome',
+                  promptId,
+                  outcome: 'needs-clarification',
+                  unresolved: [`Fresh approval required for ${waitingApproval}`],
+                  ...(plan ? { planId: plan.eventId } : {}),
+                };
+                completionEvents.push(outcome);
+              }
               completionEvents.push({
                 ...meta(),
                 type: 'task/completion',
                 promptId,
                 checksStatus: taskVerification(current, promptId).status,
                 executionReason: reason,
-                ...(outcome?.type === 'task/outcome' &&
-                outcome.planId === plan?.eventId &&
-                !hasTaskEffects([committedPrompt, ...current.slice(outcomeIndex + 1)], promptId)
-                  ? { outcomeId: outcome.eventId }
-                  : {}),
+                ...(outcome ? { outcomeId: outcome.eventId } : {}),
               });
             }
             const finalRange = await store
@@ -1695,6 +1783,7 @@ export class CoreAgentLoop implements AgentLoop {
 
           let browserFailed = false;
           let browserCalls = 0;
+          let approvalExpired = false;
           for (const wave of waves) {
             throwIfAborted();
             await store.append(
@@ -1723,6 +1812,17 @@ export class CoreAgentLoop implements AgentLoop {
             const executable: ToolCall[] = [];
             const toolBudgetAllowed = (await taskBudget?.reserveTools(wave.length)) ?? true;
             for (const call of wave) {
+              if (approvalExpired) {
+                presolved.set(call.id, {
+                  isError: true,
+                  value: {
+                    code: 'APPROVAL_EXPIRED',
+                    effect: 'none',
+                    message: 'Work is waiting for the owner. This operation was not executed.',
+                  },
+                });
+                continue;
+              }
               if (!toolBudgetAllowed) {
                 presolved.set(call.id, {
                   isError: true,
@@ -1859,9 +1959,22 @@ export class CoreAgentLoop implements AgentLoop {
                   appendOpts,
                   signal,
                 );
-                if (outcome === 'rejected') {
+                if (outcome !== 'allowed') {
+                  approvalExpired =
+                    outcome === 'expired' &&
+                    creation?.type === 'session/created' &&
+                    creation.kind === 'work' &&
+                    executionVersion === 2;
                   presolved.set(call.id, {
-                    value: { message: `tool '${call.name}' was rejected by the user` },
+                    value:
+                      outcome === 'expired'
+                        ? {
+                            code: 'APPROVAL_EXPIRED',
+                            effect: 'none',
+                            message:
+                              'The approval timed out before execution. If this action is still required, assess needs-clarification and ask the user to return to this task. A later request requires fresh preflight and approval.',
+                          }
+                        : { message: `tool '${call.name}' was rejected by the user` },
                     isError: true,
                   });
                 } else {
@@ -2060,17 +2173,8 @@ export class CoreAgentLoop implements AgentLoop {
       }
       if (executionVersion === 2) {
         const events = await store.load(sessionId);
-        const plan = events.findLast(
-          (event) => event.type === 'task/plan' && event.promptId === promptId,
-        );
         const assessment = taskVerification(events, promptId);
-        const outcomeIndex = events.findLastIndex(
-          (event) => event.type === 'task/outcome' && event.promptId === promptId,
-        );
-        const outcome = events[outcomeIndex];
-        const effectAfter =
-          outcomeIndex < 0 ||
-          hasTaskEffects([committedPrompt, ...events.slice(outcomeIndex + 1)], promptId);
+        const outcome = currentTaskOutcome(events, committedPrompt);
         await store.append(
           sessionId,
           [
@@ -2080,11 +2184,7 @@ export class CoreAgentLoop implements AgentLoop {
               promptId,
               checksStatus: assessment.status,
               executionReason: reason,
-              ...(outcome?.type === 'task/outcome' &&
-              outcome.planId === plan?.eventId &&
-              !effectAfter
-                ? { outcomeId: outcome.eventId }
-                : {}),
+              ...(outcome ? { outcomeId: outcome.eventId } : {}),
             },
           ],
           appendOpts,
@@ -2227,7 +2327,7 @@ export class CoreAgentLoop implements AgentLoop {
     sink: EventSink,
     appendOpts: { actor?: string } | undefined,
     signal: AbortSignal | undefined,
-  ): Promise<'allowed' | 'rejected'> {
+  ): Promise<'allowed' | 'rejected' | 'expired'> {
     // Prompt gates also pass through here; generated scheduled prompts can be long.
     argsPreview = preview(argsPreview, 1999);
     const requester = this.opts.approvals;
@@ -2332,7 +2432,7 @@ export class CoreAgentLoop implements AgentLoop {
       'trinity.tool': call.name,
       'trinity.approval_outcome': outcome,
     });
-    return outcome;
+    return outcome === 'rejected' && decidedBy === 'timeout' ? 'expired' : outcome;
   }
 
   /**

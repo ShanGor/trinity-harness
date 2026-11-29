@@ -47,6 +47,8 @@ beforeAll(async () => {
   for (const table of [
     'attachment_contents',
     'attachment_ingestions',
+    'personal_calendar_preferences',
+    'personal_work_updates',
     'sessions',
     'session_events',
     'users',

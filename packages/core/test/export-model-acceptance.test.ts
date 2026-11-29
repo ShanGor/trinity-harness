@@ -195,8 +195,9 @@ it.skipIf(process.env['TRINITY_RUN_EXPORT_EVAL'] !== '1')(
           accessibility: async () => '导出测试报告',
           act: unsupported,
           pointAllowed: unsupported,
-          readiness: unsupported,
-          paint: unsupported,
+          readiness: async (_binding, text) =>
+            '导出测试报告'.includes(text) ? 'ready' : 'timed_out',
+          paint: async () => 'ready',
           screenshot: unsupported,
         };
         const tools = new CoreToolRegistry(sandbox);

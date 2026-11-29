@@ -59,6 +59,7 @@ export function createCalendarPush(config: {
       subscription: CalendarPushSubscription,
       reminderId: string,
       signal?: AbortSignal,
+      kind?: 'task',
     ): Promise<'sent' | 'expired' | 'failed'> {
       signal?.throwIfAborted();
       if (!calendarPushEndpointAllowed(subscription.endpoint, origins)) return 'expired';
@@ -67,7 +68,7 @@ export function createCalendarPush(config: {
         // Fixed payload excludes calendar titles, source messages and account identifiers.
         const details = webpush.generateRequestDetails(
           subscription,
-          JSON.stringify({ tag: reminderId }),
+          JSON.stringify({ tag: reminderId, kind }),
           {
             vapidDetails: { subject, publicKey, privateKey },
             TTL: 900,

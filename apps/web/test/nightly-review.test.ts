@@ -154,6 +154,82 @@ it('opens executions from Run history independently of the schedule controls', a
   );
   expect(onOpen).toHaveBeenCalledWith('run-session');
 });
+it('opens the original personal Work from a pending approval update', async () => {
+  const onOpen = vi.fn();
+  vi.mocked(client.getInbox).mockResolvedValue({
+    available: true,
+    items: [
+      {
+        id: 'approval',
+        scheduleId: null,
+        title: 'Trip report',
+        status: 'needs_approval',
+        sessionId: 'personal-work',
+        at: '2026-11-15T19:00:00Z',
+        readAt: null,
+      },
+    ],
+  });
+  const ack = vi.spyOn(client, 'acknowledgeNotification').mockResolvedValue(undefined);
+  await act(async () =>
+    root.render(createElement(ScheduledTasks, { client, sessions: [], onOpen })),
+  );
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((b) => b.textContent === 'Review approval')!
+      .click(),
+  );
+  expect(ack).toHaveBeenCalledWith('approval');
+  expect(onOpen).toHaveBeenCalledWith('personal-work');
+});
+
+it('opens a durable clarification in the original Work when notification acknowledgement fails', async () => {
+  const onOpen = vi.fn();
+  vi.mocked(client.getInbox).mockResolvedValue({
+    available: true,
+    items: [
+      {
+        id: 'occurrence',
+        scheduleId: 'schedule',
+        title: 'Completed nightly consolidation',
+        status: 'needs_input',
+        sessionId: 'run-session',
+        at: '2026-11-15T19:00:00Z',
+        readAt: null,
+      },
+    ],
+  });
+  vi.spyOn(client, 'acknowledgeNotification').mockRejectedValue(new Error('offline'));
+  await act(async () =>
+    root.render(
+      createElement(ScheduledTasks, {
+        client,
+        sessions: [
+          {
+            sessionId: 'run-session',
+            userId: 'owner',
+            title: 'Report',
+            kind: 'work',
+            scope: 'personal',
+            createdAt: '2026-11-15T19:00:00Z',
+            workspaceUri: null,
+            taskState: 'needs_input',
+          },
+        ],
+        onOpen,
+      }),
+    ),
+  );
+  expect(container.textContent).toContain('Run history');
+  expect(container.textContent).toContain('Waiting for your answer');
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((b) => b.textContent === 'Answer in task')!
+      .click(),
+  );
+  expect(onOpen).toHaveBeenCalledWith('run-session');
+  expect(container.textContent).toContain('Could not mark this update as read');
+});
 
 it('explains a revoked source and prepares a replacement without resuming the broken schedule', async () => {
   const create = vi.spyOn(client, 'createSchedule').mockResolvedValue(undefined);

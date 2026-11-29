@@ -1,4 +1,8 @@
-import { effectScopeSchema, browserMarkdownExportSchema } from '@trinity-harness/contracts';
+import {
+  effectScopeSchema,
+  browserDocumentResultSchema,
+  browserMarkdownExportSchema,
+} from '@trinity-harness/contracts';
 import type {
   SessionEvent,
   TaskEvidence,
@@ -132,16 +136,28 @@ export function recordedEffect(
   const args = call.args as { operation?: unknown; captureId?: unknown } | null;
   if (
     call.name === 'browser' &&
-    args?.operation === 'export_markdown' &&
+    (args?.operation === 'export_markdown' || args?.operation === 'export_capture') &&
     result &&
     !result.isError &&
     base?.kind === 'mutation' &&
     base.scope === 'workspace' &&
     base.evidence === 'observation'
   ) {
-    const receipt = browserMarkdownExportSchema.safeParse(result.value);
-    if (receipt.success && receipt.data.captureId === args.captureId)
-      return { ...base, resourcePaths: [receipt.data.bundlePath] };
+    if (args.operation === 'export_capture') {
+      const receipt = browserDocumentResultSchema.safeParse(result.value);
+      if (
+        receipt.success &&
+        receipt.data.operation === 'export_capture' &&
+        receipt.data.callId === call.callId &&
+        receipt.data.captureId === args.captureId &&
+        receipt.data.path
+      )
+        return { ...base, resourcePaths: [receipt.data.path] };
+    } else {
+      const receipt = browserMarkdownExportSchema.safeParse(result.value);
+      if (receipt.success && receipt.data.captureId === args.captureId)
+        return { ...base, resourcePaths: [receipt.data.bundlePath] };
+    }
   }
   if (base) return base;
   if (readTools.has(call.name) || call.name === 'recall') {

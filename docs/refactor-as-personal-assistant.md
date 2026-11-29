@@ -552,6 +552,10 @@ Additions no longer suppress unrelated old history; destructive edits retain a c
 
 Design §21.9 supersedes the earlier no-digest/browser-only timezone notes: optional Nightly memory review runs through existing schedules and delivers topic-grouped daily digests and source-backed memory proposals in Updates. Review outputs do not enter ordinary recall indexing and cannot write Persona; acceptance uses Memory settings. Account timezone persistence and loaded-page topic filters/counts are implemented. This is a review workflow, not automatic background Persona rewriting. Semantic classifier/embedding services and broad memory-quality evaluation remain undelivered.
 
+### Returning to unfinished Work (2026-11-29)
+
+Open Tasks → Needs you → Answer in task to answer a recorded clarification. The question and previous work remain in that conversation across visits. A successful turn may also report a partial deliverable. Scheduled run history links to the original execution. Enroll a device in Calendar preferences, select **Notify me when Work needs me or a task finishes**, and save to receive generic task notifications. Open Updates to review personal Work awaiting approval, clarifications, partial outcomes and scheduled executions. Calendar reminder enrollment alone keeps the previous notification scope.
+
 ## 14. Roles and web-managed LLM configuration (2026-11-17 requirements)
 
 Implementation and rollout details are in the [operations runbook](llm-configuration-operations.md); source verification and production acceptance are tracked separately in [project progress](project-progress.md) and the [release checklist](production-checklist.md).

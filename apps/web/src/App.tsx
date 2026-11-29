@@ -243,7 +243,9 @@ export default function App() {
     staged: [] as (AttachmentView & { name: string })[],
   });
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('calendar') === '1') setPage('calendar');
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('updates') === '1') setPage('scheduled');
+    else if (params.get('calendar') === '1') setPage('calendar');
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [speechSettingsOpen, setSpeechSettingsOpen] = useState(false);
@@ -1563,7 +1565,9 @@ export default function App() {
               {sessions.filter(
                 (entry) =>
                   entry.kind === 'work' &&
-                  ['queued', 'running', 'needs_approval'].includes(entry.taskState ?? ''),
+                  ['queued', 'running', 'needs_approval', 'needs_input'].includes(
+                    entry.taskState ?? '',
+                  ),
               ).length || ''}
             </Button>
             <Button

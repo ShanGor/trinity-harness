@@ -1127,6 +1127,15 @@ export function PersonalCalendar({
             <Button disabled={!snapshot?.pushAvailable} onClick={() => void push()}>
               Enable notifications on this device
             </Button>
+            <Checkbox
+              disabled={!preferences.pushEnabled}
+              checked={!!preferences.taskUpdatesEnabled}
+              onChange={(e) =>
+                setPreferences({ ...preferences, taskUpdatesEnabled: e.target.checked })
+              }
+            >
+              Notify me when Work needs me or a task finishes
+            </Checkbox>
             {preferences.pushEnabled && (
               <Button
                 onClick={() =>
@@ -1140,6 +1149,7 @@ export function PersonalCalendar({
                           ? {
                               ...draft,
                               pushEnabled: false,
+                              taskUpdatesEnabled: false,
                               revision: refreshed.preferences.revision,
                             }
                           : refreshed.preferences,

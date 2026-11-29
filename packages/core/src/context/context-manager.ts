@@ -307,7 +307,13 @@ export class ContextManager {
     let reductions = 0;
     while (offset < transcript.length) {
       signal?.throwIfAborted();
-      const excerpt = transcript.slice(offset, offset + chunkCapacity);
+      // The prior checkpoint also occupies the next summarizer input window.
+      const available = capacity - summary.length;
+      if (available < 1)
+        throw new Error(
+          'CONTEXT_COMPACTION_FAILED: prior checkpoint fills the summarizer input window; original history retained',
+        );
+      const excerpt = transcript.slice(offset, offset + Math.min(chunkCapacity, available));
       const request: LLMRequest = {
         model: this.opts.model,
         system,

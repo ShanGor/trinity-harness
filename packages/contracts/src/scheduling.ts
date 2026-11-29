@@ -73,9 +73,18 @@ export const scheduleListSchema = z.object({
 });
 export const inboxItemSchema = z.object({
   id: z.uuid(),
-  scheduleId: z.uuid(),
+  scheduleId: z.uuid().nullable(),
   title: z.string().max(200),
-  status: z.enum(['queued', 'completed', 'failed', 'cancelled', 'skipped']),
+  status: z.enum([
+    'queued',
+    'completed',
+    'failed',
+    'cancelled',
+    'skipped',
+    'needs_approval',
+    'needs_input',
+    'partial',
+  ]),
   reason: z.enum(['due', 'missed', 'overlap', 'access_revoked', 'outcome', 'expired']).optional(),
   attempts: z.number().int().nonnegative().optional(),
   retryAt: z.iso.datetime().nullable().optional(),

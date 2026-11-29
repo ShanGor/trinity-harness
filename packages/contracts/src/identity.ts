@@ -67,7 +67,17 @@ export const sessionMetaSchema = z.object({
   /** Unused schedule source workspace, derived from owned schedules and session events. */
   automationWorkspace: z.boolean().optional(),
   taskState: z
-    .enum(['draft', 'queued', 'running', 'needs_approval', 'completed', 'failed', 'cancelled'])
+    .enum([
+      'draft',
+      'queued',
+      'running',
+      'needs_approval',
+      'needs_input',
+      'partial',
+      'completed',
+      'failed',
+      'cancelled',
+    ])
     .optional(),
   originSessionId: z.uuid().optional(),
   /**

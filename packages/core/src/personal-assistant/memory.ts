@@ -301,8 +301,8 @@ export class PersonalContext implements PersonalContextPort {
     let remaining = Math.max(0, Math.min(64_000, dialogueCharacters));
     const capacity = remaining;
     let dialogueOmitted = false;
-    if (this.store) {
-      const events = await this.store.load(meta.id);
+    const events = await this.store?.load(meta.id);
+    if (events) {
       const removed = removedPromptIds(events);
       const current = events.findIndex((event) => event.eventId === promptId);
       const { finals } = turnMessageProjection(events);
@@ -432,8 +432,7 @@ export class PersonalContext implements PersonalContextPort {
         });
       }
     }
-    if (segmentConfiguration && this.store) {
-      const events = await this.store.load(meta.id);
+    if (segmentConfiguration && events) {
       const previous = events.findLast(
         (event) => event.type === 'memory/selection' && event.receipt.segment,
       );
@@ -456,8 +455,7 @@ export class PersonalContext implements PersonalContextPort {
     // locally so a follow-up can resume the objective, without replaying tools,
     // progress, old recall receipts or historical checkpoints.
     const interruptedTurns: NonNullable<RecallReceipt['interruptedTurns']> = [];
-    if (this.store) {
-      const events = await this.store.load(meta.id);
+    if (events) {
       const removed = removedPromptIds(events);
       const current = events.findIndex(
         (event) => event.type === 'message/user' && event.eventId === promptId,

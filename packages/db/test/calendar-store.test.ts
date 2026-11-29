@@ -11,6 +11,7 @@ import {
 } from '../src/index.js';
 import {
   calendarDefinitionSchema,
+  parsePermissionPolicy,
   calendarToolParametersSchema,
   defaultCalendarPreferences,
   type CalendarSave,
@@ -77,6 +78,7 @@ beforeAll(async () => {
     'assistant_schedules',
     'schedule_occurrences',
     'users',
+    'personal_work_updates',
     'sessions',
     'session_events',
   ])
@@ -358,6 +360,189 @@ describe.skipIf(!reachable)('durable personal calendar', () => {
       at,
     );
     expect(cancelled.status).toBe('cancelled');
+  });
+  it('delivers opted-in task results once after quiet hours through the original run inbox', async () => {
+    const delivered: string[] = [];
+    const pushed = new PgCalendarStore(db, {
+      publicKey: 'test',
+      send: async (_subscription, id, _signal, kind) => {
+        if (kind === 'task') delivered.push(id);
+        return 'sent';
+      },
+    });
+    const subscribe = {
+      endpoint: 'https://fcm.googleapis.com/test',
+      keys: { p256dh: 'a'.repeat(87), auth: 'a'.repeat(22) },
+    };
+    await pushed.subscribe(owner, subscribe);
+    await pushed.preferences(owner, {
+      ...(await pushed.snapshot(owner)).preferences,
+      pushEnabled: true,
+      taskUpdatesEnabled: true,
+      timezone: 'UTC',
+      quietHours: { startHour: 0, endHour: 1 },
+    });
+    const runId = randomUUID(),
+      promptId = randomUUID(),
+      occurrenceId = randomUUID(),
+      scheduleId = randomUUID(),
+      outcomeId = randomUUID();
+    await metas.create({
+      id: runId,
+      tenantId: owner.tenantId,
+      userId: owner.userId,
+      kind: 'work',
+      sessionRole: 'task',
+      scope: 'personal',
+      title: 'report',
+      workspaceUri: '/tmp/report',
+    });
+    await pool.query(
+      "insert into schedule_occurrences (id,schedule_id,tenant_id,user_id,revision,scheduled_at,session_id,prompt_id,title,status,reason) values ($1,$2,$3,$4,1,$5,$6,$7,'report','queued','due')",
+      [occurrenceId, scheduleId, owner.tenantId, owner.userId, at, runId, promptId],
+    );
+    await events.append(runId, [
+      {
+        type: 'prompt/queued',
+        eventId: randomUUID(),
+        promptId,
+        at: at.toISOString(),
+        actor: owner.userId,
+        tenantId: owner.tenantId,
+        policy: parsePermissionPolicy('read-only'),
+        content: [{ kind: 'text', text: 'Prepare report' }],
+        trigger: {
+          kind: 'schedule',
+          scheduleId,
+          revision: 1,
+          occurrenceId,
+          scheduledAt: at.toISOString(),
+        },
+      },
+      {
+        type: 'task/outcome',
+        eventId: outcomeId,
+        promptId,
+        at: at.toISOString(),
+        outcome: 'needs-clarification',
+        unresolved: ['Which period?'],
+      },
+      {
+        type: 'task/completion',
+        eventId: randomUUID(),
+        promptId,
+        outcomeId,
+        at: at.toISOString(),
+        checksStatus: 'unverified',
+        executionReason: 'completed',
+      },
+      {
+        type: 'turn/end',
+        eventId: randomUUID(),
+        at: at.toISOString(),
+        reason: 'completed',
+        promptId,
+      },
+    ]);
+    await new PgScheduleStore(db).tick(at);
+    await pushed.tick(at);
+    expect(delivered).toEqual([]);
+    const next = new Date('2026-11-23T01:00:00Z');
+    await pushed.tick(next);
+    await pushed.tick(next);
+    expect(delivered).toEqual([occurrenceId]);
+    const inbox = new PgScheduleStore(db);
+    const followup = randomUUID();
+    await events.append(runId, [
+      {
+        type: 'turn/end',
+        eventId: randomUUID(),
+        promptId: followup,
+        reason: 'error',
+        at: next.toISOString(),
+      },
+    ]);
+    const updates = (await inbox.inbox(owner)).filter((item) => item.sessionId === runId);
+    expect(updates.map((item) => [item.scheduleId, item.status])).toEqual([
+      [null, 'failed'],
+      [scheduleId, 'needs_input'],
+    ]);
+    await inbox.acknowledge(owner, updates[0]!.id, next);
+    await pushed.subscribe(owner, null);
+  });
+  it('withdraws resolved Work approvals, delivers current notices once, and suppresses closed Work', async () => {
+    const seen: string[] = [];
+    const pushed = new PgCalendarStore(db, {
+      publicKey: 'test',
+      send: async (_subscription, notice, _signal, kind) => {
+        if (kind === 'task') seen.push(notice);
+        return 'sent';
+      },
+    });
+    const prefs = (await pushed.snapshot(owner)).preferences;
+    await pushed.subscribe(owner, {
+      endpoint: 'https://fcm.googleapis.com/test',
+      keys: { p256dh: 'a'.repeat(87), auth: 'a'.repeat(22) },
+    });
+    await pushed.preferences(owner, {
+      ...prefs,
+      pushEnabled: true,
+      taskUpdatesEnabled: true,
+      quietHours: null,
+    });
+    const id = randomUUID();
+    await metas.create({
+      id,
+      tenantId: owner.tenantId,
+      userId: owner.userId,
+      scope: 'personal',
+      kind: 'work',
+      sessionRole: 'task',
+      title: 'Manual review',
+      workspaceUri: '/tmp/test-review',
+    });
+    const approvalId = randomUUID(),
+      noticeId = randomUUID();
+    await events.append(id, [
+      {
+        type: 'approval/requested',
+        eventId: noticeId,
+        approvalId,
+        toolCallId: 'c',
+        toolName: 'write_file',
+        argsPreview: 'Save report',
+        at: at.toISOString(),
+      },
+    ]);
+    await pushed.tick(at);
+    await pushed.tick(at);
+    expect(seen).toEqual([noticeId]);
+    await events.append(id, [
+      {
+        type: 'approval/resolved',
+        eventId: randomUUID(),
+        approvalId,
+        outcome: 'rejected',
+        decidedBy: 'timeout',
+        at: at.toISOString(),
+      },
+    ]);
+    const inbox = new PgScheduleStore(db);
+    expect((await inbox.inbox(owner)).some((item) => item.id === noticeId)).toBe(false);
+    await events.append(id, [
+      {
+        type: 'turn/end',
+        eventId: randomUUID(),
+        promptId: randomUUID(),
+        reason: 'error',
+        at: at.toISOString(),
+      },
+    ]);
+    await metas.close(id);
+    await pushed.tick(at);
+    expect(seen).toEqual([noticeId]);
+    expect((await inbox.inbox(owner)).some((item) => item.sessionId === id)).toBe(false);
+    await pushed.subscribe(owner, null);
   });
   it('keeps quiet-hour push in the outbox and suppresses acknowledged notifications', async () => {
     let sent = 0;

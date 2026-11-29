@@ -34,6 +34,7 @@ import {
   personalCalendarReminders as reminders,
   assistantSchedules as schedules,
   scheduleOccurrences,
+  personalWorkUpdates as workUpdates,
   sessions,
   sessionEvents,
   users,
@@ -41,6 +42,24 @@ import {
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type ItemRow = typeof items.$inferSelect;
+function quietUntil(at: Date, prefs: CalendarPreferences): string | null {
+  const local = calendarLocalParts(at, prefs.timezone);
+  const quiet = prefs.quietHours;
+  if (
+    quiet &&
+    quiet.startHour !== quiet.endHour &&
+    (quiet.startHour < quiet.endHour
+      ? local.hour >= quiet.startHour && local.hour < quiet.endHour
+      : local.hour >= quiet.startHour || local.hour < quiet.endHour)
+  ) {
+    let date = local.date;
+    if (quiet.startHour > quiet.endHour && local.hour >= quiet.startHour)
+      date = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const resume = calendarLocalInstant(date, quiet.endHour, 0, prefs.timezone);
+    return resume?.toISOString() ?? new Date(at.getTime() + 3600000).toISOString();
+  }
+  return null;
+}
 function reminderExpiry(item: ItemRow, eventAt: string): number {
   const timing = itemRecord(item).definition.timing;
   if (timing.allDay) {
@@ -670,7 +689,7 @@ export class PgCalendarStore implements CalendarStore {
       const prefs = await lockedPreferences(tx, identity);
       const saved = subscription
         ? prefs
-        : { ...prefs, pushEnabled: false, revision: prefs.revision + 1 };
+        : { ...prefs, pushEnabled: false, taskUpdatesEnabled: false, revision: prefs.revision + 1 };
       await tx
         .insert(preferences)
         .values({
@@ -781,7 +800,116 @@ export class PgCalendarStore implements CalendarStore {
           .where(eq(reminders.id, reminder.id));
       }
     });
-    if (this.push) await this.deliverPush(at, signal);
+    if (this.push) {
+      await this.deliverPush(at, signal);
+      await this.deliverTaskUpdates(at, this.push, signal);
+    }
+  }
+
+  private async deliverTaskUpdates(
+    at: Date,
+    push: CalendarPushPort,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const due = await tx
+        .select()
+        .from(scheduleOccurrences)
+        .where(sql`${scheduleOccurrences.taskPushAfter} <= ${at.toISOString()}`)
+        .orderBy(scheduleOccurrences.taskPushAfter)
+        .limit(3)
+        .for('update', { skipLocked: true });
+      const manual = await tx
+        .select({
+          id: workUpdates.noticeId,
+          tenantId: workUpdates.tenantId,
+          userId: workUpdates.userId,
+          status: workUpdates.status,
+          readAt: workUpdates.readAt,
+          taskPushAttempts: workUpdates.attempts,
+          sessionId: workUpdates.sessionId,
+        })
+        .from(workUpdates)
+        .where(sql`${workUpdates.pushAfter} <= ${at.toISOString()}`)
+        .orderBy(workUpdates.pushAfter)
+        .limit(3)
+        .for('update', { skipLocked: true });
+      for (const row of [
+        ...due.map((row) => ({ ...row, manual: false })),
+        ...manual.map((row) => ({ ...row, manual: true })),
+      ]) {
+        signal?.throwIfAborted();
+        const identity: Identity = { tenantId: row.tenantId, userId: row.userId, role: 'member' };
+        const [user] = await tx
+          .select({ role: users.role })
+          .from(users)
+          .where(and(eq(users.id, row.userId), eq(users.tenantId, row.tenantId)))
+          .for('share');
+        const [config] = await tx
+          .select()
+          .from(preferences)
+          .where(preferenceOwner(identity))
+          .for('share');
+        const prefs = config && calendarPreferencesSchema.parse(config.preferences);
+        let next: string | null = null;
+        let attempts = row.taskPushAttempts;
+        const visible =
+          !row.manual ||
+          (
+            await tx
+              .select({ id: sessions.id })
+              .from(sessions)
+              .where(
+                and(
+                  eq(sessions.id, row.sessionId!),
+                  eq(sessions.tenantId, identity.tenantId),
+                  eq(sessions.userId, identity.userId),
+                  eq(sessions.scope, 'personal'),
+                  sql`${sessions.closedAt} is null`,
+                ),
+              )
+              .for('share')
+          ).length > 0;
+        if (
+          visible &&
+          user &&
+          user.role !== 'viewer' &&
+          prefs?.pushEnabled &&
+          prefs.taskUpdatesEnabled &&
+          config?.subscription &&
+          !row.readAt &&
+          row.status !== 'queued'
+        ) {
+          next = quietUntil(at, prefs);
+          if (!next) {
+            const result = await push.send(
+              calendarPushSubscriptionSchema.parse(config.subscription),
+              row.id,
+              signal,
+              'task',
+            );
+            attempts++;
+            if (result === 'failed' && attempts < 3)
+              next = new Date(at.getTime() + attempts * 60000).toISOString();
+            if (result === 'expired')
+              await tx
+                .update(preferences)
+                .set({ subscription: null })
+                .where(preferenceOwner(identity));
+          }
+        }
+        if (row.manual)
+          await tx
+            .update(workUpdates)
+            .set({ pushAfter: next, attempts })
+            .where(eq(workUpdates.noticeId, row.id));
+        else
+          await tx
+            .update(scheduleOccurrences)
+            .set({ taskPushAfter: next, taskPushAttempts: attempts })
+            .where(eq(scheduleOccurrences.id, row.id));
+      }
+    });
   }
 
   private async deliverPush(at: Date, signal?: AbortSignal): Promise<void> {
@@ -838,23 +966,12 @@ export class PgCalendarStore implements CalendarStore {
             .where(eq(reminders.id, reminder.id));
           continue;
         }
-        const local = calendarLocalParts(at, prefs.timezone);
-        const quiet = prefs.quietHours;
-        if (
-          quiet &&
-          quiet.startHour !== quiet.endHour &&
-          (quiet.startHour < quiet.endHour
-            ? local.hour >= quiet.startHour && local.hour < quiet.endHour
-            : local.hour >= quiet.startHour || local.hour < quiet.endHour)
-        ) {
-          let date = local.date;
-          if (quiet.startHour > quiet.endHour && local.hour >= quiet.startHour)
-            date = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
-          const resume = calendarLocalInstant(date, quiet.endHour, 0, prefs.timezone);
+        const afterQuiet = quietUntil(at, prefs);
+        if (afterQuiet) {
           await tx
             .update(reminders)
             .set({
-              pushAfter: resume?.toISOString() ?? new Date(at.getTime() + 3600000).toISOString(),
+              pushAfter: afterQuiet,
             })
             .where(eq(reminders.id, reminder.id));
           continue;

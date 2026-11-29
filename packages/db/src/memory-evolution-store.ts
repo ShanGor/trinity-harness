@@ -36,6 +36,7 @@ import {
   type ConsolidationJournal,
   type FactMerge,
 } from '@trinity-harness/contracts';
+import { memorySubstringPattern } from './memory-search.js';
 import type { Db } from './client.js';
 import {
   memoryEvolutionOwners as owners,
@@ -880,7 +881,7 @@ export class PgMemoryEvolutionStore implements MemoryEvolutionStorePort {
           scope(table, owner),
           query.before ? lt(table.revision, query.before) : undefined,
           query.query
-            ? sql`${table.payload}::text ilike ${`%${query.query.replaceAll('%', '\\%').replaceAll('_', '\\_')}%`}`
+            ? sql`${table.payload}::text ilike ${memorySubstringPattern(query.query)}`
             : undefined,
           pendingOnly ? sql`${table.payload}->>'status' = 'pending'` : undefined,
           query.kind ? sql`${table.payload}->>'kind' = ${query.kind}` : undefined,
@@ -942,7 +943,9 @@ export class PgMemoryEvolutionStore implements MemoryEvolutionStorePort {
               sql`not exists (select 1 from jsonb_array_elements(coalesce(${facts.payload}->'sources', jsonb_build_array(${facts.payload}->'source'))) as src where not ${sourceFence(sql`src`, owner, before.floor)})`,
               sql`${facts.payload}->>'validTo' is null`,
               query.kind ? sql`${facts.payload}->>'kind' = ${query.kind}` : undefined,
-              query.query ? sql`${facts.payload}->>'text' ilike ${`%${query.query}%`}` : undefined,
+              query.query
+                ? sql`${facts.payload}->>'text' ilike ${memorySubstringPattern(query.query)}`
+                : undefined,
             ),
           )
           .orderBy(desc(facts.revision))
@@ -977,7 +980,9 @@ export class PgMemoryEvolutionStore implements MemoryEvolutionStorePort {
             and(
               scope(playbooks, owner),
               sql`not exists (select 1 from jsonb_array_elements(${playbooks.payload}->'sources') as src where not ${sourceFence(sql`src`, owner, p.floor)})`,
-              query.query ? sql`${playbooks.payload}::text ilike ${`%${query.query}%`}` : undefined,
+              query.query
+                ? sql`${playbooks.payload}::text ilike ${memorySubstringPattern(query.query)}`
+                : undefined,
             ),
           )
           .orderBy(desc(playbooks.revision))

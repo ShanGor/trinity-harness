@@ -464,7 +464,8 @@ export function AssistantTasks({
         options={[
           { value: 'all', label: 'All workspaces' },
           { value: 'active', label: 'Active' },
-          { value: 'needs_approval', label: 'Needs you' },
+          { value: 'needs_you', label: 'Needs you' },
+          { value: 'partial', label: 'Partial result' },
           { value: 'completed', label: 'Completed' },
           { value: 'personal', label: 'Personal' },
           { value: 'team', label: 'Team' },
@@ -475,16 +476,20 @@ export function AssistantTasks({
           (session) =>
             filter === 'all' ||
             session.scope === filter ||
+            (filter === 'needs_you' &&
+              ['needs_input', 'needs_approval'].includes(session.taskState ?? '')) ||
             session.taskState === filter ||
             (filter === 'active' &&
-              ['queued', 'running', 'needs_approval'].includes(session.taskState ?? '')),
+              ['queued', 'running', 'needs_approval', 'needs_input'].includes(
+                session.taskState ?? '',
+              )),
         )}
         locale={{ emptyText: 'No Work tasks yet. Choose New → Work to start one.' }}
         renderItem={(session) => (
           <List.Item
             actions={[
               <Button key="open" onClick={() => onOpen(session.sessionId)}>
-                Open task
+                {session.taskState === 'needs_input' ? 'Answer in task' : 'Open task'}
               </Button>,
             ]}
           >

@@ -215,13 +215,48 @@ it('preserves publication evidence across unrelated copies, but invalidates over
       },
     );
   };
+  const otherBundle = 'browser-capture-' + 'c'.repeat(32);
+  events.push(
+    {
+      ...meta(),
+      type: 'tool/call',
+      callId: 'html',
+      name: 'browser',
+      args: { operation: 'export_capture', captureId: 'capture' },
+      effect: { kind: 'mutation', scope: 'workspace', evidence: 'observation' },
+    },
+    {
+      ...meta(),
+      type: 'tool/result',
+      callId: 'html',
+      isError: false,
+      value: {
+        kind: 'browser-document-result-v1',
+        buildId: 'trinity-document-v1',
+        browserVersion: 'fixture',
+        operation: 'export_capture',
+        sessionId: 's',
+        callId: 'html',
+        captureId: 'capture',
+        hash: '0'.repeat(64),
+        coverage: 'captured-within-scope',
+        stability: 'checked-interval',
+        documents: [],
+        omittedFrames: 0,
+        resources: { captured: 0, unavailable: 0 },
+        ranges: [],
+        continuation: null,
+        path: otherBundle,
+      },
+    },
+  );
   copy('friendly.md');
   expect(taskEvidence(events, promptId).map((item) => item.callId)).toEqual(['export']);
   copy(bundle + '/content.md');
   expect(taskEvidence(events, promptId)).toEqual([]);
   expect(evidenceRejectionDetails(events, promptId, 'export', 'export')).toMatchObject({
     reason: 'later_effect',
-    invalidatingSeq: 8,
+    invalidatingSeq: 10,
   });
 });
 

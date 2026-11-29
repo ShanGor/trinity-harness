@@ -204,6 +204,20 @@
       "when": 1795478509160,
       "tag": "0028_swift_blade",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795940744244,
+      "tag": "0029_tiresome_nova",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795941424039,
+      "tag": "0030_polite_leper_queen",
+      "breakpoints": true
     }
   ]
 }

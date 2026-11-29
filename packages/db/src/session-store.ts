@@ -1,3 +1,4 @@
+import { completedWorkStatus } from './work-status.js';
 import { createHash } from 'node:crypto';
 
 import type { SessionEvent } from '@trinity-harness/contracts';
@@ -143,6 +144,50 @@ export class PgSessionStore implements SessionStore {
           actor,
           prevHash: hash,
         });
+        // Keep one actionable update per personal Work. Opening a later prompt clears
+        // the previous notice. Scheduled executions use their own occurrence inbox.
+        if (event.type === 'turn/end' || event.type === 'approval/requested') {
+          const terminalPrompt = event.type === 'turn/end' ? (event.promptId ?? null) : null;
+          let status: string | ReturnType<typeof completedWorkStatus> = 'needs_approval';
+          if (event.type === 'turn/end') {
+            status =
+              event.reason === 'completed'
+                ? completedWorkStatus(sql`s.id`, sql`${event.promptId ?? null}::text`)
+                : event.reason === 'aborted'
+                  ? 'cancelled'
+                  : 'failed';
+          }
+          await tx.execute(sql`insert into personal_work_updates
+            (session_id,notice_id,tenant_id,user_id,status,at,push_after)
+            select s.id,${event.eventId}::uuid,s.tenant_id,s.user_id,
+              ${status},
+              ${event.at}::timestamptz,case when p.subscription is not null and p.preferences->>'pushEnabled'='true'
+                and p.preferences->>'taskUpdatesEnabled'='true' then ${event.at}::timestamptz end
+            from sessions s left join personal_calendar_preferences p on p.tenant_id=s.tenant_id and p.user_id=s.user_id
+            where s.id=${sessionId} and s.kind='work' and s.scope='personal' and s.closed_at is null
+              and (${event.type === 'approval/requested'} or not exists(select 1 from session_events e where e.session_id=s.id
+                and e.type in ('message/user','prompt/queued') and e.payload->'trigger'->>'kind'='schedule'
+                and (${terminalPrompt}::text is null
+                  or coalesce(e.payload->>'promptId',e.payload->>'eventId')=${terminalPrompt}::text)))
+            on conflict(session_id) do update set notice_id=excluded.notice_id,status=excluded.status,
+              at=excluded.at,push_after=excluded.push_after,attempts=0,read_at=null`);
+          // A scheduled run may have ended while an approval was outstanding.
+          if (event.type === 'turn/end')
+            await tx.execute(
+              sql`delete from personal_work_updates where session_id=${sessionId} and status='needs_approval'`,
+            );
+        } else if (event.type === 'message/removed') {
+          await tx.execute(sql`delete from personal_work_updates u using session_events notice
+            where u.session_id=${sessionId} and notice.session_id=u.session_id and notice.payload->>'eventId'=u.notice_id::text
+              and notice.payload->>'promptId'=${event.promptId}`);
+        } else if (event.type === 'approval/resolved') {
+          await tx.execute(sql`delete from personal_work_updates u using session_events request
+            where u.session_id=${sessionId} and u.status='needs_approval' and request.session_id=u.session_id
+            and request.type='approval/requested' and request.payload->>'eventId'=u.notice_id::text
+            and request.payload->>'approvalId'=${event.approvalId}`);
+        } else if (event.type === 'message/user') {
+          await tx.execute(sql`delete from personal_work_updates where session_id=${sessionId}`);
+        }
         if (event.type === 'turn/end' && event.reason === 'completed' && event.promptId) {
           const [owner] = await tx
             .select()

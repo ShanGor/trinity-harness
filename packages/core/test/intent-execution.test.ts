@@ -26,7 +26,17 @@ import {
 import { taskState, taskVerification } from '../src/loop/task-verification.js';
 import { FakeLLM, textChunks, toolCallThenFinish } from '../src/testing/fake-llm.js';
 import { FakeSandbox } from '../src/testing/fake-sandbox.js';
-import { intentRuntime } from './fixtures/intent-runtime.js';
+import { intentFixtureInput, intentRuntime } from './fixtures/intent-runtime.js';
+
+it('submits conversational fixtures verbatim and enumerates available assets', () => {
+  const prompt = '你记得我用的型号吗？';
+  expect(intentFixtureInput(prompt, { files: {} })).toBe(prompt);
+  const url = 'https://fixtures.invalid/spec';
+  const input = intentFixtureInput(prompt, { files: { 'notes.txt': '' }, pages: { [url]: '' } });
+  expect(input).toContain(prompt);
+  expect(input).toContain('notes.txt');
+  expect(input).toContain(url);
+});
 
 const at = '2026-10-22T00:00:00.000Z';
 const meta = () => ({ eventId: randomUUID(), at });
@@ -669,6 +679,40 @@ describe('intent context and recovery', () => {
     expect(selections.at(-1)!.receipt.dialogue![0]!.answer.to).toBeLessThan(
       selections[0]!.receipt.dialogue![0]!.answer.to,
     );
+  });
+
+  it('delivers a clarification with open checks and resumes with the original dialogue after reconstruction', async () => {
+    const f = await fixture();
+    const llm = new FakeLLM(
+      () =>
+        toolCallThenFinish('plan', 'task', {
+          operation: 'plan',
+          checks: [{ id: 'compare', kind: 'observation', requirement: 'Compare two reports' }],
+        }),
+      () =>
+        toolCallThenFinish('ask', 'task', {
+          operation: 'assess',
+          outcome: 'needs-clarification',
+          unresolved: ['Which two reports?'],
+        }),
+      () => textChunks('Which two reports?'),
+    );
+    expect((await f.loop(llm).run(f.owner.id, 'Compare two reports.', sink)).reason).toBe(
+      'completed',
+    );
+    const events = await f.store.load(f.owner.id);
+    const assessment = events.find((e) => e.type === 'task/outcome');
+    expect(events.find((e) => e.type === 'task/completion')).toMatchObject({
+      outcomeId: assessment?.eventId,
+      checksStatus: 'incomplete',
+    });
+    const next = new FakeLLM((request) => {
+      expect(JSON.stringify(request.messages)).toContain('Which two reports?');
+      expect(JSON.stringify(request.messages)).toContain('Compare two reports.');
+      return textChunks('Understood.');
+    });
+    await f.loop(next).run(f.owner.id, 'Monday and Tuesday.', sink);
+    next.assertExhausted();
   });
 
   it('keeps model outcome claims separate from checks and marks a claim stale after effects', async () => {

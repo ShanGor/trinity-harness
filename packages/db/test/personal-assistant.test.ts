@@ -231,7 +231,9 @@ describe.skipIf(!reachable)('durable personal assistant', () => {
         at,
         type: 'message/user',
         surfaceOp: 'append',
-        content: [{ kind: 'text', text: 'System one model是什么？' }],
+        content: [
+          { kind: 'text', text: 'System one model是什么？ Read customer_id and ticketXid.' },
+        ],
       },
       {
         eventId: randomUUID(),
@@ -244,6 +246,10 @@ describe.skipIf(!reachable)('durable personal assistant', () => {
       { eventId: randomUUID(), at, type: 'turn/end', reason: 'completed', promptId },
     ]);
     const search = (query: string) => history.history(owner, { timezone: 'UTC', limit: 20, query });
+    for (const query of ['what was the', '吗？', '!!!', 'ticket_id']) {
+      expect(await search(query)).toEqual({ episodes: [], nextBefore: null });
+    }
+    expect((await search('customer_id')).episodes).toHaveLength(1);
     const byRequest = await search('model是什么');
     expect(byRequest.episodes).toHaveLength(1);
     const episode = byRequest.episodes[0]!;

@@ -92,6 +92,7 @@ export const calendarPreferencesSchema = z
       .strict()
       .nullable(),
     pushEnabled: z.boolean(),
+    taskUpdatesEnabled: z.boolean().optional(),
   })
   .strict();
 export type CalendarPreferences = z.infer<typeof calendarPreferencesSchema>;
@@ -176,6 +177,7 @@ export interface CalendarPushPort {
     subscription: CalendarPushSubscription,
     reminderId: string,
     signal?: AbortSignal,
+    kind?: 'task',
   ): Promise<'sent' | 'expired' | 'failed'>;
 }
 

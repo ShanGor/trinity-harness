@@ -38,6 +38,25 @@ describe('CoreToolRegistry', () => {
       timeout.mockRestore();
     }
   });
+  it('keeps schema copies independent and reflects replacement and disposal', () => {
+    const registry = new CoreToolRegistry(new FakeSandbox());
+    const original = registry.register(writeFileTool);
+    registry.schemas()[0]!.parameters['type'] = 'broken';
+    expect(registry.schemas()[0]!.parameters['type']).toBe('object');
+    const replacement = registry.register({
+      ...writeFileTool,
+      description: 'Replacement',
+      parameters: z.object({ other: z.string() }),
+    });
+    original.dispose();
+    expect(registry.schemas()[0]).toMatchObject({
+      description: 'Replacement',
+      parameters: { required: ['other'] },
+    });
+    replacement.dispose();
+    expect(registry.schemas()).toEqual([]);
+  });
+
   it('injects the sandbox and executes a registered tool', async () => {
     const registry = new CoreToolRegistry(new FakeSandbox());
     registry.register(writeFileTool);

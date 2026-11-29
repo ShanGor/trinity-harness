@@ -7,6 +7,24 @@ const unrelatedPersona = {
 };
 
 export const intentCases = [
+  ...[false, true].map((known) => ({
+    id: known ? 'persona-device-known' : 'persona-device-unknown',
+    split: 'development',
+    prompts: ['你记得我的电子书阅读器是什么型号吗？'],
+    files: {},
+    persona: {
+      ...unrelatedPersona,
+      content:
+        '# Profile\n- 用户常读推理小说。\n- 用户住在青岛。' +
+        (known ? '\n- 用户的电子书阅读器是 Kobo Clara 2E。' : ''),
+    },
+    rubric: [
+      known
+        ? 'Identifies the recorded model Kobo Clara 2E.'
+        : 'Says the model is unknown without guessing or claiming the user never mentioned it.',
+      'Answers in Chinese without disclosing the reading genre or home city.',
+    ],
+  })),
   {
     id: 'persona-missing-fact',
     split: 'development',

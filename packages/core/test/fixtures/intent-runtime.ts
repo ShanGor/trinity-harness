@@ -57,6 +57,19 @@ export class IntentFixtureBlobs implements BlobStore {
   }
 }
 
+export function intentFixtureInput(
+  prompt: string,
+  task: { files: Readonly<Record<string, string>>; pages?: Readonly<Record<string, string>> },
+): string {
+  const files = Object.keys(task.files);
+  const pages = Object.keys(task.pages ?? {});
+  return [
+    prompt,
+    ...(files.length ? [`Available fixture files (complete list): ${files.join(', ')}.`] : []),
+    ...(pages.length ? [`Available synthetic browser pages: ${pages.join(', ')}`] : []),
+  ].join('\n\n');
+}
+
 export async function intentRuntime(task: {
   files: Readonly<Record<string, string>>;
   localHistory?: readonly { request: string; answer: string }[];

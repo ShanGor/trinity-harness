@@ -20,6 +20,7 @@ import {
   type InboxItem,
   type SessionEvent,
 } from '@trinity-harness/contracts';
+import { completedWorkStatus } from './work-status.js';
 import type { Db } from './client.js';
 import {
   assistantSchedules,
@@ -28,6 +29,7 @@ import {
   sessionEvents,
   users,
   personalCalendarItems,
+  personalWorkUpdates as workUpdates,
 } from './schema.js';
 import { computeEventHash, GENESIS_HASH } from './session-store.js';
 
@@ -289,9 +291,14 @@ export class PgScheduleStore implements ScheduleStore {
     });
   }
   async inbox(identity: Identity): Promise<InboxItem[]> {
-    return (
+    const scheduled = (
       await this.db
-        .select()
+        .select({
+          occurrence: scheduleOccurrences,
+          outcome: sql<string>`case when ${scheduleOccurrences.status}='completed'
+            then ${completedWorkStatus(sql`${scheduleOccurrences.sessionId}`, sql`${scheduleOccurrences.promptId}::text`)}
+            else ${scheduleOccurrences.status} end`,
+        })
         .from(scheduleOccurrences)
         .where(
           and(
@@ -301,12 +308,12 @@ export class PgScheduleStore implements ScheduleStore {
         )
         .orderBy(desc(scheduleOccurrences.scheduledAt))
         .limit(100)
-    ).map((row) =>
+    ).map(({ occurrence: row, outcome }) =>
       inboxItemSchema.parse({
         id: row.id,
         scheduleId: row.scheduleId,
         title: row.title,
-        status: row.status,
+        status: outcome,
         reason: row.reason,
         attempts: row.attempts,
         retryAt: row.retryAt ? new Date(row.retryAt).toISOString() : null,
@@ -315,8 +322,59 @@ export class PgScheduleStore implements ScheduleStore {
         readAt: row.readAt ? new Date(row.readAt).toISOString() : null,
       }),
     );
+    const work = await this.db
+      .select({
+        id: workUpdates.noticeId,
+        title: sessions.title,
+        status: workUpdates.status,
+        sessionId: workUpdates.sessionId,
+        at: workUpdates.at,
+        readAt: workUpdates.readAt,
+      })
+      .from(workUpdates)
+      .innerJoin(
+        sessions,
+        and(
+          eq(sessions.id, workUpdates.sessionId),
+          eq(sessions.userId, workUpdates.userId),
+          eq(sessions.tenantId, workUpdates.tenantId),
+          eq(sessions.scope, 'personal'),
+          sql`${sessions.closedAt} is null`,
+        ),
+      )
+      .where(
+        and(eq(workUpdates.tenantId, identity.tenantId), eq(workUpdates.userId, identity.userId)),
+      )
+      .orderBy(desc(workUpdates.at))
+      .limit(100);
+    return [
+      ...scheduled,
+      ...work.map((item) =>
+        inboxItemSchema.parse({
+          ...item,
+          scheduleId: null,
+          title: item.title || 'Personal Work',
+          at: new Date(item.at).toISOString(),
+          readAt: item.readAt ? new Date(item.readAt).toISOString() : null,
+        }),
+      ),
+    ]
+      .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
+      .slice(0, 100);
   }
   async acknowledge(identity: Identity, id: string, at: Date): Promise<void> {
+    const updated = await this.db
+      .update(workUpdates)
+      .set({ readAt: at.toISOString(), pushAfter: null })
+      .where(
+        and(
+          eq(workUpdates.noticeId, id),
+          eq(workUpdates.tenantId, identity.tenantId),
+          eq(workUpdates.userId, identity.userId),
+        ),
+      )
+      .returning({ id: workUpdates.noticeId });
+    if (updated.length) return;
     await this.db
       .update(scheduleOccurrences)
       .set({ readAt: at.toISOString() })
@@ -334,7 +392,11 @@ export class PgScheduleStore implements ScheduleStore {
     await this.db.execute(sql`update schedule_occurrences o set status=case
       when e.type='prompt/discarded' or e.payload->>'reason'='aborted' then 'cancelled'
       when e.payload->>'reason'='completed' then 'completed' else 'failed' end,
-      reason='outcome', read_at=null,
+      reason='outcome', read_at=null, task_push_attempts=0,
+      task_push_after=case when exists (select 1 from personal_calendar_preferences p
+        where p.tenant_id=o.tenant_id and p.user_id=o.user_id and p.subscription is not null
+          and p.preferences->>'pushEnabled'='true' and p.preferences->>'taskUpdatesEnabled'='true')
+        then ${at.toISOString()}::timestamptz else null end,
       retry_at=case when e.type='turn/end' and e.payload->>'reason'='error' and o.attempts < 3
         and exists (select 1 from assistant_schedules s where s.id=o.schedule_id and s.definition->>'consolidation' in ('review','memory'))
         and not exists (select 1 from session_events call where call.session_id=o.session_id and call.type='tool/call' and call.payload->>'name' is distinct from 'recall')

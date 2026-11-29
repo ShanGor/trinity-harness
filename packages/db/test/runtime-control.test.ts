@@ -46,11 +46,13 @@ beforeAll(async () => {
   await admin.query(`create schema ${schema}`);
   initialized = true;
   for (const table of [
+    'personal_calendar_preferences',
     'assistant_schedules',
     'schedule_occurrences',
     'assistant_environments',
     'environment_events',
     'users',
+    'personal_work_updates',
     'sessions',
     'session_events',
     'conversation_episodes',
@@ -96,6 +98,83 @@ function definition(): ScheduleCreate {
 }
 
 describe.skipIf(!reachable)('durable runtime control', () => {
+  it('projects a bound clarification across reload and clears it on the next user turn', async () => {
+    const id = randomUUID();
+    await metas.create({
+      id,
+      tenantId: owner.tenantId,
+      userId: owner.userId,
+      title: 'Follow up',
+      kind: 'work',
+      sessionRole: 'task',
+      scope: 'personal',
+      workspaceUri: '/tmp/follow-up',
+      policy: 'read-only',
+    });
+    const promptId = randomUUID(),
+      outcomeId = randomUUID();
+    await events.append(id, [
+      {
+        type: 'message/user',
+        eventId: promptId,
+        at: at.toISOString(),
+        surfaceOp: 'append',
+        content: [{ kind: 'text', text: 'Prepare the comparison' }],
+      },
+      {
+        type: 'task/outcome',
+        eventId: outcomeId,
+        at: at.toISOString(),
+        promptId,
+        outcome: 'needs-clarification',
+        unresolved: ['Which two dates?'],
+      },
+      {
+        type: 'task/completion',
+        eventId: randomUUID(),
+        at: at.toISOString(),
+        promptId,
+        outcomeId,
+        checksStatus: 'unverified',
+        executionReason: 'completed',
+      },
+      {
+        type: 'turn/end',
+        eventId: randomUUID(),
+        at: at.toISOString(),
+        promptId,
+        reason: 'completed',
+      },
+    ]);
+    const state = async () =>
+      (await metas.listForIdentity(owner)).find((s) => s.id === id)?.taskState;
+    expect(await state()).toBe('needs_input');
+    const update = (await new PgScheduleStore(db).inbox(owner)).find(
+      (item) => item.sessionId === id,
+    );
+    expect(update).toMatchObject({ scheduleId: null, status: 'needs_input', readAt: null });
+    expect(
+      (await schedules.inbox({ ...owner, userId: randomUUID() })).find(
+        (item) => item.sessionId === id,
+      ),
+    ).toBeUndefined();
+    await schedules.acknowledge(owner, update!.id, at);
+    expect((await schedules.inbox(owner)).find((item) => item.sessionId === id)?.readAt).toBe(
+      at.toISOString(),
+    );
+    await events.append(id, [
+      {
+        type: 'message/user',
+        eventId: randomUUID(),
+        at: at.toISOString(),
+        surfaceOp: 'append',
+        content: [{ kind: 'text', text: 'Monday and Tuesday' }],
+      },
+    ]);
+    expect(await state()).toBe('queued');
+    expect((await schedules.inbox(owner)).find((item) => item.sessionId === id)).toBeUndefined();
+  });
+
   it('classifies only unused owned schedule sources as automation workspaces', async () => {
     const id = randomUUID();
     await metas.create({
