@@ -902,6 +902,8 @@ export function LlmSessionSettings({
       row.connectionId === (settings.model ?? catalog.defaultModel)?.providerId &&
       row.modelId === (settings.model ?? catalog.defaultModel)?.modelId,
   );
+  const effortOptions = selected?.reasoningEfforts ?? [];
+  const thinkingTypes = selected?.thinkingTypes ?? [];
   if (catalog && !catalog.available && compact) return null;
   if (catalog && !catalog.available)
     return <Alert type="info" message="No managed default model is configured." />;
@@ -962,7 +964,7 @@ export function LlmSessionSettings({
       />
       {(catalog?.canSelectReasoning ?? catalog?.canTune) &&
         selected?.capabilities.reasoning &&
-        selected.adapter === 'openai' && (
+        effortOptions.length > 0 && (
           <Form.Item label="Reasoning effort">
             <Select
               aria-label="Session reasoning effort"
@@ -971,7 +973,7 @@ export function LlmSessionSettings({
               style={{ width: '100%' }}
               disabled={readOnly || busy}
               value={settings.reasoningEffort}
-              options={['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].map((value) => ({
+              options={effortOptions.map((value) => ({
                 value,
                 label: value,
               }))}
@@ -979,6 +981,33 @@ export function LlmSessionSettings({
                 const next = { ...settings };
                 if (value) next.reasoningEffort = value;
                 else delete next.reasoningEffort;
+                setSettings(next);
+              }}
+            />
+          </Form.Item>
+        )}
+      {(catalog?.canSelectReasoning ?? catalog?.canTune) &&
+        selected?.capabilities.reasoning &&
+        thinkingTypes.length > 0 && (
+          <Form.Item label="Thinking">
+            <Select
+              aria-label="Session thinking mode"
+              allowClear
+              placeholder="Model default"
+              style={{ width: '100%' }}
+              disabled={readOnly || busy}
+              value={settings.thinkingType}
+              options={thinkingTypes.map((value) => ({
+                value,
+                label:
+                  value === 'adaptive'
+                    ? 'Adaptive · think before answering'
+                    : 'Disabled · answer directly',
+              }))}
+              onChange={(value) => {
+                const next = { ...settings };
+                if (value) next.thinkingType = value;
+                else delete next.thinkingType;
                 setSettings(next);
               }}
             />
@@ -999,10 +1028,17 @@ export function LlmSessionSettings({
               if (
                 (catalog?.canSelectReasoning ?? catalog?.canTune) &&
                 selected?.capabilities.reasoning &&
-                selected.adapter === 'openai' &&
+                effortOptions.length > 0 &&
                 settings.reasoningEffort
               )
                 selection.reasoningEffort = settings.reasoningEffort;
+              if (
+                (catalog?.canSelectReasoning ?? catalog?.canTune) &&
+                selected?.capabilities.reasoning &&
+                settings.thinkingType &&
+                thinkingTypes.includes(settings.thinkingType)
+              )
+                selection.thinkingType = settings.thinkingType;
               if (!sessionId) {
                 onDraftChange?.(selection);
                 setOpen(false);

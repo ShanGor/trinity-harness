@@ -333,6 +333,9 @@ importers:
       '@trinity-harness/client-acp':
         specifier: '*'
         version: link:../../packages/client-acp
+      '@trinity-harness/contracts':
+        specifier: '*'
+        version: link:../../packages/contracts
       '@trinity-harness/shared':
         specifier: '*'
         version: link:../../packages/shared

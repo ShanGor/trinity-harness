@@ -565,6 +565,87 @@ describe('direct provider configuration API', () => {
       }
     }
   });
+  it('advertises and accepts MiniMax Flash effort on the Anthropic-compatible route', async () => {
+    const f = await fixture('member');
+    Object.assign(f.configuration.connections[0]!, {
+      adapter: 'anthropic',
+      endpoint: 'https://api.minimax.cn/anthropic/v1',
+    });
+    Object.assign(f.configuration.deployments[0]!, {
+      modelId: 'MiniMax-M3.1-Flash',
+      capabilities: { tools: true, images: false, files: false, reasoning: true },
+    });
+    f.state.published = {
+      ...f.configuration,
+      routing: {
+        defaultModel: { providerId: f.connectionId, modelId: 'MiniMax-M3.1-Flash' },
+        automaticFallback: false,
+        fallbackModels: [],
+      },
+    };
+
+    const catalog = await f.app.inject({
+      method: 'GET',
+      url: '/api/llm/models',
+      headers: f.headers,
+    });
+    expect(catalog.json().models[0].reasoningEfforts).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    const response = await f.app.inject({
+      method: 'PUT',
+      url: `/api/sessions/${f.sessionId}/llm-settings`,
+      headers: f.headers,
+      payload: {
+        operationId: randomUUID(),
+        expectedLastSeq: 0,
+        settings: { followDefault: true, reasoningEffort: 'max' },
+      },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+  it('advertises and accepts the MiniMax M3 adaptive thinking switch', async () => {
+    const f = await fixture('member');
+    Object.assign(f.configuration.connections[0]!, {
+      adapter: 'anthropic',
+      endpoint: 'https://api.minimax.cn/anthropic/v1',
+    });
+    Object.assign(f.configuration.deployments[0]!, {
+      modelId: 'MiniMax-M3',
+      capabilities: { tools: true, images: false, files: false, reasoning: true },
+      settings: { thinkingType: 'adaptive' },
+    });
+    f.state.published = {
+      ...f.configuration,
+      routing: {
+        defaultModel: { providerId: f.connectionId, modelId: 'MiniMax-M3' },
+        automaticFallback: false,
+        fallbackModels: [],
+      },
+    };
+
+    const catalog = await f.app.inject({
+      method: 'GET',
+      url: '/api/llm/models',
+      headers: f.headers,
+    });
+    expect(catalog.json().models[0].thinkingTypes).toEqual(['adaptive', 'disabled']);
+    const response = await f.app.inject({
+      method: 'PUT',
+      url: `/api/sessions/${f.sessionId}/llm-settings`,
+      headers: f.headers,
+      payload: {
+        operationId: randomUUID(),
+        expectedLastSeq: 0,
+        settings: { followDefault: true, thinkingType: 'disabled' },
+      },
+    });
+    expect(response.statusCode).toBe(200);
+  });
   it('allows Members direct model selection without Expert privileges', async () => {
     const f = await fixture('member');
     f.state.published = {

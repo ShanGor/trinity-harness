@@ -117,6 +117,48 @@ async function main(): Promise<void> {
     store: journal,
     scope: browserScope,
     interactionStore: new PgBrowserInteractionStore(pool),
+    onFailure: (request, result) => {
+      void (async () => {
+        const meta = await metas.get(request.sessionId);
+        const events = await store.load(request.sessionId);
+        const callIndex = events.findIndex(
+          (event) => event.type === 'tool/call' && event.callId === request.callId,
+        );
+        let turnId: string | undefined;
+        for (let index = callIndex - 1; index >= 0; index--) {
+          const event = events[index];
+          if (event?.type === 'message/user') {
+            turnId = event.eventId;
+            break;
+          }
+        }
+        const failure = result.value.kind === 'browser-error-v1' ? result.value : undefined;
+        console.error(
+          JSON.stringify({
+            event: 'browser.operation_failed',
+            at: new Date().toISOString(),
+            userId: meta?.userId,
+            sessionId: request.sessionId,
+            turnId,
+            callId: request.callId,
+            operation: request.args.operation,
+            code: failure?.code ?? 'INVALID_RESULT',
+            effect: failure?.effect ?? 'unknown',
+          }),
+        );
+      })().catch(() => {
+        console.error(
+          JSON.stringify({
+            event: 'browser.operation_failed',
+            at: new Date().toISOString(),
+            sessionId: request.sessionId,
+            callId: request.callId,
+            operation: request.args.operation,
+            loggingContext: 'unavailable',
+          }),
+        );
+      });
+    },
     events: {
       append: async (sessionId, events) => {
         const meta = await metas.get(sessionId);

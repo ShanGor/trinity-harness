@@ -253,7 +253,14 @@ describe('direct provider and model settings', () => {
       available: true,
       canTune: true,
       defaultModel: { providerId, modelId: model.modelId },
-      models: [{ ...model, providerName: provider.name, adapter: 'openai' }],
+      models: [
+        {
+          ...model,
+          providerName: provider.name,
+          adapter: 'openai',
+          reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+        },
+      ],
     });
     await act(async () =>
       root.render(
@@ -295,7 +302,14 @@ describe('direct provider and model settings', () => {
       canTune: false,
       canSelectReasoning: true,
       defaultModel: { providerId, modelId: model.modelId },
-      models: [{ ...model, providerName: provider.name, adapter: 'openai' }],
+      models: [
+        {
+          ...model,
+          providerName: provider.name,
+          adapter: 'openai',
+          reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+        },
+      ],
     });
     vi.mocked(client.setLlmSessionSettings).mockRejectedValueOnce(new Error('Save unavailable'));
     await act(async () =>
@@ -328,6 +342,96 @@ describe('direct provider and model settings', () => {
         .querySelector('[aria-label="Model and reasoning settings"]')!
         .getAttribute('aria-expanded'),
     ).toBe('true');
+  });
+  it('shows MiniMax Flash effort levels and applies max for a Member', async () => {
+    vi.mocked(client.getLlmModels).mockResolvedValue({
+      available: true,
+      canTune: false,
+      canSelectReasoning: true,
+      defaultModel: { providerId, modelId: 'MiniMax-M3.1-Flash' },
+      models: [
+        {
+          ...model,
+          modelId: 'MiniMax-M3.1-Flash',
+          providerName: 'MiniMax',
+          adapter: 'anthropic',
+          reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        },
+      ],
+    });
+    await act(async () =>
+      root.render(
+        createElement(LlmSessionSettings, {
+          client,
+          sessionId: 'session',
+          readOnly: false,
+          compact: true,
+        }),
+      ),
+    );
+    await click(document.querySelector('[aria-label="Model and reasoning settings"]'));
+    const effort = document.querySelector('[aria-label="Session reasoning effort"]')!;
+    await act(async () => {
+      effort
+        .closest('.ant-select')!
+        .querySelector('.ant-select-selector')!
+        .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(document.querySelector('.ant-select-item-option[title="max"]')).toBeTruthy();
+    await click(document.querySelector('.ant-select-item-option[title="max"]'));
+    await click(button('Apply'));
+    expect(client.setLlmSessionSettings).toHaveBeenCalledWith('session', 5, {
+      followDefault: true,
+      reasoningEffort: 'max',
+    });
+  });
+  it('offers adaptive or disabled thinking for MiniMax M3', async () => {
+    vi.mocked(client.getLlmModels).mockResolvedValue({
+      available: true,
+      canTune: false,
+      canSelectReasoning: true,
+      defaultModel: { providerId, modelId: 'MiniMax-M3' },
+      models: [
+        {
+          ...model,
+          modelId: 'MiniMax-M3',
+          providerName: 'MiniMax',
+          adapter: 'anthropic',
+          reasoningEfforts: [],
+          thinkingTypes: ['adaptive', 'disabled'],
+        },
+      ],
+    });
+    await act(async () =>
+      root.render(
+        createElement(LlmSessionSettings, {
+          client,
+          sessionId: 'session',
+          readOnly: false,
+          compact: true,
+        }),
+      ),
+    );
+    await click(document.querySelector('[aria-label="Model and reasoning settings"]'));
+    expect(document.querySelector('[aria-label="Session reasoning effort"]')).toBeNull();
+    const thinking = document.querySelector('[aria-label="Session thinking mode"]')!;
+    await act(async () => {
+      thinking
+        .closest('.ant-select')!
+        .querySelector('.ant-select-selector')!
+        .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(
+      document.querySelector('.ant-select-item-option[title="Disabled · answer directly"]'),
+    ).toBeTruthy();
+    await click(
+      document.querySelector('.ant-select-item-option[title="Disabled · answer directly"]'),
+    );
+    await click(button('Apply'));
+    expect(client.setLlmSessionSettings).toHaveBeenCalledWith('session', 5, {
+      followDefault: true,
+      thinkingType: 'disabled',
+    });
   });
   it('refreshes the event sequence before saving after ordinary chat activity', async () => {
     await act(async () =>
@@ -401,7 +505,16 @@ describe('direct provider and model settings', () => {
         available: true,
         canTune: true,
         defaultModel: { providerId, modelId: model.modelId },
-        models: [{ ...model, providerName: provider.name, adapter }],
+        models: [
+          {
+            ...model,
+            providerName: provider.name,
+            adapter,
+            ...(adapter === 'openai'
+              ? { reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] }
+              : {}),
+          },
+        ],
       });
       vi.mocked(client.getLlmSessionSettings).mockResolvedValue({
         expectedLastSeq: 5,

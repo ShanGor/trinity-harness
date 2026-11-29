@@ -296,6 +296,7 @@ export interface ManagedBrowserSupervisorOptions {
   interactionStore?: BrowserInteractionStore;
   events?: Pick<SessionStore, 'append'>;
   now?: () => Date;
+  onFailure?: (request: BrowserRuntimeRequest, result: BrowserRuntimeResult) => void;
 }
 
 interface BrowserIntervention {
@@ -1295,6 +1296,7 @@ export class ManagedBrowserSupervisor
           ['navigate', 'web_search'].includes(request.args.operation)));
     if (result.isError && !sourceDenied && !pageFailure && !intervention) await this.destroy(scope);
     else if (this.sessions.get(scope) === session) this.armIdle(scope);
+    if (result.isError) this.options.onFailure?.(request, result);
     return result;
   }
   private async settleIntervention(
@@ -1347,11 +1349,13 @@ export class ManagedBrowserSupervisor
         deadline,
       );
     } catch {
-      return browserRuntimeFailure(
+      const result = browserRuntimeFailure(
         request,
         deadline.aborted ? 'CANCELLED' : 'DRIVER_FAILED',
         'unknown',
       );
+      this.options.onFailure?.(request, result);
+      return result;
     }
   }
   async dispose(): Promise<void> {

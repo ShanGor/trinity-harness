@@ -8,6 +8,9 @@ import {
   llmProbeRequestSchema,
   hasAdvancedLlmSessionOverrides,
   hasCapability,
+  reasoningEffortsForModel,
+  supportsMiniMaxReasoningEffort,
+  supportsMiniMaxThinkingControl,
   LlmConfigurationError,
   llmConfigurationSaveSchema,
   llmConfigurationPublishSchema,
@@ -438,13 +441,28 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
                 (provider) => provider.id === row.connectionId && provider.enabled,
               ),
           )
-          .map((row) => ({
-            ...row,
-            providerName: config!.connections.find((provider) => provider.id === row.connectionId)!
-              .name,
-            adapter: config!.connections.find((provider) => provider.id === row.connectionId)!
-              .adapter,
-          })),
+          .map((row) => {
+            const provider = config!.connections.find(
+              (connection) => connection.id === row.connectionId,
+            )!;
+            return {
+              ...row,
+              providerName: provider.name,
+              adapter: provider.adapter,
+              reasoningEfforts: reasoningEffortsForModel(
+                provider.adapter,
+                provider.endpoint,
+                row.modelId,
+              ),
+              thinkingTypes: supportsMiniMaxThinkingControl(
+                provider.adapter,
+                provider.endpoint,
+                row.modelId,
+              )
+                ? ['adaptive', 'disabled']
+                : [],
+            };
+          }),
       };
     }),
   );
@@ -535,7 +553,20 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
         )!;
         if (
           (settings.reasoningEffort &&
-            (!selected.capabilities.reasoning || provider.adapter !== 'openai')) ||
+            (!selected.capabilities.reasoning ||
+              (provider.adapter !== 'openai' &&
+                !supportsMiniMaxReasoningEffort(
+                  provider.adapter,
+                  provider.endpoint,
+                  selected.modelId,
+                )))) ||
+          (settings.thinkingType &&
+            (!selected.capabilities.reasoning ||
+              !supportsMiniMaxThinkingControl(
+                provider.adapter,
+                provider.endpoint,
+                selected.modelId,
+              ))) ||
           (settings.reasoningBudgetTokens &&
             (!selected.capabilities.reasoning ||
               provider.adapter !== 'anthropic' ||

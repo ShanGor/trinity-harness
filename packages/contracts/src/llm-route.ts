@@ -14,7 +14,8 @@ export const llmRouteReceiptSchema = z.object({
   pricingKey: z.string().max(200),
   reason: z.enum(['primary', 'pin', 'fallback']),
   maxOutputTokens: z.number().int().positive(),
-  reasoningEffort: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']).optional(),
+  reasoningEffort: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  thinkingType: z.enum(['adaptive', 'enabled', 'disabled']).optional(),
   reasoningBudgetTokens: z.number().int().positive().optional(),
 });
 export type LlmRouteReceipt = z.infer<typeof llmRouteReceiptSchema>;

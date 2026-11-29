@@ -1,5 +1,7 @@
 import {
   hasAdvancedLlmSessionOverrides,
+  supportsMiniMaxReasoningEffort,
+  supportsMiniMaxThinkingControl,
   llmSelectionPolicy,
   hasCapability,
   LlmConfigurationError,
@@ -284,8 +286,21 @@ export class TenantLlmRouting implements LlmRoutingPort {
       const caps = deployment.capabilities;
       if ((settings.reasoningEffort || settings.reasoningBudgetTokens) && !caps.reasoning) continue;
       if (
-        (settings.reasoningEffort && connection.adapter !== 'openai') ||
-        (settings.reasoningBudgetTokens && connection.adapter !== 'anthropic')
+        (settings.reasoningEffort &&
+          connection.adapter !== 'openai' &&
+          !supportsMiniMaxReasoningEffort(
+            connection.adapter,
+            connection.endpoint,
+            deployment.modelId,
+          )) ||
+        (settings.reasoningBudgetTokens && connection.adapter !== 'anthropic') ||
+        (settings.thinkingType &&
+          (!caps.reasoning ||
+            !supportsMiniMaxThinkingControl(
+              connection.adapter,
+              connection.endpoint,
+              deployment.modelId,
+            )))
       )
         continue;
       if (request.tools.length && !caps.tools) continue;
@@ -347,6 +362,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
       }
       const sealed = await this.configs.credential(identity.tenantId, connection.id, key.versionId);
       if (!sealed) continue;
+      const thinkingType = settings.thinkingType ?? deployment.settings.thinkingType;
       return {
         receipt: {
           ...(settings.profileId
@@ -365,6 +381,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
           pricingKey: resolveModelPricingKey(connection, deployment),
           maxOutputTokens,
           ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+          ...(thinkingType ? { thinkingType } : {}),
           ...(settings.reasoningBudgetTokens
             ? { reasoningBudgetTokens: settings.reasoningBudgetTokens }
             : {}),
@@ -382,6 +399,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
           settings: {
             ...deployment.settings,
             ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+            ...(settings.thinkingType ? { thinkingType: settings.thinkingType } : {}),
             ...(settings.reasoningBudgetTokens
               ? {
                   thinkingType: 'enabled' as const,

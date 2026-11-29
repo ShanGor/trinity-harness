@@ -397,6 +397,55 @@ describe('AiSdkGateway reasoning support', () => {
     expect(providerOptions?.['anthropic']).toEqual({ thinking: { type: 'adaptive' } });
   });
 
+  it('sends disabled thinking config for a MiniMax M3 direct-answer selection', async () => {
+    const captured: CapturedCall = {};
+    const parts = [{ type: 'stream-start', warnings: [] }, ...MINIMAL_OUTPUT];
+    const gateway = new AiSdkGateway(
+      { anthropic: () => fakeModel(parts, captured) },
+      { thinkingType: 'disabled' },
+    );
+
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'anthropic/MiniMax-M3',
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      void chunk;
+    }
+
+    const providerOptions = captured.options?.['providerOptions'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(providerOptions?.['anthropic']).toEqual({ thinking: { type: 'disabled' } });
+  });
+
+  it('sends MiniMax Anthropic-compatible reasoning effort through output_config', async () => {
+    const captured: CapturedCall = {};
+    const parts = [{ type: 'stream-start', warnings: [] }, ...MINIMAL_OUTPUT];
+    const gateway = new AiSdkGateway(
+      { anthropic: () => fakeModel(parts, captured) },
+      { thinkingType: 'adaptive', reasoningEffort: 'max' },
+    );
+
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'anthropic/MiniMax-M3.1-Flash',
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      void chunk;
+    }
+
+    const providerOptions = captured.options?.['providerOptions'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(providerOptions?.['anthropic']).toEqual({
+      thinking: { type: 'adaptive' },
+      effort: 'max',
+    });
+  });
+
   it('passes thinking budget for anthropic provider routing', async () => {
     const captured: CapturedCall = {};
     const parts = [{ type: 'stream-start', warnings: [] }, ...MINIMAL_OUTPUT];

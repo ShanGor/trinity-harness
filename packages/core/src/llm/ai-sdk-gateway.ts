@@ -338,6 +338,12 @@ export class AiSdkGateway implements LLMPort {
         },
       };
     }
+    if (providerName === 'anthropic' && this.opts.reasoningEffort) {
+      providerOptions['anthropic'] = {
+        ...providerOptions['anthropic'],
+        effort: this.opts.reasoningEffort,
+      };
+    }
     if (providerName === 'anthropic' && req.cache)
       providerOptions['anthropic'] = {
         ...providerOptions['anthropic'],

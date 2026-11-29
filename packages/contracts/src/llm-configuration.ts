@@ -8,7 +8,43 @@ import type { LLMRequest } from './llm.js';
 
 const id = z.uuid();
 const name = z.string().trim().min(1).max(100);
-const effort = z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+const effort = z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+export type LlmReasoningEffort = z.infer<typeof effort>;
+
+/** MiniMax M3.1 Flash is the known Anthropic-compatible model that accepts effort. */
+export function supportsMiniMaxReasoningEffort(
+  adapter: 'openai' | 'anthropic' | undefined,
+  endpoint: string,
+  modelId: string,
+): boolean {
+  if (adapter !== 'anthropic' || modelId !== 'MiniMax-M3.1-Flash' || !URL.canParse(endpoint))
+    return false;
+  return ['api.minimax.cn', 'api.minimax.io', 'api.minimaxi.com'].includes(
+    new URL(endpoint).hostname,
+  );
+}
+
+export function supportsMiniMaxThinkingControl(
+  adapter: 'openai' | 'anthropic' | undefined,
+  endpoint: string,
+  modelId: string,
+): boolean {
+  if (adapter !== 'anthropic' || modelId !== 'MiniMax-M3' || !URL.canParse(endpoint)) return false;
+  return ['api.minimax.cn', 'api.minimax.io', 'api.minimaxi.com'].includes(
+    new URL(endpoint).hostname,
+  );
+}
+
+export function reasoningEffortsForModel(
+  adapter: 'openai' | 'anthropic' | undefined,
+  endpoint: string,
+  modelId: string,
+): readonly LlmReasoningEffort[] {
+  if (supportsMiniMaxReasoningEffort(adapter, endpoint, modelId))
+    return ['low', 'medium', 'high', 'xhigh', 'max'];
+  if (adapter === 'openai') return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+  return [];
+}
 export const llmConnectionSchema = z
   .object({
     id,
@@ -54,7 +90,7 @@ export const llmProfileSchema = z
     mode: z.enum(['manual', 'automatic']),
     allowedDeployments: z.array(id).max(256),
     maxOutputTokens: z.number().int().positive().max(1_000_000),
-    reasoningEfforts: z.array(effort).max(6).optional(),
+    reasoningEfforts: z.array(effort).max(7).optional(),
     maxReasoningTokens: z.number().int().min(1024).max(1_000_000).optional(),
   })
   .strict();
@@ -96,7 +132,11 @@ export const llmConfigurationSchema = z
         (deployment.settings.thinkingType || deployment.settings.reasoningBudgetTokens)
       )
         issue('Anthropic settings on OpenAI connection');
-      if (connection?.adapter === 'anthropic' && deployment.settings.reasoningEffort)
+      if (
+        connection?.adapter === 'anthropic' &&
+        deployment.settings.reasoningEffort &&
+        !supportsMiniMaxReasoningEffort(connection.adapter, connection.endpoint, deployment.modelId)
+      )
         issue('OpenAI settings on Anthropic connection');
     }
     for (const profile of config.profiles) {
@@ -210,6 +250,7 @@ export const llmSessionSettingsSchema = z
     profileId: id.optional(),
     model: llmModelReferenceSchema.optional(),
     followDefault: z.literal(true).optional(),
+    thinkingType: z.enum(['adaptive', 'disabled']).optional(),
     pinned: z.boolean().optional(),
     pinnedDeploymentId: id.optional(),
     maxOutputTokens: z.number().int().positive().max(1_000_000).optional(),
@@ -231,12 +272,17 @@ export function hasLlmSessionOverrides(settings: LlmSessionSettings): boolean {
     settings.maxOutputTokens ||
     settings.backups ||
     settings.reasoningEffort ||
+    settings.thinkingType ||
     settings.reasoningBudgetTokens
   );
 }
 /** Reasoning effort is available to Members; other overrides remain Expert-only. */
 export function hasAdvancedLlmSessionOverrides(settings: LlmSessionSettings): boolean {
-  return hasLlmSessionOverrides({ ...settings, reasoningEffort: undefined });
+  return hasLlmSessionOverrides({
+    ...settings,
+    reasoningEffort: undefined,
+    thinkingType: undefined,
+  });
 }
 export const llmActivitySchema = z.object({
   id,
@@ -372,7 +418,7 @@ export const llmProfilesResponseSchema = z.object({
         name,
         mode: z.enum(['manual', 'automatic']),
         maxOutputTokens: z.number().int().positive(),
-        reasoningEfforts: z.array(effort).max(6).optional(),
+        reasoningEfforts: z.array(effort).max(7).optional(),
         maxReasoningTokens: z.number().int().positive().optional(),
         backups: z.array(id).max(3).optional(),
         deployments: z.array(z.object({ id, name })).max(256).optional(),
@@ -547,7 +593,13 @@ export function llmSelectionPolicy(
       )
       .map((row) => row.id),
     maxOutputTokens: primary.outputTokens,
-    reasoningEfforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+    reasoningEfforts: [
+      ...reasoningEffortsForModel(
+        config.connections.find((row) => row.id === primary.connectionId)?.adapter,
+        config.connections.find((row) => row.id === primary.connectionId)?.endpoint ?? '',
+        primary.modelId,
+      ),
+    ],
     maxReasoningTokens: Math.max(1024, primary.outputTokens - 1),
   };
 }
@@ -561,6 +613,11 @@ export const llmModelsResponseSchema = z.object({
       llmDeploymentSchema.extend({
         providerName: name,
         adapter: z.enum(['openai', 'anthropic']).optional(),
+        reasoningEfforts: z.array(effort).max(7).optional(),
+        thinkingTypes: z
+          .array(z.enum(['adaptive', 'disabled']))
+          .max(2)
+          .optional(),
       }),
     )
     .max(256),

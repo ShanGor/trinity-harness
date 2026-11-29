@@ -18,6 +18,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@trinity-harness/client-acp": "*",
+    "@trinity-harness/contracts": "*",
     "@trinity-harness/shared": "*",
     "@uiw/react-codemirror": "^4.25.12",
     "antd": "^5.29.3",

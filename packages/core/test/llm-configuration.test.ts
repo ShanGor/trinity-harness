@@ -370,6 +370,70 @@ describe('tenant routing and recovery', () => {
       f.routing.resolve(f.identity, { followDefault: true, maxOutputTokens: 1000 }, f.request, []),
     ).rejects.toMatchObject({ code: 'STALE_OVERRIDE' });
   });
+  it('lets a Member set effort on MiniMax M3.1 Flash through its Anthropic-compatible route', async () => {
+    const f = fixture();
+    const connection = f.connections[0]!;
+    const deployment = f.deployments[0]!;
+    Object.assign(connection, {
+      adapter: 'anthropic',
+      endpoint: 'https://api.minimax.io/anthropic/v1',
+    });
+    Object.assign(deployment, {
+      modelId: 'MiniMax-M3.1-Flash',
+      capabilities: { ...deployment.capabilities, reasoning: true },
+    });
+    f.state.published = {
+      ...f.configuration,
+      routing: {
+        defaultModel: { providerId: connection.id, modelId: deployment.modelId },
+        automaticFallback: false,
+        fallbackModels: [],
+      },
+    };
+
+    const route = await f.routing.resolve(
+      f.identity,
+      { followDefault: true, reasoningEffort: 'max' },
+      f.request,
+      [],
+    );
+    expect(route.requiresExpert).toBe(false);
+    expect(route.deployment.settings.reasoningEffort).toBe('max');
+    await expect(f.routing.admit(f.identity, route)).resolves.toBeUndefined();
+  });
+  it('lets a Member disable adaptive thinking for MiniMax M3', async () => {
+    const f = fixture();
+    const connection = f.connections[0]!;
+    const deployment = f.deployments[0]!;
+    Object.assign(connection, {
+      adapter: 'anthropic',
+      endpoint: 'https://api.minimax.cn/anthropic/v1',
+    });
+    Object.assign(deployment, {
+      modelId: 'MiniMax-M3',
+      capabilities: { ...deployment.capabilities, reasoning: true },
+      settings: { thinkingType: 'adaptive' },
+    });
+    f.state.published = {
+      ...f.configuration,
+      routing: {
+        defaultModel: { providerId: connection.id, modelId: deployment.modelId },
+        automaticFallback: false,
+        fallbackModels: [],
+      },
+    };
+
+    const route = await f.routing.resolve(
+      f.identity,
+      { followDefault: true, thinkingType: 'disabled' },
+      f.request,
+      [],
+    );
+    expect(route.requiresExpert).toBe(false);
+    expect(route.receipt.thinkingType).toBe('disabled');
+    expect(route.deployment.settings.thinkingType).toBe('disabled');
+    await expect(f.routing.admit(f.identity, route)).resolves.toBeUndefined();
+  });
   it('repairs existing unpriced direct deployments in admission and request receipts', async () => {
     const f = fixture();
     Object.assign(f.connections[0]!, {
