@@ -32,6 +32,9 @@ class FakeAudioContext {
 
   readonly sampleRate: number;
   currentTime = 0;
+  baseLatency = 0.01;
+  outputLatency = 0.15;
+  outputTime = 0;
   readonly destination = {};
   readonly buffers: FakeAudioBuffer[] = [];
   readonly sources: FakeAudioBufferSource[] = [];
@@ -60,6 +63,10 @@ class FakeAudioContext {
 
   async close(): Promise<void> {
     this.state = 'closed';
+  }
+
+  getOutputTimestamp(): AudioTimestamp {
+    return { contextTime: this.outputTime, performanceTime: 0 };
   }
 }
 
@@ -153,8 +160,65 @@ describe('PcmPlayer', () => {
     expect(started).not.toHaveBeenCalled();
     FakeAudioContext.instances[1]!.sources[0]!.onended?.();
     expect(started).toHaveBeenCalledOnce();
+    expect(ended).not.toHaveBeenCalled();
+    FakeAudioContext.instances[1]!.sources[1]!.onended?.();
     expect(ended).toHaveBeenCalledOnce();
     expect(started.mock.invocationCallOrder[0]).toBeLessThan(ended.mock.invocationCallOrder[0]!);
+  });
+
+  it.each([false, true])('drains device latency before ending (shared context: %s)', (shared) => {
+    const context = new FakeAudioContext({ sampleRate: 24_000 });
+    const ended = vi.fn();
+    const player = new PcmPlayer(
+      24_000,
+      ended,
+      shared ? (context as unknown as AudioContext) : undefined,
+    );
+    const active = FakeAudioContext.instances.at(-1)!;
+    player.append(pcm16Le([100, -100]));
+    player.finish();
+    player.finish(); // Repeated completion must not add more silence.
+    expect(active.sources).toHaveLength(2);
+    expect(active.buffers[1]!.duration).toBeCloseTo(0.18, 4);
+    expect(Array.from(active.buffers[1]!.getChannelData())).toEqual(
+      new Array(active.buffers[1]!.getChannelData().length).fill(0),
+    );
+    active.sources[0]!.onended?.();
+    expect(ended).not.toHaveBeenCalled();
+    expect(active.state).not.toBe('closed');
+    active.sources[1]!.onended?.();
+    expect(ended).toHaveBeenCalledOnce();
+    expect(active.state === 'closed').toBe(!shared);
+  });
+
+  it('cancels the output drain immediately on explicit stop', () => {
+    const ended = vi.fn();
+    const player = new PcmPlayer(24_000, ended);
+    player.append(pcm16Le([1, 2]));
+    player.finish();
+    const context = FakeAudioContext.instances[0]!;
+    const lateEnded = context.sources[1]!.onended;
+    player.stop();
+    lateEnded?.();
+    expect(context.state).toBe('closed');
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('waits for the device clock when actual output lags the reported latency', () => {
+    const ended = vi.fn();
+    const player = new PcmPlayer(24_000, ended);
+    const context = FakeAudioContext.instances[0]!;
+    player.append(new Uint8Array(4800)); // 100 ms, scheduled from 20 ms.
+    player.finish();
+    context.outputTime = 0.08;
+    context.sources[0]!.onended?.();
+    context.sources[1]!.onended?.();
+    expect(ended).not.toHaveBeenCalled();
+    expect(context.sources).toHaveLength(3);
+    context.outputTime = 0.13;
+    context.sources[2]!.onended?.();
+    expect(ended).toHaveBeenCalledOnce();
+    expect(context.state).toBe('closed');
   });
 
   it('resumes a suspended context before playback', async () => {

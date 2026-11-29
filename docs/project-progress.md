@@ -1205,3 +1205,20 @@ its subscription has no configured per-token monetary rate.
       authenticated owner/session-scoped guest command. Existing VMs retained
       their generations. This remains development capacity, not production isolation
       or automatic new-user provisioning.
+
+### Guest browser authorization repair (2026-11-29)
+
+- Traced a personal Main `web_search` denial to Browser Runtime applying the local
+  Chrome admin identity gate to Firecracker owners. Guest supervision now checks
+  the actual active session owner/tenant and rejects disabled accounts, Viewers,
+  closed/team/legacy sessions and missing identity/workspace metadata. Local Chrome
+  keeps its single-owner gate; durable active-call and cancellation checks remain.
+- Relevant browser/runtime tests: 110 passed, 3 opt-in integration tests skipped.
+  Repository lint and full workspace typecheck passed. Read-only replay of the
+  affected call's dispatch prefix authorizes the owner; its cancelled live turn
+  remains denied. No historical events or website effects were replayed.
+- Applied a browser-only derivative image to the local Podman Browser Runtime;
+  the previous stopped container remains available for rollback. The affected
+  owner's authenticated runtime state request now passes authorization and reports
+  no active browser (expected before its next live call). Other services and guest
+  images were retained. A fresh live web search has not been executed.

@@ -186,3 +186,13 @@ With matching `EXECUTION_DRIVER=firecracker`, the supervisor retains canonical e
 The semantic extractor and privacy checks now traverse bounded open shadow roots. Managed Zendriver selects visible embedded documents from adapter-owned frame metadata, checks every selected frame for protected controls, evaluates fixed extraction in an isolated context and revalidates the frame tree before returning evidence. Ambiguous duplicate frame URLs, hidden embeds, credential URLs and changed frame identity fail closed or remain unread; frame IDs never become model input targets. Scoped reads do not bypass frame privacy. Captures retain existing artifact/block bounds and saved Markdown export. Closed shadow roots and canvas-only text remain unavailable.
 
 Real Chrome testing exposed an incomplete Zendriver event frame registry: a rendered iframe may be absent even after document load completes. The tracked `zendriver-mcp-frame-read.patch` reads Chrome's authoritative frame tree and supplies isolated frame evaluation when the event registry missed the frame. Build and deploy the matching binary with the updated TypeScript runtime. Firecracker requires a guest-rootfs rebuild and fresh generation through existing maintenance gates, preserving data/profile disks; no production runtime has been upgraded by the implementation task. The patch does not bypass CORS, disable browser security or add an HTTP transport.
+
+### Guest browser owner authorization (2026-11-29)
+
+Firecracker browser supervision authorizes the current personal Chat/Work owner
+from session and user metadata, checking matching user/tenant, active account and
+non-Viewer role. It does not use the local Chrome `ADMIN_EMAIL` / `BROWSER_CDP_OWNER_ID`
+restriction. Local managed Chrome and legacy CDP retain their configured single-owner
+boundary. Existing Main scope, active durable call, cancellation, workspace and
+owner/generation-checked guest routing gates still apply. Deploy the updated Browser
+Runtime; no guest binary/image or database migration is needed.

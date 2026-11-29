@@ -71,3 +71,72 @@ it('does not cache ownership and propagates cancellation and lookup failure', as
   await expect(f.scope.resolve(f.main.id)).rejects.toThrow('metadata unavailable');
   await expect(f.scope.resolve(f.main.id, AbortSignal.abort())).rejects.toThrow();
 });
+
+it('authorizes guest browsers by each personal session owner rather than the local admin', async () => {
+  const { authorizeGuestBrowserSession } = await import('../src/index.js');
+  const f = setup();
+  const owner = {
+    id: f.side.userId,
+    tenantId: f.side.tenantId,
+    email: 'member@example.com',
+    role: 'member' as const,
+    createdAt: f.side.createdAt,
+  };
+  const findById = vi.fn(async () => owner);
+  for (const session of [f.main, f.side, { ...f.side, kind: 'work' as const }]) {
+    f.get.mockResolvedValueOnce(session);
+    expect(await authorizeGuestBrowserSession(session.id, { get: f.get }, { findById })).toBe(true);
+  }
+  expect(findById).toHaveBeenCalledWith(owner.id);
+});
+
+it.each([
+  'missing session',
+  'closed',
+  'team',
+  'legacy',
+  'no workspace',
+  'missing user',
+  'other tenant',
+  'other user',
+  'disabled',
+  'viewer',
+] as const)('denies guest browser access for %s', async (reason) => {
+  const { authorizeGuestBrowserSession } = await import('../src/index.js');
+  const f = setup();
+  const owner = {
+    id: f.side.userId,
+    tenantId: f.side.tenantId,
+    email: 'member@example.com',
+    role: reason === 'viewer' ? ('viewer' as const) : ('member' as const),
+    disabled: reason === 'disabled',
+    createdAt: f.side.createdAt,
+  };
+  if (reason === 'missing session') f.get.mockResolvedValueOnce(null);
+  if (reason === 'closed') f.side.closedAt = f.side.createdAt;
+  if (reason === 'team') f.side.scope = 'team';
+  if (reason === 'legacy') delete f.side.kind;
+  if (reason === 'no workspace') f.side.workspaceUri = null;
+  if (reason === 'other tenant') owner.tenantId = randomUUID();
+  if (reason === 'other user') owner.id = randomUUID();
+  const findById = vi.fn(async () => (reason === 'missing user' ? null : owner));
+  expect(await authorizeGuestBrowserSession(f.side.id, { get: f.get }, { findById })).toBe(false);
+});
+
+it('propagates guest browser authorization failures and cancellation', async () => {
+  const { authorizeGuestBrowserSession } = await import('../src/index.js');
+  const f = setup();
+  const users = { findById: vi.fn(async () => null) };
+  await expect(
+    authorizeGuestBrowserSession(f.side.id, { get: f.get }, users, AbortSignal.abort()),
+  ).rejects.toThrow();
+  expect(f.get).not.toHaveBeenCalled();
+  f.get.mockRejectedValueOnce(new Error('metadata unavailable'));
+  await expect(authorizeGuestBrowserSession(f.side.id, { get: f.get }, users)).rejects.toThrow(
+    'metadata unavailable',
+  );
+  users.findById.mockRejectedValueOnce(new Error('identity unavailable'));
+  await expect(authorizeGuestBrowserSession(f.side.id, { get: f.get }, users)).rejects.toThrow(
+    'identity unavailable',
+  );
+});

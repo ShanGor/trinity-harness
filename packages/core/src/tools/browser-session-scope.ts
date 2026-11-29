@@ -1,4 +1,26 @@
-import type { BrowserSessionScope, SessionMetaStore } from '@trinity-harness/contracts';
+import type { BrowserSessionScope, SessionMetaStore, UserStore } from '@trinity-harness/contracts';
+
+/** Guest routing selects the owner's VM; no shared local Chrome owner is involved. */
+export async function authorizeGuestBrowserSession(
+  sessionId: string,
+  metas: Pick<SessionMetaStore, 'get'>,
+  users: Pick<UserStore, 'findById'>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  const session = await metas.get(sessionId);
+  if (!session?.kind || !session.workspaceUri || session.closedAt || session.scope !== 'personal')
+    return false;
+  const user = await users.findById(session.userId);
+  signal?.throwIfAborted();
+  return Boolean(
+    user &&
+    user.id === session.userId &&
+    user.tenantId === session.tenantId &&
+    !user.disabled &&
+    user.role !== 'viewer',
+  );
+}
 
 /** Main anchors the personal browser; callers retain their own evidence/journals. */
 export class PersonalBrowserSessionScope implements BrowserSessionScope {

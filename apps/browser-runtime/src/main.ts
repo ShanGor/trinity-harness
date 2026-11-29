@@ -15,6 +15,7 @@ import {
   ManagedBrowserSupervisor,
   createBrowserTool,
   isCdpSessionOwner,
+  authorizeGuestBrowserSession,
   ScryptPasswordHasher,
   ZENDRIVER_VERSION,
   authorizeManagedBrowserCommand,
@@ -103,13 +104,15 @@ async function main(): Promise<void> {
         )
       : undefined;
   const authorized = (sessionId: string, signal?: AbortSignal): Promise<boolean> =>
-    isCdpSessionOwner(
-      sessionId,
-      metas,
-      users,
-      { id: env.BROWSER_CDP_OWNER_ID, email: env.ADMIN_EMAIL },
-      signal,
-    );
+    guestRouter
+      ? authorizeGuestBrowserSession(sessionId, metas, users, signal)
+      : isCdpSessionOwner(
+          sessionId,
+          metas,
+          users,
+          { id: env.BROWSER_CDP_OWNER_ID, email: env.ADMIN_EMAIL },
+          signal,
+        );
   const supervisor = new ManagedBrowserSupervisor({
     store: journal,
     scope: browserScope,

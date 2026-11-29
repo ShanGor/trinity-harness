@@ -9,6 +9,7 @@ export class PcmPlayer {
   private readonly context: AudioContext;
   private readonly ownsContext: boolean;
   private nextStartTime = 0;
+  private audioEndTime = 0;
   /** Odd trailing byte carried over until the next chunk completes the sample. */
   private carry: Uint8Array | null = null;
   private startFrame: number | null = null;
@@ -57,11 +58,7 @@ export class PcmPlayer {
     for (let i = 0; i < frameCount; i += 1) {
       channel[i] = view.getInt16(i * 2, true) / 0x8000;
     }
-    const source = this.context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(this.context.destination);
     this.nextStartTime = Math.max(this.context.currentTime + 0.02, this.nextStartTime);
-    source.start(this.nextStartTime);
     if (!this.started && this.startFrame === null && this.onStarted) {
       const startTime = this.nextStartTime;
       // Follow the audio clock, including a suspended context. A network chunk
@@ -77,7 +74,14 @@ export class PcmPlayer {
       };
       this.startFrame = requestAnimationFrame(observeStart);
     }
-    this.nextStartTime += buffer.duration;
+    this.schedule(buffer);
+    this.audioEndTime = this.nextStartTime;
+  }
+
+  private schedule(buffer: AudioBuffer): void {
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.context.destination);
     this.sources.add(source);
     source.onended = () => {
       // Very short clips can end between animation frames.
@@ -86,11 +90,25 @@ export class PcmPlayer {
       this.sources.delete(source);
       this.drainIfDone();
     };
+    source.start(this.nextStartTime);
+    this.nextStartTime += buffer.duration;
   }
 
   /** Signals that no more chunks will arrive; onEnded fires once playback drains. */
   finish(): void {
+    if (this.stopped || this.finished) return;
     this.finished = true;
+    if (this.nextStartTime > 0) {
+      // Source ended means rendering finished, not that the output device has
+      // played its buffered samples. Keep the graph alive with silence before
+      // closing it (manual Play) or reopening the microphone (phone calls).
+      // Older browsers do not report outputLatency; allow 100 ms in that case.
+      const latency = (this.context.baseLatency || 0) + (this.context.outputLatency ?? 0.1) + 0.02;
+      this.nextStartTime = Math.max(this.context.currentTime, this.nextStartTime);
+      this.schedule(
+        this.context.createBuffer(1, Math.ceil(latency * this.sampleRate), this.sampleRate),
+      );
+    }
     this.drainIfDone();
   }
 
@@ -123,6 +141,21 @@ export class PcmPlayer {
 
   private drainIfDone(): void {
     if (this.stopped || !this.finished || this.sources.size > 0) return;
+    const outputTime = this.context.getOutputTimestamp?.().contextTime;
+    if (outputTime && outputTime < this.audioEndTime) {
+      // Reported latency can change while playing (for example Bluetooth).
+      // Use device-clock evidence when available, checking again on the next
+      // silent source's ended event rather than closing over audible samples.
+      this.nextStartTime = Math.max(this.context.currentTime, this.nextStartTime);
+      this.schedule(
+        this.context.createBuffer(
+          1,
+          Math.ceil((this.audioEndTime - outputTime + 0.02) * this.sampleRate),
+          this.sampleRate,
+        ),
+      );
+      return;
+    }
     this.stopped = true;
     if (this.startFrame !== null) cancelAnimationFrame(this.startFrame);
     this.startFrame = null;
