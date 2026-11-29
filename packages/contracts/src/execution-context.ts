@@ -58,6 +58,7 @@ export type RuntimeClock = z.infer<typeof runtimeClockSchema>;
 export const executionContextEventSchemas = [
   z.object({
     type: z.literal('model/clock'),
+    guidance: z.string().max(64000).optional(),
     promptId: z.uuid(),
     requestId: z.uuid(),
     clock: runtimeClockSchema,
@@ -72,6 +73,14 @@ export const executionContextEventSchemas = [
     selectionEventId: z.uuid().optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     bytes: z.number().int().nonnegative(),
+    sections: z
+      .object({
+        systemBytes: z.number().int().nonnegative(),
+        messageBytes: z.number().int().nonnegative(),
+        toolBytes: z.number().int().nonnegative(),
+        toolCount: z.number().int().nonnegative(),
+      })
+      .optional(),
     /** Private artifact; never exposed by generic blob routes or tools. */
     snapshotUri: z.string().startsWith('blob://model-context/').optional(),
   }),

@@ -21,6 +21,7 @@ import {
 } from '@trinity-harness/contracts';
 import {
   infrastructureCredentials,
+  loadModelPricingConfig,
   priceUsage,
   EventTaskExecution,
   AiSdkGateway,
@@ -182,6 +183,21 @@ function fixture() {
   };
 }
 
+it('denies Admin routing for another owner even in environment configuration mode', async () => {
+  const f = fixture();
+  const originalUserId = f.user.id;
+  f.user.role = 'admin';
+  f.user.id = randomUUID();
+  for (const source of ['database', 'environment'] as const) {
+    f.updateState({ ...f.state, source });
+    await expect(f.routing.session(f.sessionId, f.user.id)).rejects.toThrow(
+      'Session access revoked',
+    );
+  }
+  f.user.id = originalUserId;
+  expect(await f.routing.session(f.sessionId, f.user.id)).toBeNull();
+});
+
 describe('account capabilities and token transition', () => {
   it('grants full assistant usage without implicit Expert access', () => {
     for (const role of roleSchema.options) {
@@ -330,6 +346,45 @@ describe('tenant routing and recovery', () => {
     });
     await expect(f.routing.admit(f.identity, first)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
   });
+  it('lets a Member resolve and dispatch bounded reasoning effort without Expert overrides', async () => {
+    const f = fixture();
+    f.deployments[0]!.capabilities.reasoning = true;
+    f.state.published = {
+      ...f.configuration,
+      routing: {
+        defaultModel: { providerId: f.connections[0]!.id, modelId: f.deployments[0]!.modelId },
+        automaticFallback: false,
+        fallbackModels: [],
+      },
+    };
+    const route = await f.routing.resolve(
+      f.identity,
+      { followDefault: true, reasoningEffort: 'high' },
+      f.request,
+      [],
+    );
+    expect(route.requiresExpert).toBe(false);
+    expect(route.deployment.settings.reasoningEffort).toBe('high');
+    await expect(f.routing.admit(f.identity, route)).resolves.toBeUndefined();
+    await expect(
+      f.routing.resolve(f.identity, { followDefault: true, maxOutputTokens: 1000 }, f.request, []),
+    ).rejects.toMatchObject({ code: 'STALE_OVERRIDE' });
+  });
+  it('repairs existing unpriced direct deployments in admission and request receipts', async () => {
+    const f = fixture();
+    Object.assign(f.connections[0]!, {
+      adapter: 'anthropic',
+      endpoint: 'https://api.minimax.cn/anthropic/v1',
+    });
+    Object.assign(f.deployments[0]!, { modelId: 'MiniMax-M3', pricingKey: 'unpriced' });
+    expect(await f.routing.limits(f.sessionId, f.identity.userId)).toMatchObject({
+      model: 'anthropic-cn/MiniMax-M3',
+    });
+    const route = await f.routing.resolve(f.identity, { profileId: f.profile.id }, f.request, []);
+    expect(route.receipt.pricingKey).toBe('anthropic-cn/MiniMax-M3');
+    expect(route.deployment.pricingKey).toBe(route.receipt.pricingKey);
+    expect(f.deployments[0]!.pricingKey).toBe('unpriced');
+  });
   it('fails closed when configuration reads fail, and rejects incompatible or signed-history backup routes', async () => {
     const f = fixture();
     const attempted = [
@@ -416,6 +471,57 @@ describe('tenant routing and recovery', () => {
     expect(
       usage.map((event) => event.type === 'model/usage' && event.usage.route?.deploymentId),
     ).toEqual(f.deployments.map((row) => row.id));
+  });
+});
+
+it('saves the selected rate and estimated cost for newly executed managed requests', async () => {
+  const f = fixture();
+  Object.assign(f.connections[0]!, {
+    adapter: 'anthropic',
+    endpoint: 'https://api.minimax.cn/anthropic/v1',
+  });
+  Object.assign(f.deployments[0]!, { modelId: 'MiniMax-M3', pricingKey: 'unpriced' });
+  const loop = new CoreAgentLoop({
+    store: f.store,
+    model: 'legacy/model',
+    tools: new CoreToolRegistry(new FakeSandbox()),
+    workspaceRoot: '/ws',
+    routing: f.routing,
+    pricing: loadModelPricingConfig(new URL('../../../config/models.yaml', import.meta.url)),
+    llm: {
+      stream: async () =>
+        (async function* () {
+          yield* textChunks('Answer');
+          yield {
+            kind: 'usage' as const,
+            inputTokens: 1000,
+            outputTokens: 100,
+            uncachedInputTokens: 800,
+            cacheReadTokens: 200,
+            cacheWriteTokens: 0,
+          };
+        })(),
+    },
+  });
+  expect(
+    (
+      await loop.run(
+        f.sessionId,
+        'hello',
+        { emit: () => undefined },
+        { actor: f.identity.userId, tenantId: f.tenantId },
+      )
+    ).reason,
+  ).toBe('completed');
+  expect(
+    (await f.store.load(f.sessionId)).find((event) => event.type === 'model/usage'),
+  ).toMatchObject({
+    usage: {
+      model: 'anthropic-cn/MiniMax-M3',
+      route: { pricingKey: 'anthropic-cn/MiniMax-M3', modelId: 'MiniMax-M3' },
+      pricing: { currency: 'CNY', input: '2.10' },
+      cost: { currency: 'CNY', amount: '0.00260400000000' },
+    },
   });
 });
 

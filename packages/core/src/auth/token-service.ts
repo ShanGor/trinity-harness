@@ -38,6 +38,7 @@ export class HmacTokenService implements TokenService {
       u: identity.userId,
       t: identity.tenantId,
       r: roleSchema.parse(identity.role),
+      v: identity.credentialVersion,
     };
     const body = b64url(JSON.stringify(payload));
     const exp = this.now() + this.ttlMs;
@@ -65,10 +66,15 @@ export class HmacTokenService implements TokenService {
       ) {
         return null;
       }
-      const { u, t, r } = payload as Record<string, unknown>;
+      const { u, t, r, v } = payload as Record<string, unknown>;
       const role = historicalRoleSchema.safeParse(r);
-      if (!role.success) return null;
-      return { userId: u as string, tenantId: t as string, role: role.data };
+      if (!role.success || (v !== undefined && typeof v !== 'string')) return null;
+      return {
+        userId: u as string,
+        tenantId: t as string,
+        role: role.data,
+        ...(v === undefined ? {} : { credentialVersion: v }),
+      };
     } catch {
       return null;
     }

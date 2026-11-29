@@ -152,7 +152,9 @@ describe('CoreAgentLoop', () => {
     const llm = new FakeLLM(
       (request) => {
         expect(request.tools.map((t) => t.name)).toEqual(['read_file']);
-        expect(request.system).toContain('Session permission policy excludes these tools: bash');
+        expect(JSON.stringify(request.messages)).toContain(
+          'Session permission policy excludes these tools: bash',
+        );
         // A generated call must still be denied even if it was never advertised.
         return toolCallThenFinish('denied-call', 'bash', { command: 'uname -a' });
       },
@@ -534,7 +536,7 @@ it('reserves the last step for a final answer instead of more tools', async () =
     () => toolCallThenFinish('c', 'write_file', { path: 'x', content: 'evidence' }),
     (req) => {
       expect(req.tools).toEqual([]);
-      expect(req.system).toContain('final answer now');
+      expect(JSON.stringify(req.messages)).toContain('final answer now');
       return textChunks('Here is the result; remaining work is incomplete.');
     },
   );
@@ -597,7 +599,7 @@ it('reserves the last configured model step for an answer', async () => {
     ),
     (request) => {
       expect(request.tools).toEqual([]);
-      expect(request.system).toContain('final answer now');
+      expect(JSON.stringify(request.messages)).toContain('final answer now');
       return textChunks('Completed with these limits.');
     },
   );
@@ -614,7 +616,7 @@ it('continues past 64 steps by default without disabling tools or forcing a conc
   const llm = new FakeLLM(
     ...Array.from({ length: 65 }, (_, i) => (request: LLMRequest) => {
       expect(request.tools.length).toBeGreaterThan(0);
-      expect(request.system).not.toContain('final answer now');
+      expect(JSON.stringify(request.messages)).not.toContain('final answer now');
       return toolCallThenFinish(`c${i}`, 'write_file', { path: 'x', content: String(i) });
     }),
     () => textChunks('Done.'),

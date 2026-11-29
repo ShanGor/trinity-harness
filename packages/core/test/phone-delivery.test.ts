@@ -62,11 +62,11 @@ describe('phone delivery', () => {
       };
       const llm = new FakeLLM(
         (request) => {
-          check(request.system);
+          check(request.messages.at(-1)?.content.split('[Runtime clock snapshot;')[0]?.trim());
           return toolCallThenFinish('r', 'read_file', { path: 'a' });
         },
         (request) => {
-          check(request.system);
+          check(request.messages.at(-1)?.content.split('[Runtime clock snapshot;')[0]?.trim());
           expect(JSON.stringify(request.messages)).toContain(original);
           return textChunks('已检查，文件内容正常。');
         },
@@ -130,8 +130,8 @@ describe('phone delivery', () => {
         }),
       () => textChunks('已修改 a，并读回确认内容为 changed。'),
       (request) => {
-        expect(request.system).toContain('Detailed mode');
-        expect(request.system).toContain('do not repeat completed tool effects');
+        expect(JSON.stringify(request.messages)).toContain('Detailed mode');
+        expect(JSON.stringify(request.messages)).toContain('do not repeat completed tool effects');
         const context = JSON.stringify(request.messages);
         expect(context).toContain(original);
         expect(context).toContain('已修改 a，并读回确认内容为 changed。');

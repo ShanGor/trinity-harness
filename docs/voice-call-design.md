@@ -330,3 +330,24 @@ synthesizing / speaking
 - **前端延迟类与媒体质量指标**：prompt→首音、barge-in 延迟、WebRTC 建连/丢包/抖动随 WebRTC 媒体客户端交付。
 
 流式 ASR 与配额的任何第一阶段测试通过都不能作为 WebRTC/AEC 已交付的证据。
+
+2026-11-29：Voice settings 新增说话人选择 Peach / 川川（Chuanchuan），与 voiceStyle 分开保存。
+账户 `voiceName` 是有界枚举，旧偏好省略该字段时使用 Peach。迁移 0031 新增
+`users.speech_voice_name`（默认 Peach）；先迁移再启动匹配的 server/Web。
+电话开始时固定说话人与风格，后续句子及等待提示复用该快照；手动播放使用当前账户设置。
+两个服务端合成路径均发送 `voice_name`，`instruct` 仍仅控制表达风格。
+独立 TTS 服务需部署匹配的命名音色实现并加载两个本地 prompt；未知或不可用音色在开始生成前拒绝，
+不静默切换说话人。无 `voice_name` 的旧 TTS 客户端仍使用服务启动时的默认 prompt。
+此更新取代上文“账户只能调整风格、不能选择说话人”的描述；真实设备听测仍为独立验收。
+
+### Output-device drain (2026-11-29)
+
+PCM source `ended` events mark completion of graph rendering, not completion at
+the output device. Natural playback completion now schedules a silent drain using
+base/output latency (100 ms output fallback on older browsers), then rechecks the
+device output timestamp when available. If audible frames are still pending,
+another silent source keeps the graph alive until they pass. Only then may manual
+Play close its AudioContext or a phone call resume listening. Explicit interruption
+and hangup still stop immediately. This is local playback state, with no protocol,
+TTS generation, guest image or database change. Physical-device listening remains
+a separate acceptance gate.

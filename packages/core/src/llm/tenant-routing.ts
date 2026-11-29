@@ -1,5 +1,5 @@
 import {
-  hasLlmSessionOverrides,
+  hasAdvancedLlmSessionOverrides,
   llmSelectionPolicy,
   hasCapability,
   LlmConfigurationError,
@@ -21,6 +21,7 @@ import {
   type TeamStore,
 } from '@trinity-harness/contracts';
 import { newId } from '@trinity-harness/shared';
+import { resolveModelPricingKey } from './model-pricing-key.js';
 import { estimateRequestTokens } from '../context/estimate-tokens.js';
 
 export class TenantLlmRouting implements LlmRoutingPort {
@@ -64,7 +65,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
     if (
       meta.scope === 'team'
         ? !meta.scopeId || !this.teams || !(await this.teams.isMember(meta.scopeId, actor))
-        : meta.userId !== actor && user.role !== 'admin'
+        : meta.userId !== actor
     )
       throw new LlmConfigurationError('FORBIDDEN', 'Session access revoked');
     const state = await this.configs.read(user.tenantId);
@@ -146,7 +147,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
         'Profile unavailable; select an approved profile',
       );
     if (
-      hasLlmSessionOverrides(scope.settings) &&
+      hasAdvancedLlmSessionOverrides(scope.settings) &&
       !hasCapability(scope.identity.role, 'llm.session.tune')
     )
       throw new LlmConfigurationError(
@@ -182,7 +183,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
         if (await this.operations.blocked(scope.identity.tenantId, id, key.versionId)) continue;
       }
       return {
-        model: deployment.pricingKey,
+        model: resolveModelPricingKey(connection, deployment),
         contextTokens: deployment.contextTokens,
         outputTokens: Math.min(
           deployment.outputTokens,
@@ -213,7 +214,10 @@ export class TenantLlmRouting implements LlmRoutingPort {
         'UNAVAILABLE',
         'Profile retired; select another approved profile',
       );
-    if (hasLlmSessionOverrides(settings) && !hasCapability(current.role, 'llm.session.tune'))
+    if (
+      hasAdvancedLlmSessionOverrides(settings) &&
+      !hasCapability(current.role, 'llm.session.tune')
+    )
       throw new LlmConfigurationError(
         'STALE_OVERRIDE',
         'Reset advanced settings after account role change',
@@ -358,7 +362,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
           deploymentId: deployment.id,
           credentialVersionId: key.versionId,
           modelId: deployment.modelId,
-          pricingKey: deployment.pricingKey,
+          pricingKey: resolveModelPricingKey(connection, deployment),
           maxOutputTokens,
           ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
           ...(settings.reasoningBudgetTokens
@@ -374,6 +378,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
         connection,
         deployment: {
           ...deployment,
+          pricingKey: resolveModelPricingKey(connection, deployment),
           settings: {
             ...deployment.settings,
             ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
@@ -385,7 +390,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
               : {}),
           },
         },
-        requiresExpert: hasLlmSessionOverrides(settings),
+        requiresExpert: hasAdvancedLlmSessionOverrides(settings),
         credential: await this.credentials.open(
           identity.tenantId,
           connection.id,

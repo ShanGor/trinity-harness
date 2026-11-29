@@ -91,7 +91,7 @@ it.each(['workspace-write', 'read-only'])(
     );
     expect(llm.requests[0]!.tools?.map((tool) => tool.name)).toEqual(['write_file', 'browser']);
     expect(llm.requests[0]!.system).toContain('ad-hoc Chat');
-    expect(llm.requests[0]!.system).toContain('Current workspace context');
+    expect(JSON.stringify(llm.requests[0]!.messages)).toContain('Current workspace context');
     expect(prepare).toHaveBeenCalled();
     expect(augmented).toHaveBeenCalled();
     expect(browser).toHaveBeenCalledTimes(1);

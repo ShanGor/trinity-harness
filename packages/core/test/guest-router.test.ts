@@ -404,6 +404,20 @@ it('keeps failed startup visible and sends no guest operation', async () => {
   expect(f.fetcher).not.toHaveBeenCalled();
 });
 
+it('reports exhausted node capacity before sending any guest operation', async () => {
+  const f = fixture();
+  f.get.mockResolvedValueOnce({ ...f.record, state: 'stopped' });
+  f.wake.mockRejectedValueOnce(
+    Object.assign(new Error('No node capacity available'), { code: 'WAITING_CAPACITY' }),
+  );
+  await expect(f.router.call(f.meta.id, { kind: 'skillsList' })).rejects.toMatchObject({
+    code: 'GUEST_STARTUP_FAILED',
+    message: 'There is no capacity to start your PC right now. Please try again later.',
+  });
+  expect(f.wake).toHaveBeenCalledOnce();
+  expect(f.fetcher).not.toHaveBeenCalled();
+});
+
 it('cancels startup waiting without dispatching the operation', async () => {
   const controller = new AbortController();
   const f = fixture({

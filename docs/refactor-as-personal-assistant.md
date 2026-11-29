@@ -569,7 +569,8 @@ The primary hierarchy is **Admin > Expert > Member**. Member is the user-facing 
 | Run Main, Chat and Work with configured tools and ordinary approvals            | Yes    | Yes    | Yes   | No           |
 | Select an enabled provider/model for an accessible writable session             | Yes    | Yes    | Yes   | No           |
 | Use approved automatic fallback                                                 | Yes    | Yes    | Yes   | No execution |
-| Tune reasoning/output settings within administrator limits                      | No     | Yes    | Yes   | No           |
+| Choose supported reasoning effort within administrator limits                   | Yes    | Yes    | Yes   | No           |
+| Tune output/reasoning token budgets within administrator limits                 | No     | Yes    | Yes   | No           |
 | Set session-specific fallback order or pin an approved deployment where allowed | No     | Yes    | Yes   | No           |
 | Manage provider endpoints, credentials and model deployments                    | No     | No     | Yes   | No           |
 | Manage default model, approved fallback destinations and emergency switching    | No     | No     | Yes   | No           |
@@ -580,6 +581,8 @@ The primary hierarchy is **Admin > Expert > Member**. Member is the user-facing 
 Member receives a complete assistant experience. Expert adds controls over the user's authorized sessions, not stronger tool grants, higher quotas, arbitrary endpoints or credential access. Advanced controls live in an expandable panel; ordinary users should not need to understand provider protocols. Role changes must be enforced by the server and background execution, including already queued work. Revoking Expert invalidates Expert-only overrides before the next model request; show the required reset rather than silently retaining privileged settings. No role bypasses tool approvals, sensitive-file gates, data exclusions or tenant boundaries.
 
 New ordinary users default to Member. Migrate existing Developer accounts to Member, Admin to Admin and Viewer to Viewer; no automatic Expert promotion or Viewer upgrade. Preserve team `owner/member` roles independently of account roles. The migration must account for old authentication tokens and every server, worker, scheduler and Node Agent reader before emitting new role values.
+
+Admins manage accounts in **Account → Administration · User management**, beside AI configuration. The popup supports email search, account creation, changes to email and role, password resets, and disabling or reactivating accounts. Account history stays attached to the same ID. Tenant authorization and the last active Admin are enforced on the server.
 
 ### 14.2 Configuration and operator experience
 

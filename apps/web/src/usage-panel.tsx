@@ -15,6 +15,9 @@ const compactFormat = new Intl.NumberFormat('en-US', {
 function count(value: number | undefined): string {
   return value === undefined ? 'Unavailable' : countFormat.format(value);
 }
+function seconds(value: number | undefined): string {
+  return value === undefined ? 'Unavailable' : (value / 1000).toFixed(2) + ' s';
+}
 function costs(values: UsageCost[]): string {
   if (!values.length) return 'Cost unavailable';
   return values
@@ -131,6 +134,18 @@ export const UsagePanel = memo(function UsagePanel({
                     : ''}{' '}
                   · {record.purpose} · {costs(record.cost ? [record.cost] : [])}
                 </span>
+                {record.timings && (
+                  <small>
+                    Preparation {seconds(record.timings.preparationMs)} · First output{' '}
+                    {seconds(record.timings.firstOutputMs)}
+                    {' · '}First text {seconds(record.timings.firstTextMs)} · Stream{' '}
+                    {seconds(record.timings.streamMs)}
+                  </small>
+                )}
+                <small>
+                  Input {count(record.tokens.inputTokens)} · Cache read{' '}
+                  {count(record.tokens.cacheReadTokens)}
+                </small>
                 {record.pricing && (
                   <small>
                     {record.pricing.currency} per 1M tokens · Input {record.pricing.input} · Output{' '}

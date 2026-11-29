@@ -183,13 +183,14 @@ export class FirecrackerGuestRouter implements GuestRequestPort {
           if (environment?.state !== 'running') throw new Error('VM startup did not complete');
         } catch (error) {
           signal?.throwIfAborted();
-          throw Object.assign(
-            new Error('Your PC could not finish starting. Please try again later.'),
-            {
-              code: 'GUEST_STARTUP_FAILED',
-              cause: error,
-            },
-          );
+          const message =
+            error instanceof Error && 'code' in error && error.code === 'WAITING_CAPACITY'
+              ? 'There is no capacity to start your PC right now. Please try again later.'
+              : 'Your PC could not finish starting. Please try again later.';
+          throw Object.assign(new Error(message), {
+            code: 'GUEST_STARTUP_FAILED',
+            cause: error,
+          });
         }
       }
       if (environment?.state !== 'running') throw new GuestUnavailableError();

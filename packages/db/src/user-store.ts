@@ -1,6 +1,17 @@
-import type { Identity, PasswordHasher, Role, User, UserStore } from '@trinity-harness/contracts';
+import type {
+  AuthenticatedUser,
+  Identity,
+  PasswordHasher,
+  Role,
+  User,
+  UserStore,
+  UserUpdateOutcome,
+} from '@trinity-harness/contracts';
 import {
+  toolPreferencesSchema,
+  type ToolPreferences,
   historicalRoleSchema,
+  UserCreateError,
   roleSchema,
   historyPreferencesSchema,
   type HistoryPreferences,
@@ -20,6 +31,14 @@ function toUser(row: typeof users.$inferSelect): User {
     email: row.email,
     role: historicalRoleSchema.parse(row.role),
     createdAt: new Date(row.createdAt).toISOString(),
+    disabled: row.disabled,
+  };
+}
+
+function toAuthenticatedUser(row: typeof users.$inferSelect): AuthenticatedUser {
+  return {
+    ...toUser(row),
+    ...(row.credentialVersion ? { credentialVersion: row.credentialVersion } : {}),
   };
 }
 
@@ -31,24 +50,36 @@ export class PgUserStore implements UserStore {
   ) {}
 
   async findByEmail(email: string): Promise<User | null> {
-    const [row] = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
+    const [row] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), eq(users.disabled, false)))
+      .limit(1);
     return row ? toUser(row) : null;
   }
 
-  async findById(userId: string): Promise<User | null> {
-    const [row] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
-    return row ? toUser(row) : null;
+  async findById(userId: string): Promise<AuthenticatedUser | null> {
+    const [row] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.disabled, false)))
+      .limit(1);
+    return row ? toAuthenticatedUser(row) : null;
   }
 
-  async verifyCredentials(email: string, password: string): Promise<User | null> {
-    const [row] = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
+  async verifyCredentials(email: string, password: string): Promise<AuthenticatedUser | null> {
+    const [row] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.email, email), eq(users.disabled, false)))
+      .limit(1);
     if (!row) {
       // Fail-closed without an oracle: burn comparable work on unknown users.
       await this.hasher.verify(password, '$scrypt$unknown$unknown');
       return null;
     }
     const ok = await this.hasher.verify(password, row.passwordHash);
-    return ok ? toUser(row) : null;
+    return ok ? toAuthenticatedUser(row) : null;
   }
 
   async createUser(input: {
@@ -56,21 +87,38 @@ export class PgUserStore implements UserStore {
     email: string;
     passwordHash: string;
     role: Role;
+    actorId?: string;
   }): Promise<User> {
-    const [row] = await this.db
-      .insert(users)
-      .values({
-        id: newId(),
-        tenantId: input.tenantId,
-        email: input.email,
-        passwordHash: input.passwordHash,
-        role: roleSchema.parse(input.role),
-      })
-      .returning();
-    if (!row) {
-      throw new Error('createUser: no row returned');
-    }
-    return toUser(row);
+    return this.db.transaction(async (tx) => {
+      if (input.actorId) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.tenantId}, 0))`);
+        const [actor] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(
+            and(
+              eq(users.id, input.actorId),
+              eq(users.tenantId, input.tenantId),
+              eq(users.role, 'admin'),
+              eq(users.disabled, false),
+            ),
+          );
+        if (!actor) throw new UserCreateError('forbidden');
+      }
+      const [row] = await tx
+        .insert(users)
+        .values({
+          id: newId(),
+          tenantId: input.tenantId,
+          email: input.email,
+          passwordHash: input.passwordHash,
+          role: roleSchema.parse(input.role),
+        })
+        .onConflictDoNothing({ target: users.email })
+        .returning();
+      if (!row) throw new UserCreateError('email_taken');
+      return toUser(row);
+    });
   }
 
   async setRole(
@@ -79,42 +127,116 @@ export class PgUserStore implements UserStore {
     role: Role,
     actorId?: string,
   ): Promise<'updated' | 'not_found' | 'last_admin' | 'forbidden'> {
-    const parsed = roleSchema.parse(role);
-    return this.db.transaction(async (tx) => {
-      // Serialize all role changes in a tenant, including concurrent demotions.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${tenantId}, 0))`);
-      if (actorId) {
-        const [actor] = await tx
-          .select({ role: users.role })
-          .from(users)
-          .where(and(eq(users.id, actorId), eq(users.tenantId, tenantId)));
-        if (actor?.role !== 'admin') return 'forbidden';
-      }
-      const [target] = await tx
-        .select()
-        .from(users)
-        .where(and(eq(users.tenantId, tenantId), eq(users.id, userId)))
-        .for('update');
-      if (!target) return 'not_found';
-      if (target.role === 'admin' && parsed !== 'admin') {
-        const admins = await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(and(eq(users.tenantId, tenantId), eq(users.role, 'admin')));
-        if (admins.length < 2) return 'last_admin';
-      }
-      await tx.update(users).set({ role: parsed }).where(eq(users.id, userId));
-      await tx.insert(auditLog).values({
-        id: newId(),
-        tenantId,
-        userId: actorId ?? 'operator',
-        action: 'admin/user-role',
-        target: userId,
-        result: 'ok',
-        detail: { before: historicalRoleSchema.parse(target.role), role: parsed },
+    const outcome = await this.updateUser(tenantId, userId, { role }, actorId, 'admin/user-role');
+    if (outcome === 'email_taken') throw new Error('Unexpected email conflict on role update');
+    return outcome;
+  }
+
+  async updateUser(
+    tenantId: string,
+    userId: string,
+    changes: { email?: string; passwordHash?: string; role?: Role; disabled?: boolean },
+    actorId?: string,
+    action = 'admin/user-update',
+  ): Promise<UserUpdateOutcome> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        // Serialize changes affecting the set of enabled Admins.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${tenantId}, 0))`);
+        if (actorId) {
+          const [actor] = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(
+                eq(users.id, actorId),
+                eq(users.tenantId, tenantId),
+                eq(users.role, 'admin'),
+                eq(users.disabled, false),
+              ),
+            );
+          if (!actor) return 'forbidden';
+        }
+        const scope = and(eq(users.tenantId, tenantId), eq(users.id, userId));
+        const [target] = await tx.select().from(users).where(scope).for('update');
+        if (!target) return 'not_found';
+        const role = changes.role === undefined ? target.role : roleSchema.parse(changes.role);
+        const disabled = changes.disabled ?? target.disabled;
+        if (target.role === 'admin' && !target.disabled && (role !== 'admin' || disabled)) {
+          const admins = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(eq(users.tenantId, tenantId), eq(users.role, 'admin'), eq(users.disabled, false)),
+            )
+            .limit(2);
+          if (admins.length < 2) return 'last_admin';
+        }
+        const revoke =
+          role !== target.role ||
+          disabled !== target.disabled ||
+          changes.passwordHash !== undefined;
+        await tx
+          .update(users)
+          .set({
+            email: changes.email,
+            passwordHash: changes.passwordHash,
+            role,
+            disabled,
+            credentialVersion: revoke ? newId() : undefined,
+          })
+          .where(scope);
+        await tx.insert(auditLog).values({
+          id: newId(),
+          tenantId,
+          userId: actorId ?? 'operator',
+          action,
+          target: userId,
+          result: 'ok',
+          detail: {
+            before: historicalRoleSchema.parse(target.role),
+            role,
+            disabled,
+            emailChanged: changes.email !== undefined && changes.email !== target.email,
+            passwordChanged: changes.passwordHash !== undefined,
+          },
+        });
+        return 'updated';
       });
-      return 'updated';
-    });
+    } catch (error) {
+      const cause: unknown = error instanceof Error ? error.cause : undefined;
+      if (
+        cause &&
+        typeof cause === 'object' &&
+        'constraint' in cause &&
+        cause.constraint === 'users_email_key'
+      )
+        return 'email_taken';
+      throw error;
+    }
+  }
+
+  async getToolPreferences(tenantId: string, userId: string): Promise<ToolPreferences> {
+    const [row] = await this.db
+      .select({ preferences: users.toolPreferences })
+      .from(users)
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
+      .limit(1);
+    if (!row) throw new Error('Tool preferences unavailable');
+    return toolPreferencesSchema.parse(row.preferences);
+  }
+  async setToolPreferences(
+    tenantId: string,
+    userId: string,
+    preferences: ToolPreferences,
+  ): Promise<boolean> {
+    const parsed = toolPreferencesSchema.parse(preferences);
+    const rows = await this.db
+      .update(users)
+      .set({ toolPreferences: parsed })
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
+      .returning({ id: users.id });
+    return rows.length === 1;
   }
 
   async getHistoryPreferences(
@@ -144,7 +266,7 @@ export class PgUserStore implements UserStore {
 
   async getSpeechPreferences(tenantId: string, userId: string): Promise<SpeechPreferences | null> {
     const [row] = await this.db
-      .select({ voiceStyle: users.speechVoiceStyle })
+      .select({ voiceStyle: users.speechVoiceStyle, voiceName: users.speechVoiceName })
       .from(users)
       .where(and(eq(users.tenantId, tenantId), eq(users.id, userId)))
       .limit(1);
@@ -159,7 +281,7 @@ export class PgUserStore implements UserStore {
     const parsed = speechPreferencesSchema.parse(preferences);
     const rows = await this.db
       .update(users)
-      .set({ speechVoiceStyle: parsed.voiceStyle })
+      .set({ speechVoiceStyle: parsed.voiceStyle, speechVoiceName: parsed.voiceName ?? 'peach' })
       .where(and(eq(users.tenantId, tenantId), eq(users.id, userId)))
       .returning({ id: users.id });
     return rows.length === 1;

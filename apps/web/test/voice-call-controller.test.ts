@@ -577,7 +577,10 @@ describe('VoiceCallController', () => {
   );
 
   it('runs a complete turn and speaks stable sentences before resuming listening', async () => {
-    const saved = { voiceStyle: '标准普通话，沉稳温柔的成年女声，耐心自然。' };
+    const saved = {
+      voiceName: 'chuanchuan' as 'peach' | 'chuanchuan',
+      voiceStyle: '标准普通话，沉稳温柔的成年女声，耐心自然。',
+    };
     const getSpeechPreferences = vi.fn(async () => ({ ...saved }));
     const { controller, deps, players } = setup({ getSpeechPreferences });
     await controller.start();
@@ -594,17 +597,20 @@ describe('VoiceCallController', () => {
     controller.update(responseItems('First sentence. Second', false), true, false);
     await vi.waitFor(() =>
       expect(deps.synthesize).toHaveBeenCalledWith('First sentence.', expect.anything(), {
+        voiceName: 'chuanchuan',
         voiceStyle: '标准普通话，沉稳温柔的成年女声，耐心自然。',
       }),
     );
     expect(controller.getSnapshot().status).toBe('thinking');
 
+    saved.voiceName = 'peach';
     saved.voiceStyle = '清晰自然的成年男声';
     controller.update(responseItems('First sentence. Second sentence.', true), false, false);
     await vi.waitFor(() => expect(deps.synthesize).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(controller.getSnapshot().status).toBe('listening'));
 
     expect(deps.synthesize).toHaveBeenNthCalledWith(2, 'Second sentence.', expect.anything(), {
+      voiceName: 'chuanchuan',
       voiceStyle: '标准普通话，沉稳温柔的成年女声，耐心自然。',
     });
     expect(getSpeechPreferences).toHaveBeenCalledOnce();

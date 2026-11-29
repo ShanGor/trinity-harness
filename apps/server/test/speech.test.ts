@@ -171,6 +171,7 @@ describe('speech proxy routes (docs/design.md §10)', () => {
       text: 'Say this.',
       language: 'Auto',
       instruct: DEFAULT_SPEECH_STYLE,
+      voice_name: 'peach',
     });
   });
 
@@ -180,7 +181,7 @@ describe('speech proxy routes (docs/design.md §10)', () => {
       const res = await fetch(`${baseUrl}/api/speech/synthesis/stream`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, voiceStyle }),
+        body: JSON.stringify({ text, voiceStyle, voiceName: 'chuanchuan' }),
       });
       expect(res.status).toBe(200);
       await res.text();
@@ -188,6 +189,7 @@ describe('speech proxy routes (docs/design.md §10)', () => {
         text,
         language: 'Chinese',
         instruct: voiceStyle,
+        voice_name: 'chuanchuan',
       });
     }
     for (const voiceStyle of ['', ' ', 'a'.repeat(1001)]) {
@@ -198,6 +200,17 @@ describe('speech proxy routes (docs/design.md §10)', () => {
       });
       expect(res.status).toBe(400);
     }
+  });
+
+  it('rejects unknown voice names before synthesis', async () => {
+    const count = tts.requests.length;
+    const res = await fetch(`${baseUrl}/api/speech/synthesis/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Hello', voiceName: '../other' }),
+    });
+    expect(res.status).toBe(400);
+    expect(tts.requests).toHaveLength(count);
   });
 
   it('passes the Chinese hint to TTS for numeric speech', async () => {

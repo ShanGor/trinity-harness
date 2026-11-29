@@ -33,6 +33,10 @@ import {
   llmSessionSettingsWriteSchema,
   llmProbeRequestSchema,
   userListSchema,
+  userCreateSchema,
+  userUpdateSchema,
+  userSchema,
+  type UserUpdate,
   userRoleUpdateSchema,
 } from '@trinity-harness/shared';
 import {
@@ -64,7 +68,12 @@ import {
   type WorkspaceDocumentRequest,
   type WorkspaceDocument,
 } from '@trinity-harness/shared';
-import { historyPreferencesSchema, type HistoryPreferences } from '@trinity-harness/shared';
+import {
+  toolPreferencesSchema,
+  type ToolPreferences,
+  historyPreferencesSchema,
+  type HistoryPreferences,
+} from '@trinity-harness/shared';
 import {
   personaSchema,
   personaHistorySchema,
@@ -406,8 +415,28 @@ export class AcpClient {
     });
   }
 
-  async listTenantUsers(): Promise<User[]> {
-    return userListSchema.parse(await this.assistantRequest('/api/admin/users')).users;
+  async listTenantUsers(signal?: AbortSignal): Promise<User[]> {
+    return userListSchema.parse(
+      await this.assistantRequest('/api/admin/users', 'GET', undefined, signal),
+    ).users;
+  }
+  async createTenantUser(input: { email: string; password: string; role: Role }): Promise<User> {
+    return userSchema.parse(
+      (
+        (await this.assistantRequest(
+          '/api/admin/users',
+          'POST',
+          userCreateSchema.parse(input),
+        )) as { user: unknown }
+      ).user,
+    );
+  }
+  async updateTenantUser(userId: string, changes: UserUpdate): Promise<void> {
+    await this.assistantRequest(
+      `/api/admin/users/${encodeURIComponent(userId)}`,
+      'PATCH',
+      userUpdateSchema.parse(changes),
+    );
   }
   async setTenantUserRole(userId: string, role: Role): Promise<void> {
     await this.assistantRequest(
@@ -601,6 +630,21 @@ export class AcpClient {
     if (res.status === 204) return undefined;
     return res.json();
   }
+  async getToolPreferences(signal?: AbortSignal): Promise<ToolPreferences> {
+    return toolPreferencesSchema.parse(
+      await this.assistantRequest('/api/me/tool-preferences', 'GET', undefined, signal),
+    );
+  }
+  async setToolPreferences(preferences: ToolPreferences): Promise<ToolPreferences> {
+    return toolPreferencesSchema.parse(
+      await this.assistantRequest(
+        '/api/me/tool-preferences',
+        'PUT',
+        toolPreferencesSchema.parse(preferences),
+      ),
+    );
+  }
+
   async getHistoryPreferences(signal?: AbortSignal): Promise<HistoryPreferences | null> {
     const result = (await this.assistantRequest(
       '/api/me/history-preferences',

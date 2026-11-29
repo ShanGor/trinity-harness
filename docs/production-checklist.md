@@ -4,6 +4,12 @@
 > Walk top to bottom before declaring a release ready; record evidence
 > (command output / screenshot) next to each item.
 
+## Admin personal-session isolation (2026-11-29)
+
+- [x] Remove tenant-wide Admin personal-session access from listing, REST/ACP, inline execution and LLM routing; enforce worker owner/tenant checks. Focused regressions: 76 passed; lint and workspace typechecks passed, including PostgreSQL listing and team membership behavior.
+- [ ] Roll matching API and agent-worker builds; sign in separately as the local Admin and a second Admin, verify private session lists and direct-ID REST/ACP denial in both directions, and retain account management/team membership access. No data migration or ownership changes are needed.
+- [ ] Resolve the broader-suite memory consolidation `save` failure (expected Persona missing); this path runs a direct Loop independently of the changed HTTP/worker/routing gates.
+
 ## Returning to personal Work (2026-11-29)
 
 - [x] Apply additive migrations 0029 and 0030 locally and exercise terminal reconciliation, quiet-hour deferral and duplicate ticks with an isolated PostgreSQL schema.
@@ -385,3 +391,36 @@ See the [Steering specification](in-flight-steering-gap-analysis.md#9-implementa
 
 - [x] Implement the 2026-11-27 shared sidebar scroll area, searchable All conversations and derived unused-automation-workspace filtering. Pass 390 frontend/API/PostgreSQL tests, lint, workspace typechecks, formatting and Web build; inspect mocked desktop, short-window and mobile layouts.
 - [ ] Deploy matching session-summary readers/server and Web. Confirm the actual Nightly memory workspace leaves Recent, ordinary source conversations remain available, Scheduled run access works and scrolling/search/drafts remain usable on authenticated desktop and real phones. No migration or guest rebuild is needed.
+
+- [ ] Named TTS voices: deploy the independent TTS service with Peach and Chuanchuan prompts before matching server/Web; apply migration 0031. Verify account persistence, both voices on playback, and a call retaining its initial voice after settings change on another device. Local smoke checks do not establish physical-device acceptance.
+
+### Admin user management rollout
+
+- [ ] Apply migration 0032 and deploy matching Web, server, agent worker, control worker and Node Agent readers before using the new account controls.
+- [ ] In the deployed Admin account menu, use a disposable account to verify creation, email and role changes, password reset, disable and reactivation. Confirm old tokens are rejected and the last active Admin cannot be disabled or demoted.
+
+### Tool preferences and context stability (2026-11-29)
+
+- [x] Source includes owner opt-outs, session restrictions, explicit-write defaults
+      for new profiles, stable control suffixes and durable request diagnostics.
+- [x] Migration 0033 reviewed and applied to isolated PostgreSQL; owner fences and
+      profile persistence checked against that database.
+- [x] Deployed matching local account settings readers, migration 0033 and loop writers; authenticated Member settings reads and service health passed.
+- [ ] Activate expanded stable segments only after real-provider cache, correctness
+      and latency evaluation; deterministic prefix equality does not prove a cache hit.
+
+### Member reasoning and price association (2026-11-29)
+
+- [x] Member effort selection retains bounded provider compatibility and Expert-only
+      numeric/pin/fallback controls; deterministic API, UI and runtime tests.
+- [x] Exact direct MiniMax routes resolve the fixed catalog before planning and
+      request receipts, with separate China/global currency and explicit-rate precedence.
+- [x] Matching local containers deployed; health and authenticated Member catalog
+      verified, plus deployed MiniMax rate resolution without provider inference.
+- [ ] Real-provider billing comparison remains separate; historical unavailable
+      rates/tokens stay unavailable and subscription routes have no invented token cost.
+
+- [ ] Accept PCM output-device drain on physical desktop/Android/iOS and Bluetooth
+      outputs: the last syllable must finish before manual Play ends or phone
+      listening resumes. Chromium device-clock and deterministic tests passed;
+      local TTS WAV/stream sample counts matched. These do not replace listening.

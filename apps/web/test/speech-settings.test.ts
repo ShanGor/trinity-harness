@@ -54,8 +54,23 @@ describe('account voice settings', () => {
     await click('Save voice');
     expect(client.setSpeechPreferences).toHaveBeenCalledExactlyOnceWith({
       voiceStyle: DEFAULT_SPEECH_STYLE,
+      voiceName: 'peach',
     });
     expect(close).toHaveBeenCalledOnce();
+  });
+  it('saves the selected named voice without replacing its style', async () => {
+    await render();
+    const select = document.querySelector<HTMLSelectElement>('#speech-voice-name')!;
+    expect(select.value).toBe('peach');
+    await act(async () => {
+      select.value = 'chuanchuan';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click('Save voice');
+    expect(client.setSpeechPreferences).toHaveBeenCalledWith({
+      voiceName: 'chuanchuan',
+      voiceStyle: '自然温柔的成年女声',
+    });
   });
   it('preserves an unconfirmed save and requires reload before retrying', async () => {
     vi.mocked(client.setSpeechPreferences).mockRejectedValue(new Error('network'));

@@ -5,6 +5,22 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Admin personal-session isolation — 2026-11-29
+
+Removed the legacy tenant-wide Admin exception from PostgreSQL session listings,
+REST/ACP session authorization, inline execution and tenant LLM routing. Worker
+admission and subsequent context checks enforce owner/tenant boundaries. Admins
+retain tenant account/configuration operations and ordinary team membership access;
+they cannot read, export, prompt, cancel, change policy or close another owner's
+personal conversation. Existing session owners and append-only logs are unchanged;
+no migration is required.
+
+Validation: 76 focused auth/store/worker/routing/media tests passed. The broader
+server/worker/database run passed 275 tests and skipped 43; the separate memory
+consolidation `save` scenario failed because the expected Persona was absent.
+Lint and all workspace typechecks passed. Matching API/worker rollout and authenticated two-account acceptance
+remain release gates.
+
 ### Personal recall specificity — 2026-11-29
 
 PostgreSQL lexical history searches with no searchable terms now return an empty page. A search for a literal underscore in a column name also stays scoped to that spelling. Fact and playbook searches escape PostgreSQL pattern characters. The personal evaluation runner now submits resource-free dialogue verbatim and records the submitted prompt. Paired synthetic trials identified disclosure on missing facts even without a recall call. The PostgreSQL fix is verified locally and awaits rollout. [Trial results](intent-evaluation-results.md#personal-recall-specificity--2026-11-29)
@@ -1099,3 +1115,93 @@ Validation: 334 frontend tests across 35 files, including a new action-expansion
 Supersedes the previous neutral revision, which left Login unchanged and made Main's material effect almost invisible. The revised strategy documents the differences from Apple's layered navigation/material approach. Implemented a shared blue/lavender/mint luminous backdrop, inset 26px glass sidebar, separate 28px reading plane and composer, frosted inset header, consistent line navigation icons, pill action groups, stronger type hierarchy and a dimensional Login card with inset fields and a raised primary action. Supported material fills are 58% navigation/72% controls with bounded 28px blur and edge highlights. Transcript width now aligns with the 780px composer. Login authentication, session/ACP controls and stable composer nodes remain intact. Solid/focus/contrast and reduced-motion fallback rules are retained.
 
 Validation: 334 frontend tests across 35 files pass after updating the New label assertion for its vector icon; repository lint and frontend typecheck pass. Production build passes with the existing large-chunk advisory. Agent-browser inspected actual local Login/Main at desktop/mobile sizes, empty and populated conversations using mocked ACP delivery, sidebar states and expanded header actions. At 360/390/768/1280/1440px, page width matched viewport width and the typed draft survived resizing. Temporary visual evidence: `/tmp/trinity-soft-login-desktop.png`, `/tmp/trinity-soft-login-mobile.png`, `/tmp/trinity-soft-main-desktop.png`, `/tmp/trinity-soft-main-mobile.png`, `/tmp/trinity-soft-conversation-desktop.png`, `/tmp/trinity-soft-conversation-mobile.png`. These are synthetic content fixtures, not production-session screenshots. Authenticated deployment, Safari/real-phone keyboard and safe-area behavior, measured composited contrast, preference/fallback rendering, attachments/approval/voice visual acceptance remain open. No deployment was performed in this revision.
+
+### Named TTS voices (2026-11-29)
+
+- Added account speaker choice Peach / 川川 (Chuanchuan), persisted separately from delivery style by migration 0031. Legacy preferences resolve to Peach. Calls pin both fields; HTTP and media synthesis forward `voice_name`.
+- Local independent `/home/sam/ai/tts/tts_server.py` loads both operator-owned prompts and resolves voices per request without changing shared default state. Unknown/unavailable voices fail before generation. Deploy this external source and prompts to other TTS nodes before the updated application.
+- Physical-device listening acceptance remains separate from deterministic routing tests and local synthesis smoke checks.
+- Verification: relevant speech/account/database/phone tests pass; repository lint and typecheck pass. Migration 0031 applied to the configured local database. The independent local TTS service restarted with both named voices; both `/tts` WAV and `/tts/stream` PCM synthesis succeeded for each voice at 24 kHz. Four Python selection/RNG tests passed. Application rebuild/redeployment is still required for the running UI to expose the selector.
+
+### Admin user management (2026-11-29)
+
+The account menu exposes **Administration · User management** beside AI configuration. Admins can search, create, edit, reset passwords, disable and reactivate tenant accounts. Migration 0032 adds account status and a credential version for token invalidation. Account changes preserve the ID and history, and concurrent writes protect the last active Admin.
+
+Verification passed with 74 focused tests, including browser component, server authentication and PostgreSQL store coverage. Repository lint and typecheck passed. Migration 0032 was applied to an isolated PostgreSQL instance. Live rollout remains pending.
+
+### Tool description review (2026-11-29)
+
+Shortened browser, task, calendar, Persona and research descriptions while retaining
+operation prerequisites, evidence selectors, source provenance and approval guidance.
+Using the inspected live-capability request as a baseline, description bytes fall by
+4,353 (25–46% per edited tool), reducing total tool definitions from 40,997 to
+36,644 bytes. These are UTF-8 sizes, not provider-token or latency measurements.
+Parameter schemas and runtime validation are unchanged. Existing focused suites
+pass alongside lint, typecheck and scoped formatting checks. Source-only delivery;
+deployment and real-provider behavior/latency evaluation remain pending.
+
+### Tool preferences, explicit memory defaults and request diagnostics (2026-11-29)
+
+Implemented account tool opt-outs and per-conversation restrictions through the
+existing policy gate, including authenticated storage, client methods, settings
+forms and pre-dispatch/effect revalidation for parent/child loops. Migration 0033
+adds owner tool preferences and changes new Persona defaults to explicit writes;
+existing saved automatic-memory choices are preserved. Calendar reminders and
+schedule enablement retain separate controls.
+
+Changing control guidance is recorded in the runtime clock suffix; fixed system
+text stays stable. Personal side Chat and Work support the existing opt-in stable
+segments. Section sizes, model phase timings, tool execution durations and terminal
+timings are durable optional fields; per-request phases/cache counts appear in
+usage details. Validation passed with 1,539 broad-suite tests (24 opt-in skips), 24 isolated
+PostgreSQL integration tests and subsequent targeted policy/context checks.
+Repository lint, typecheck, production Web build and scoped formatting passed.
+Desktop and 390px mobile settings were inspected with an isolated agent-browser
+fixture. Migration 0033 was applied to the configured PostgreSQL and matching
+Podman services were deployed. Health and authenticated Member tool-preference
+and session-settings reads passed. Stable-segment activation and real-provider
+cache/latency acceptance remain separate; CONTEXT_SEGMENTS_ENABLED stays false.
+
+### Member reasoning and managed pricing repair (2026-11-29)
+
+Member session model selection now includes supported reasoning effort, through
+an explicit catalog capability and the ordinary settings event. Numeric budgets,
+pinning and fallback overrides remain Expert-only; Viewer cannot write settings.
+Runtime resolution/admission preserves this split after role changes.
+
+Managed MiniMax exact direct endpoint/model routes with the old `unpriced`
+placeholder now resolve their catalog key before planning, dispatch and probes.
+China M3 and global Flash rates were checked against the official tables and added
+to the fixed catalog. Explicit mappings, unknown gateways and Kimi Code subscription
+pricing remain unchanged. Historical usage is never repriced.
+
+Validation: 96 tests across accounting/catalog, routing, API and model-picker UI
+passed; typecheck, lint and Web production build passed. Deployed matching local
+containers. Health recovered; authenticated Member `/api/llm/models` returned 200,
+`canSelectReasoning: true`, `canTune: false`, with Kimi K3 effort available.
+Read-only checks using the deployed code resolved both saved China MiniMax models
+to CNY rate/cost estimates. No provider inference was invoked, no live user settings
+were changed, and historical usage was preserved. Kimi Code stays unpriced because
+its subscription has no configured per-token monetary rate.
+
+### TTS playback tail and development runtime capacity (2026-11-29)
+
+- [x] Reproduced a browser output-device clock lag of about 33 ms at the PCM source
+      ended event. The old manual player immediately closed the AudioContext then.
+      Natural completion now drains reported device latency and checks the output
+      timestamp before closing or reopening the phone microphone; explicit stop is
+      still immediate. A real Chromium fixture confirmed the completion callback's
+      device timestamp passed the final audible sample after the fix.
+- [x] Compared both named voices through local TTS WAV and streaming endpoints:
+      the comparison sentence had identical sample counts in both paths. Retained
+      original TTS generation settings; these checks do not establish subjective
+      pronunciation or physical-device quality.
+- [x] Relevant player/speech/phone tests: 81 passed. Repository lint, Web typecheck
+      and production Web build passed (existing bundle-size warning).
+- [x] Expanded the local development node inventory from 4 vCPUs / 6144 MiB to
+      8 vCPUs / 12288 MiB, leaving per-user 2-vCPU / 2048-MiB guests unchanged.
+      Provisioned the new owner's separate data disk/network using the verified
+      installed image, confirmed a fresh running generation and a successful
+      authenticated owner/session-scoped guest command. Existing VMs retained
+      their generations. This remains development capacity, not production isolation
+      or automatic new-user provisioning.

@@ -240,7 +240,7 @@ sudo bash scripts/provision-firecracker-development-environment.sh \
   /srv/trinity-node/instances/<environment-id>-<generation>.json
 ```
 
-This provisioning script is limited to `development-unencrypted` storage. It creates a fresh per-environment data disk and isolated namespace; when the optional host gateway is active, it adds the host-routed IPv4 path. It refuses existing volumes/namespaces. Per-user volume/network provisioning is still an operator step, not an automatic user-computer provisioner. Guest supervisor, vsock bridge and execution configuration are described in [runtime implementation](../../docs/runtime-implementation.md#实验性-guest-执行面).
+This provisioning script is limited to `development-unencrypted` storage. If the installed images came from a different development guest build directory, pass that directory as the second argument. The script verifies the marked build and requires its kernel and rootfs to match the installed images. It creates a fresh per-environment data disk and isolated namespace; when the optional host gateway is active, it adds the host-routed IPv4 path. It refuses existing volumes/namespaces. Per-user volume/network provisioning is still an operator step, not an automatic user-computer provisioner. Guest supervisor, vsock bridge and execution configuration are described in [runtime implementation](../../docs/runtime-implementation.md#实验性-guest-执行面).
 
 ## Public browser acceptance on an assigned guest
 

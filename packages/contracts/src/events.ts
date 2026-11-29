@@ -99,6 +99,12 @@ export const turnStartEventSchema = z.object({
 export const turnEndEventSchema = z.object({
   ...baseFields,
   type: z.literal('turn/end'),
+  timings: z
+    .object({
+      elapsedMs: z.number().nonnegative(),
+      finalizationMs: z.number().nonnegative(),
+    })
+    .optional(),
   promptId: z.uuid().optional(),
   reason: z.enum(['completed', 'max-tokens', 'blocked', 'aborted', 'error']),
   detail: z.string().optional(),
@@ -150,6 +156,7 @@ export const toolCallEventSchema = z.object({
 export const toolResultEventSchema = z.object({
   ...baseFields,
   type: z.literal('tool/result'),
+  durationMs: z.number().nonnegative().optional(),
   effect: toolEffectSchema.optional(),
   callId: z.string().min(1),
   value: z.unknown(),

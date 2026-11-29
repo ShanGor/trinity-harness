@@ -42,6 +42,7 @@ export interface Identity {
   userId: string;
   tenantId: string;
   role: Role;
+  credentialVersion?: string;
 }
 
 export const userSchema = z.object({
@@ -50,8 +51,10 @@ export const userSchema = z.object({
   email: z.string().email(),
   role: roleSchema,
   createdAt: z.iso.datetime(),
+  disabled: z.boolean().optional(),
 });
 export type User = z.infer<typeof userSchema>;
+export type AuthenticatedUser = User & { credentialVersion?: string };
 
 export const sessionMetaSchema = z.object({
   id: z.uuid(),
@@ -147,8 +150,60 @@ export const historyPreferencesSchema = z
   .strict();
 export type HistoryPreferences = z.infer<typeof historyPreferencesSchema>;
 
+export const configurableToolSchema = z.enum([
+  'browser',
+  'research',
+  'calendar',
+  'persona',
+  'recall',
+  'memory_propose',
+  'memory_merge',
+  'read_file',
+  'read_blob',
+  'glob',
+  'write_file',
+  'edit_file',
+  'bash',
+  'skill',
+  'subagent',
+  'lsp_hover',
+  'lsp_symbols',
+  'lsp_diagnostics',
+  'lsp_rename',
+]);
+export const toolPreferencesSchema = z
+  .object({
+    disabledTools: z
+      .array(configurableToolSchema)
+      .max(configurableToolSchema.options.length)
+      .transform((tools) => [...new Set(tools)].sort()),
+  })
+  .strict();
+export type ToolPreferences = z.infer<typeof toolPreferencesSchema>;
+
+/** Apply owner opt-outs without relaxing session restrictions. */
+export function restrictTools(
+  policy: PermissionPolicy | undefined,
+  preferences: ToolPreferences,
+): PermissionPolicy {
+  const tools = { ...policy?.tools };
+  for (const name of preferences.disabledTools) tools[name] = 'denied';
+  return {
+    onAsk: policy?.onAsk ?? 'ask',
+    allowWorkspaceInternalBash: policy?.allowWorkspaceInternalBash ?? false,
+    ...policy,
+    tools,
+  };
+}
+
 /** User directory (per-tenant). */
 export interface UserStore {
+  getToolPreferences?(tenantId: string, userId: string): Promise<ToolPreferences>;
+  setToolPreferences?(
+    tenantId: string,
+    userId: string,
+    preferences: ToolPreferences,
+  ): Promise<boolean>;
   getHistoryPreferences?(tenantId: string, userId: string): Promise<HistoryPreferences | null>;
   setHistoryPreferences?(
     tenantId: string,
@@ -156,19 +211,26 @@ export interface UserStore {
     preferences: HistoryPreferences,
   ): Promise<boolean>;
   findByEmail(email: string): Promise<User | null>;
-  findById(userId: string): Promise<User | null>;
+  findById(userId: string): Promise<AuthenticatedUser | null>;
   /**
    * Login verification: looks up by email and checks the password with the
    * store's injected {@link PasswordHasher}. Returns null for unknown email OR
    * wrong password (fail-closed, no oracle — same code path both ways).
    */
-  verifyCredentials(email: string, password: string): Promise<User | null>;
+  verifyCredentials(email: string, password: string): Promise<AuthenticatedUser | null>;
   createUser(input: {
     tenantId: string;
     email: string;
     passwordHash: string;
     role: Role;
+    actorId?: string;
   }): Promise<User>;
+  updateUser?(
+    tenantId: string,
+    userId: string,
+    changes: { email?: string; passwordHash?: string; role?: Role; disabled?: boolean },
+    actorId: string,
+  ): Promise<UserUpdateOutcome>;
   /** Transactionally protects the last tenant Admin. Missing users remain tenant-private. */
   setRole?(
     tenantId: string,
@@ -203,7 +265,7 @@ export interface SessionMetaStore {
   get(sessionId: string): Promise<SessionMeta | null>;
   /** Atomically bind a legacy null-workspace Chat and append its workspace receipt. */
   bindChatWorkspace?(sessionId: string, workspaceUri: string): Promise<SessionMeta>;
-  /** Own sessions for member/expert/viewer; whole tenant for admin. */
+  /** Own personal sessions plus member-accessible team sessions, for every account role. */
   listForIdentity(identity: Identity): Promise<SessionMeta[]>;
   /** Fill the title from the first prompt when a session began with an upload. */
   setTitleIfEmpty(sessionId: string, title: string): Promise<void>;
@@ -223,3 +285,30 @@ export interface TokenService {
 }
 export const userListSchema = z.object({ users: z.array(userSchema) });
 export const userRoleUpdateSchema = z.object({ role: roleSchema }).strict();
+
+const accountEmailSchema = z.string().trim().max(254).pipe(z.email());
+const accountPasswordSchema = z.string().min(8).max(200);
+export const userCreateSchema = z
+  .object({
+    email: accountEmailSchema,
+    password: accountPasswordSchema,
+    role: roleSchema.default('member'),
+  })
+  .strict();
+export const userUpdateSchema = z
+  .object({
+    email: accountEmailSchema.optional(),
+    password: accountPasswordSchema.optional(),
+    role: roleSchema.optional(),
+    disabled: z.boolean().optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, 'Enter at least one change');
+export type UserUpdate = z.infer<typeof userUpdateSchema>;
+export type UserUpdateOutcome =
+  'updated' | 'not_found' | 'last_admin' | 'forbidden' | 'email_taken';
+export class UserCreateError extends Error {
+  constructor(readonly code: 'email_taken' | 'forbidden') {
+    super(code);
+  }
+}

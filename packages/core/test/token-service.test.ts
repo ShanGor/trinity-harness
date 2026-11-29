@@ -5,6 +5,17 @@ import { HmacTokenService } from '../src/index.js';
 const identity = { userId: 'u1', tenantId: 't1', role: 'member' as const };
 
 describe('HmacTokenService (M2)', () => {
+  it('preserves the signed credential version', async () => {
+    const tokens = new HmacTokenService('a'.repeat(32));
+    const identity = {
+      userId: 'user',
+      tenantId: 'tenant',
+      role: 'member' as const,
+      credentialVersion: crypto.randomUUID(),
+    };
+    expect(await tokens.verify(await tokens.issue(identity))).toEqual(identity);
+  });
+
   it('round-trips an identity', async () => {
     const tokens = new HmacTokenService('a'.repeat(32));
     const token = await tokens.issue(identity);

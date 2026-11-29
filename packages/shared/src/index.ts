@@ -88,6 +88,13 @@ export {
 
 export { attachmentUploadErrorSchema } from '@trinity-harness/contracts';
 
+export {
+  configurableToolSchema,
+  toolPreferencesSchema,
+  restrictTools,
+  parsePermissionPolicy,
+  type ToolPreferences,
+} from '@trinity-harness/contracts';
 export { historyPreferencesSchema, type HistoryPreferences } from '@trinity-harness/contracts';
 
 export { steeringInputSchema, type SteeringInput } from '@trinity-harness/contracts';
@@ -119,7 +126,7 @@ export type { LlmProfilesResponse, LlmSessionSettingsResponse } from '@trinity-h
 export { llmProbeResultSchema } from '@trinity-harness/contracts';
 export type { LlmProbeResult } from '@trinity-harness/contracts';
 export { userSchema } from '@trinity-harness/contracts';
-export type { User } from '@trinity-harness/contracts';
+export type { User, UserUpdate } from '@trinity-harness/contracts';
 export { llmConfigurationImpactSchema } from '@trinity-harness/contracts';
 export type { LlmConfigurationImpact } from '@trinity-harness/contracts';
 export { llmHealthSnapshotSchema } from '@trinity-harness/contracts';
@@ -131,6 +138,8 @@ export {
   llmSessionSettingsWriteSchema,
   llmProbeRequestSchema,
   userListSchema,
+  userCreateSchema,
+  userUpdateSchema,
   userRoleUpdateSchema,
 } from '@trinity-harness/contracts';
 export {

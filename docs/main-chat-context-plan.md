@@ -131,7 +131,7 @@ Timezone changes regroup the UI only and never mutate timestamps or model contex
 `CONTEXT_SEGMENTS_ENABLED=true` enables stable selection for personal Main in both
 stock composition roots; its default is false. Helm exposes
 `config.contextSegmentsEnabled`. With the flag off, legacy selection remains in
-use. Side Chat and Work keep their existing selection behavior. Provider caching
+use. Personal side Chat and Work use the same stable selection mechanism when enabled. Provider caching
 is requested through the existing LLM port/AI SDK gateway: Anthropic's supported
 automatic ephemeral cache option is enabled, while OpenAI uses its native automatic
 prefix caching and unknown providers receive no Anthropic options.
@@ -192,3 +192,18 @@ The earlier browser-only timezone and no-digest implementation notes are superse
 ### Runtime clock suffix (2026-11-15)
 
 Assistant dispatch now appends a replayable runtime clock control block after the conversation, outside the system prefix. `model/clock` commits the UTC instant, validated account timezone, prompt and request IDs. Prior active clocks keep their positions; completed turns omit them under normal history filtering. Each suffix is included in request estimates and private snapshots. Inline/worker and child roots resolve personal-owner timezone metadata; team/missing/unavailable metadata uses explicit UTC. Compaction receives no new clock block. Deterministic prefix/replay tests establish placement, not provider cache hits or a measured reduction in clock-tool calls. Existing segment rollout gates remain unchanged.
+
+### Tool preferences and control suffix (2026-11-29)
+
+Stable segment selection also supports personal side Chat and Work under the same
+existing rollout setting. Revision, exclusion, removal, capacity and ownership
+fences remain authoritative. The segment rendering configuration version advances
+to invalidate incompatible old rendering. This extension does not enable the
+deployment setting or establish real-provider acceptance.
+
+All assistant turns now place prompt IDs, policy snapshots, changing diagnostics,
+phone delivery, scheduled-memory authority and finalization guidance in the clock
+control suffix. Guidance is recorded with the clock and replayed at its original
+active-turn position. Fixed system rules remain stable across ordinary prompts and
+tool continuations. Tool opt-outs remove schemas and tool-specific system guidance;
+account/session changes legitimately invalidate the effective configuration.

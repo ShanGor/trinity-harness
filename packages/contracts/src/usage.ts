@@ -59,6 +59,14 @@ export const modelUsageSchema = z.object({
   ]),
   /** Wall-clock duration of this model request, when measured by the loop. */
   durationMs: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  timings: z
+    .object({
+      preparationMs: z.number().nonnegative(),
+      firstOutputMs: z.number().nonnegative().optional(),
+      firstTextMs: z.number().nonnegative().optional(),
+      streamMs: z.number().nonnegative().optional(),
+    })
+    .optional(),
   tokens: tokenUsageSchema,
   pricing: modelPriceSchema.optional(),
   cost: usageCostSchema.optional(),

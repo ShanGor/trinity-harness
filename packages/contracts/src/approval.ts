@@ -149,3 +149,56 @@ export interface ApprovalStore {
   /** Latest approvals of a session, newest first (audit/verification). */
   list(sessionId: string, limit?: number): Promise<ApprovalRecord[]>;
 }
+
+/** Intersect authenticated policies without broadening inherited tool or command grants. */
+export function intersectPermissionPolicies(
+  inherited: PermissionPolicy,
+  current: PermissionPolicy,
+  toolNames: readonly string[],
+): PermissionPolicy {
+  const names = new Set([
+    ...toolNames,
+    ...Object.keys(inherited.tools),
+    ...Object.keys(current.tools),
+    'browser.click',
+    'browser.fill',
+    'browser.key',
+    'browser.scroll',
+  ]);
+  const decision = (policy: PermissionPolicy, name: string): PermissionDecision => {
+    if (
+      name.startsWith('browser.') &&
+      (policy.tools.browser === 'denied' || policy.tools['*'] === 'denied')
+    )
+      return 'denied';
+    return policy.tools[name] ?? policy.tools['*'] ?? (name === 'bash' ? 'ask' : 'allowed');
+  };
+  const tools: PermissionPolicy['tools'] = {};
+  for (const name of names) {
+    if (
+      inherited.tools[name] === undefined &&
+      current.tools[name] === undefined &&
+      inherited.tools['*'] === current.tools['*']
+    )
+      continue;
+    const left = decision(inherited, name);
+    const right = decision(current, name);
+    tools[name] =
+      left === 'denied' || right === 'denied'
+        ? 'denied'
+        : left === 'ask' || right === 'ask'
+          ? 'ask'
+          : 'allowed';
+  }
+  return {
+    tools,
+    onAsk: inherited.onAsk === 'deny' || current.onAsk === 'deny' ? 'deny' : 'ask',
+    allowWorkspaceInternalBash:
+      inherited.allowWorkspaceInternalBash && current.allowWorkspaceInternalBash,
+    commandPrefixes: (inherited.commandPrefixes ?? []).filter((prefix) =>
+      (current.commandPrefixes ?? []).some(
+        (entry) => JSON.stringify(entry) === JSON.stringify(prefix),
+      ),
+    ),
+  };
+}

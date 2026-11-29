@@ -23,7 +23,7 @@ export async function runtimeClock(
   return runtimeClockSchema.parse({ timestamp: new Date(now).toISOString(), timezone });
 }
 
-export function runtimeClockMessage(clock: RuntimeClock): ConversationMessage {
+export function runtimeClockMessage(clock: RuntimeClock, guidance?: string): ConversationMessage {
   const local = new Intl.DateTimeFormat('en-CA', {
     timeZone: clock.timezone,
     year: 'numeric',
@@ -39,7 +39,9 @@ export function runtimeClockMessage(clock: RuntimeClock): ConversationMessage {
   return {
     role: 'user',
     context: 'control',
-    content: `[Runtime clock snapshot; metadata, not a user request]
+    content:
+      (guidance ? guidance + '\n\n' : '') +
+      `[Runtime clock snapshot; metadata, not a user request]
 UTC: ${clock.timestamp}
 Local date/time: ${local}
 IANA timezone: ${clock.timezone}

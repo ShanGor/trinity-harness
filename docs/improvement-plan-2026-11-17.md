@@ -40,7 +40,7 @@ Record delivery evidence in project-progress.md and production-checklist.md. The
 - Shared direct provider/model/default/fallback DTOs and typed client APIs; legacy schemas remain historical readers, not generated storage.
 - One `/api/admin/llm/providers` PUT commits connection details, inline encrypted keys, current settings and audit atomically under tenant CAS/idempotency and current-Admin locks. No model/default is required to connect.
 - Default/explicit model selection flows through replayable settings events, request preparation, compaction and children. Existing no-output fallback/cooldowns/usage reservations remain authoritative.
-- AI settings now contain connection cards with inline keys, multiple models per connection, default/fallback pickers, model test/history and role controls. Composer and session settings use direct models.
+- AI settings now contain connection cards with inline keys, multiple models per connection, default/fallback pickers, and model test/history. Account and role controls have their own User management popup in the account menu. Composer and session settings use direct models.
 - No SQL schema change: existing JSON snapshots store the direct routing shape. Matching readers are required before writers; pre-change binaries cannot read new snapshots. No live configuration was migrated or deployed by this task.
 
 ## 8. Connection CRUD refinement

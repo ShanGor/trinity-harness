@@ -70,13 +70,13 @@ export class SystemdNodeRuntime implements NodeRuntimePort {
     const record = environmentRecordSchema.parse(input);
     const unit = `trinity-vm@${record.id}-${record.generation}.service`;
     if (operation === 'start') {
-      await this.configureGuestEgress(record, signal);
-      // The operator must provision the encrypted volume and network namespace first.
-      // Manifest contains no keys, physical node address or model-originated paths.
+      // Keep the assignment available for operator provisioning even if the
+      // first start fails its egress prerequisites.
       await this.sandbox.writeFile(
         `instances/${record.id}-${record.generation}.json`,
         JSON.stringify(record),
       );
+      await this.configureGuestEgress(record, signal);
       await this.systemctl(
         [
           'set-property',

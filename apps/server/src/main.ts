@@ -154,7 +154,8 @@ async function main(): Promise<void> {
   const assemblies = new Map<string, RootAssembly>();
   let guestRouter: FirecrackerGuestRouter | undefined;
   const resolveClockTimezone = async (sessionId: string): Promise<string | undefined> => {
-    const owner = await auth?.metas.get(sessionId);
+    if (!auth) return undefined;
+    const owner = await auth.metas.get(sessionId);
     if (!owner || owner.closedAt || owner.scope !== 'personal') return undefined;
     return (await auth?.users.getHistoryPreferences?.(owner.tenantId, owner.userId))?.timezone;
   };
@@ -312,6 +313,19 @@ async function main(): Promise<void> {
               for (const tool of createLspTools(sessionLsp)) childTools.register(tool);
             return new CoreAgentLoop({
               resolveClockTimezone: () => resolveClockTimezone(parentSessionId),
+              resolveToolPreferences: async () => {
+                if (!auth) return { disabledTools: [] };
+                const owner = await auth.metas.get(parentSessionId);
+
+                if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
+
+                return {
+                  ...((await auth?.users.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
+                    disabledTools: [],
+                  }),
+                  ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
+                };
+              },
               llm,
               routing: llmRouting,
               routingSessionId: parentSessionId,
@@ -402,6 +416,19 @@ async function main(): Promise<void> {
     sessionId: string,
   ): ConstructorParameters<typeof CoreAgentLoop>[0] => ({
     resolveClockTimezone: () => resolveClockTimezone(sessionId),
+    resolveToolPreferences: async () => {
+      if (!auth) return { disabledTools: [] };
+      const owner = await auth.metas.get(sessionId);
+
+      if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
+
+      return {
+        ...((await auth?.users.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
+          disabledTools: [],
+        }),
+        ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
+      };
+    },
     llm,
     routing: llmRouting,
     model: env.MODEL,

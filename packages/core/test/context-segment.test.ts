@@ -94,21 +94,21 @@ describe('stable context admission', () => {
   });
 });
 
-async function fixture() {
+async function fixture(kind: 'chat' | 'work' = 'chat', role: 'main' | 'side' | 'task' = 'main') {
   const store = new MemorySessionStore();
   const owner: SessionMeta = {
     id: randomUUID(),
     tenantId: randomUUID(),
     userId: randomUUID(),
     title: 'Main',
-    kind: 'chat',
-    sessionRole: 'main',
+    kind,
+    sessionRole: role,
     scope: 'personal',
     workspaceUri: '/ws',
     createdAt: at,
   };
   await store.append(owner.id, [
-    { ...stamp(), type: 'session/created', kind: 'chat', sessionRole: 'main', workspaceUri: '/ws' },
+    { ...stamp(), type: 'session/created', kind, sessionRole: role, workspaceUri: '/ws' },
   ]);
   const snapshot = { revision: 0, items: [], hasSuppression: false };
   const memory: MemoryStorePort = { snapshot: vi.fn(async () => snapshot), change: vi.fn() };
@@ -203,36 +203,45 @@ it('invalidates removed/excluded sources and policy generations before reuse and
   });
 });
 
-it('keeps system instructions identical across Main prompts while recording current IDs after reusable dialogue', async () => {
-  const f = await fixture();
-  const llm = new FakeLLM(
-    () => textChunks('First'),
-    () => textChunks('Second'),
-  );
-  const run = async (text: string): Promise<void> => {
-    const loop = new CoreAgentLoop({
-      llm,
-      model: 'fake/model',
-      tools: new CoreToolRegistry(new FakeSandbox()),
-      store: f.store,
-      workspaceRoot: '/ws',
-      personalContext: f.context(),
-      stableContextSegments: true,
-      sessionMetas: { get: async () => f.owner } as unknown as SessionMetaStore,
-    });
-    expect((await loop.run(f.owner.id, text, { emit: () => undefined })).reason).toBe('completed');
-  };
-  await run('First question');
-  await run('Follow-up');
-  expect(llm.requests[1]!.system).toBe(llm.requests[0]!.system);
-  expect(llm.requests[0]!.system).not.toContain('Current committed user request reference');
-  expect(
-    llm.requests[1]!.messages.some((message) =>
-      message.content.includes('Current committed user request reference'),
-    ),
-  ).toBe(true);
-  expect(llm.requests[1]!.cache).toBe(true);
-});
+it.each([
+  { kind: 'chat', role: 'main' },
+  { kind: 'chat', role: 'side' },
+  { kind: 'work', role: 'task' },
+] as const)(
+  'keeps system instructions and segments stable across personal $kind/$role prompts',
+  async ({ kind, role }) => {
+    const f = await fixture(kind, role);
+    const llm = new FakeLLM(
+      () => textChunks('First'),
+      () => textChunks('Second'),
+    );
+    const run = async (text: string): Promise<void> => {
+      const loop = new CoreAgentLoop({
+        llm,
+        model: 'fake/model',
+        tools: new CoreToolRegistry(new FakeSandbox()),
+        store: f.store,
+        workspaceRoot: '/ws',
+        personalContext: f.context(),
+        stableContextSegments: true,
+        sessionMetas: { get: async () => f.owner } as unknown as SessionMetaStore,
+      });
+      expect((await loop.run(f.owner.id, text, { emit: () => undefined })).reason).toBe(
+        'completed',
+      );
+    };
+    await run('First question');
+    await run('Follow-up');
+    expect(llm.requests[1]!.system).toBe(llm.requests[0]!.system);
+    expect(llm.requests[0]!.system).not.toContain('Current committed user request reference');
+    expect(
+      llm.requests[1]!.messages.some((message) =>
+        message.content.includes('Current committed user request reference'),
+      ),
+    ).toBe(true);
+    expect(llm.requests[1]!.cache).toBe(true);
+  },
+);
 
 it('retains only authorized sources after exclusion and never uses personal segments in team scope', async () => {
   const f = await fixture();

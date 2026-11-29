@@ -82,6 +82,11 @@ export function createTurnHandler(
     const meta = await deps.metas.get(task.sessionId);
     if (meta?.closedAt) throw new Error('session closed');
     if (
+      meta &&
+      (meta.tenantId !== task.tenantId || (meta.scope !== 'team' && meta.userId !== task.actor))
+    )
+      throw new Error('Session access revoked');
+    if (
       meta?.scope === 'team' &&
       (!meta.scopeId || !deps.teams || !(await deps.teams.isMember(meta.scopeId, task.actor)))
     )
@@ -125,7 +130,13 @@ export function createTurnHandler(
       const contextGuard = async (): Promise<void> => {
         await deps.schedules?.assertRunAuthorized(ordered.sessionId, ordered.actor);
         const current = await deps.metas.get(ordered.sessionId);
-        if (current?.closedAt || (deps.users && !current))
+        if (
+          current?.closedAt ||
+          (deps.users && !current) ||
+          (current &&
+            (current.tenantId !== ordered.tenantId ||
+              (current.scope !== 'team' && current.userId !== ordered.actor)))
+        )
           throw new Error('Session access revoked');
         if (
           current?.scope === 'team' &&

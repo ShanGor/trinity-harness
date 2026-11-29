@@ -175,7 +175,7 @@ describe('durable shared task budget', () => {
       ],
       (req) => {
         expect(req.tools).toEqual([]);
-        expect(req.system).toContain('request/tool/token/cost budget reached');
+        expect(JSON.stringify(req.messages)).toContain('request/tool/token/cost budget reached');
         return textChunks('The requested writes were not executed.');
       },
     );
@@ -953,7 +953,9 @@ describe('verification ordering and reserves', () => {
       () => toolCallThenFinish('first', 'write_file', { path: 'first', content: 'allowed' }),
       (request) => {
         expect(request.tools).toEqual([]);
-        expect(request.system).toContain('Task request/tool/token/cost budget reached');
+        expect(JSON.stringify(request.messages)).toContain(
+          'Task request/tool/token/cost budget reached',
+        );
         return toolCallThenFinish('extra', 'write_file', { path: 'extra', content: 'refused' });
       },
     );

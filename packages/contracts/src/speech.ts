@@ -11,17 +11,23 @@ export const DEFAULT_SPEECH_STYLE =
 
 export const speechPreferencesSchema = z
   .object({
+    /** Omitted legacy preferences retain the original Peach speaker. */
+    voiceName: z.enum(['peach', 'chuanchuan']).optional(),
     voiceStyle: z.string().trim().min(1).max(1000),
   })
   .strict();
 export type SpeechPreferences = z.infer<typeof speechPreferencesSchema>;
-export const DEFAULT_SPEECH_PREFERENCES: SpeechPreferences = { voiceStyle: DEFAULT_SPEECH_STYLE };
+export const DEFAULT_SPEECH_PREFERENCES: SpeechPreferences = {
+  voiceName: 'peach',
+  voiceStyle: DEFAULT_SPEECH_STYLE,
+};
 
 export const speechSynthesisRequestSchema = z
   .object({
     text: z.string().min(1).max(50_000),
     /** A call can pin its voice for all sentence requests, including local status hints. */
     voiceStyle: speechPreferencesSchema.shape.voiceStyle.optional(),
+    voiceName: speechPreferencesSchema.shape.voiceName,
     /** Language for otherwise language-neutral speech, inferred from the current prompt. */
     languageHint: z.enum(['Chinese']).optional(),
   })

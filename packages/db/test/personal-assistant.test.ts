@@ -369,6 +369,7 @@ describe.skipIf(!reachable)('personal memory automation persistence', () => {
       operationId: randomUUID(),
       expectedRevision: 0,
     });
+    expect(saved.autoSaveEnabled).toBe(false);
     expect((await memory.snapshot(identity)).suppressionRevision).toBe(0);
     saved = await memory.savePersona(identity, {
       content: saved.content + '\nLikes tea',

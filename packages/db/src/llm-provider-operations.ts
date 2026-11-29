@@ -45,7 +45,13 @@ export class PgLlmProviderOperations implements LlmProviderOperationsPort {
       const [user] = await tx
         .select()
         .from(users)
-        .where(and(eq(users.id, identity.userId), eq(users.tenantId, identity.tenantId)));
+        .where(
+          and(
+            eq(users.id, identity.userId),
+            eq(users.tenantId, identity.tenantId),
+            eq(users.disabled, false),
+          ),
+        );
       if (user?.role !== 'admin')
         throw new LlmConfigurationError('FORBIDDEN', 'Admin access revoked');
       const [existing] = await tx

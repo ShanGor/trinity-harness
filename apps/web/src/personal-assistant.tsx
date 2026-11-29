@@ -31,7 +31,7 @@ export function AssistantMemory({
   const { message } = App.useApp();
   const [persona, setPersona] = useState<Persona>({ content: '', revision: 0, updatedAt: null });
   const [draft, setDraft] = useState('');
-  const [autoSave, setAutoSave] = useState(true);
+  const [autoSave, setAutoSave] = useState(false);
   const [history, setHistory] = useState<PersonaHistory>({ revisions: [], nextBefore: null });
   const [historyError, setHistoryError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -51,7 +51,7 @@ export function AssistantMemory({
       };
       setPersona(current);
       setDraft(current.content);
-      setAutoSave(current.autoSaveEnabled ?? true);
+      setAutoSave(current.autoSaveEnabled ?? false);
       setLoaded(true);
       setError('');
     } catch (error) {
@@ -165,7 +165,7 @@ export function AssistantMemory({
           loading={saving}
           disabled={
             !loaded ||
-            (draft === persona.content && autoSave === (persona.autoSaveEnabled ?? true)) ||
+            (draft === persona.content && autoSave === (persona.autoSaveEnabled ?? false)) ||
             draft.length > 16000
           }
           onClick={() => void save()}

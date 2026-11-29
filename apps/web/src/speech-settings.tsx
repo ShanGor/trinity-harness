@@ -11,6 +11,7 @@ export function SpeechSettingsModal({
   client: AcpClient;
   onClose(): void;
 }): ReactElement {
+  const [voiceName, setVoiceName] = useState<'peach' | 'chuanchuan'>('peach');
   const [voiceStyle, setVoiceStyle] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -24,6 +25,7 @@ export function SpeechSettingsModal({
       .getSpeechPreferences(abort.signal)
       .then((value) => {
         if (!abort.signal.aborted) {
+          setVoiceName(value.voiceName ?? 'peach');
           setVoiceStyle(value.voiceStyle);
           setLoaded(true);
         }
@@ -34,7 +36,7 @@ export function SpeechSettingsModal({
     return () => abort.abort();
   }, [client, reload]);
   const save = async (): Promise<void> => {
-    const preferences = speechPreferencesSchema.safeParse({ voiceStyle });
+    const preferences = speechPreferencesSchema.safeParse({ voiceStyle, voiceName });
     if (!preferences.success) return;
     setSaving(true);
     setError('');
@@ -60,7 +62,9 @@ export function SpeechSettingsModal({
           <Button
             type="primary"
             loading={saving}
-            disabled={!loaded || !speechPreferencesSchema.safeParse({ voiceStyle }).success}
+            disabled={
+              !loaded || !speechPreferencesSchema.safeParse({ voiceStyle, voiceName }).success
+            }
             onClick={() => void save()}
           >
             Save voice
@@ -73,9 +77,7 @@ export function SpeechSettingsModal({
         current voice until you reconnect.
       </Typography.Paragraph>
       <Typography.Paragraph type="secondary">
-        Default speaker: the Peach voice clone from the uploaded reference recording. Delivery uses
-        clear standard Mandarin and a steady, moderate pace. Describe your preferred speaking style,
-        accent and pace below; the default speaker remains Peach.
+        Choose a speaker and describe your preferred speaking style, accent and pace below.
       </Typography.Paragraph>
       {error && (
         <Alert
@@ -84,6 +86,16 @@ export function SpeechSettingsModal({
           action={<Button onClick={() => setReload((value) => value + 1)}>Reload</Button>}
         />
       )}
+      <label htmlFor="speech-voice-name">Voice name</label>
+      <select
+        id="speech-voice-name"
+        value={voiceName}
+        disabled={!loaded || saving}
+        onChange={(event) => setVoiceName(event.target.value as 'peach' | 'chuanchuan')}
+      >
+        <option value="peach">Peach</option>
+        <option value="chuanchuan">川川 (Chuanchuan)</option>
+      </select>
       <label htmlFor="speech-voice-style">Voice style</label>
       <Input.TextArea
         id="speech-voice-style"

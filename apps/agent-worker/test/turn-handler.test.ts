@@ -172,6 +172,57 @@ describe('createTurnHandler', () => {
     expect(seenRoot).toBe('/ws');
   });
 
+  it('rejects a queued Admin task for another owner before creating a loop', async () => {
+    const meta: SessionMeta = {
+      id: crypto.randomUUID(),
+      tenantId: 't1',
+      userId: 'owner',
+      title: 'Private',
+      workspaceUri: '/ws',
+      createdAt: new Date().toISOString(),
+    };
+    const createLoop = vi.fn();
+    const handler = createTurnHandler({
+      store: new MemorySessionStore(),
+      defaultWorkspaceRoot: '/ws',
+      metas: {
+        get: async () => meta,
+        create: vi.fn(),
+        listForIdentity: vi.fn(),
+        setTitleIfEmpty: vi.fn(),
+        close: vi.fn(),
+        setPolicy: vi.fn(),
+      },
+      users: {
+        findById: async () => ({
+          id: 'other-admin',
+          tenantId: 't1',
+          role: 'admin',
+          email: 'admin@example.com',
+          createdAt: meta.createdAt,
+        }),
+        findByEmail: vi.fn(),
+        verifyCredentials: vi.fn(),
+        createUser: vi.fn(),
+        listByTenant: vi.fn(),
+      },
+      createLoop,
+      live: { publish: vi.fn() },
+      audit: { emit: vi.fn() },
+    });
+    await expect(
+      handler({
+        sessionId: meta.id,
+        tenantId: meta.tenantId,
+        actor: 'other-admin',
+        prompt: 'hi',
+        promptSeq: 1,
+        policy: parsePermissionPolicy('workspace-write'),
+      }),
+    ).rejects.toThrow('Session access revoked');
+    expect(createLoop).not.toHaveBeenCalled();
+  });
+
   it('does not run a queued task after its session is closed', async () => {
     const sessionId = crypto.randomUUID();
     let loopCreated = false;

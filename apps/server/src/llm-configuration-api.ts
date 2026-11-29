@@ -6,7 +6,7 @@ import {
   llmConfigurationSchema,
   llmProviderSettingsWriteSchema,
   llmProbeRequestSchema,
-  hasLlmSessionOverrides,
+  hasAdvancedLlmSessionOverrides,
   hasCapability,
   LlmConfigurationError,
   llmConfigurationSaveSchema,
@@ -23,7 +23,7 @@ import {
   type ModelPricing,
   type TokenUsage,
 } from '@trinity-harness/contracts';
-import { normalizeTokenUsage, priceUsage } from '@trinity-harness/core';
+import { normalizeTokenUsage, priceUsage, resolveModelPricingKey } from '@trinity-harness/core';
 import { sumTokenUsage, newId } from '@trinity-harness/shared';
 
 export interface LlmApiDependencies {
@@ -193,6 +193,7 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
           'INVALID',
           'Enabled draft deployment and current key required',
         );
+      const pricingKey = resolveModelPricingKey(connection, deployment);
       validateProvider(connection);
       const cooldown = await deps.operations.cooldown(
         identity.tenantId,
@@ -244,7 +245,7 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
         dispatched = true;
         const stream = await deps.gateway.stream(
           {
-            model: deployment.pricingKey,
+            model: pricingKey,
             messages: [
               { role: 'user', content: 'Reply with OK. This is a synthetic connection test.' },
             ],
@@ -262,7 +263,7 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
               deploymentId: deployment.id,
               credentialVersionId: key.versionId,
               modelId: deployment.modelId,
-              pricingKey: deployment.pricingKey,
+              pricingKey,
               reason: 'primary',
               maxOutputTokens: Math.min(128, deployment.outputTokens),
             },
@@ -310,8 +311,8 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
         if (result.tokens.inputTokens !== undefined) result.inputTokens = result.tokens.inputTokens;
         if (result.tokens.outputTokens !== undefined)
           result.outputTokens = result.tokens.outputTokens;
-        result.pricingKey = deployment.pricingKey;
-        Object.assign(result, priceUsage(deployment.pricingKey, result.tokens, deps.pricing ?? {}));
+        result.pricingKey = pricingKey;
+        Object.assign(result, priceUsage(pricingKey, result.tokens, deps.pricing ?? {}));
         await deps.operations.finishProbe(identity.tenantId, result);
       }
       return result;
@@ -428,6 +429,7 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
         available: state.source === 'database',
         defaultModel: config?.routing?.defaultModel ?? null,
         canTune: hasCapability(req.identity.role, 'llm.session.tune'),
+        canSelectReasoning: hasCapability(req.identity.role, 'llm.profile.select'),
         models: (config?.deployments ?? [])
           .filter(
             (row) =>
@@ -456,6 +458,7 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
         available: true,
         defaultProfileId: config.defaultProfileId,
         canTune: hasCapability(req.identity.role, 'llm.session.tune'),
+        canSelectReasoning: hasCapability(req.identity.role, 'llm.profile.select'),
         profiles: config.profiles.map((profile) => ({
           id: profile.id,
           name: profile.name,
@@ -544,7 +547,10 @@ export function registerLlmConfigurationApi(app: FastifyInstance, deps: LlmApiDe
             'Reasoning settings are incompatible with this model',
           );
       }
-      if (hasLlmSessionOverrides(settings) && !hasCapability(identity.role, 'llm.session.tune'))
+      if (
+        hasAdvancedLlmSessionOverrides(settings) &&
+        !hasCapability(identity.role, 'llm.session.tune')
+      )
         throw new LlmConfigurationError('FORBIDDEN', 'Expert role required for advanced settings');
       if (
         (settings.maxOutputTokens ?? 0) > profile.maxOutputTokens ||

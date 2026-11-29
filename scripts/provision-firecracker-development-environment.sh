@@ -2,11 +2,11 @@
 set -euo pipefail
 
 [[ $(id -u) -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || {
-  echo 'Run from the operator account: sudo bash scripts/provision-firecracker-development-environment.sh /srv/trinity-node/instances/<environment>-<generation>.json' >&2
+  echo 'Run from the operator account: sudo bash scripts/provision-firecracker-development-environment.sh /srv/trinity-node/instances/<environment>-<generation>.json [development-guest-dir]' >&2
   exit 1
 }
 manifest="${1:-}"
-[[ $# -eq 1 && "$manifest" == /srv/trinity-node/instances/*.json &&
+[[ $# -ge 1 && $# -le 2 && "$manifest" == /srv/trinity-node/instances/*.json &&
    -f "$manifest" && ! -L "$manifest" ]] || {
   echo 'Pass one root-owned manifest from /srv/trinity-node/instances.' >&2
   exit 1
@@ -14,7 +14,7 @@ manifest="${1:-}"
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 operator_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
-source_root="$operator_home/.local/share/trinity/firecracker-guest"
+source_root="${2:-$operator_home/.local/share/trinity/firecracker-guest}"
 base=/srv/trinity-node
 images="$base/images"
 instance_dir="$base/instances"

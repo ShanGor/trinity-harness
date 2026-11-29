@@ -270,7 +270,7 @@ export class PgMemoryStore implements MemoryStorePort {
           };
           if (
             !change.source ||
-            prior?.autoSaveEnabled === false ||
+            prior?.autoSaveEnabled !== true ||
             !change.content.startsWith(prior?.content ?? '')
           )
             fail();
@@ -429,7 +429,7 @@ export class PgMemoryStore implements MemoryStorePort {
           tenantId: identity.tenantId,
           userId: identity.userId,
           content: change.content,
-          autoSaveEnabled: change.autoSaveEnabled ?? prior?.autoSaveEnabled ?? true,
+          autoSaveEnabled: change.autoSaveEnabled ?? prior?.autoSaveEnabled ?? false,
           suppressionRevision:
             (prior && !change.content.startsWith(prior.content)) || (!prior && legacyRevision > 0)
               ? legacyRevision + change.expectedRevision + 1

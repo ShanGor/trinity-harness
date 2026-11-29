@@ -522,6 +522,49 @@ describe('direct provider configuration API', () => {
       }
     },
   );
+  it('allows Member effort selection while retaining advanced-setting and Viewer denials', async () => {
+    for (const role of ['member', 'viewer'] as const) {
+      const f = await fixture(role);
+      f.configuration.deployments[0]!.capabilities.reasoning = true;
+      f.state.published = {
+        ...f.configuration,
+        routing: {
+          defaultModel: { providerId: f.connectionId, modelId: 'model' },
+          automaticFallback: false,
+          fallbackModels: [],
+        },
+      };
+      const models = await f.app.inject({
+        method: 'GET',
+        url: '/api/llm/models',
+        headers: f.headers,
+      });
+      expect(models.json().canSelectReasoning).toBe(role === 'member');
+      for (const overrides of [
+        { reasoningEffort: 'high' },
+        { maxOutputTokens: 500 },
+        { reasoningBudgetTokens: 1024 },
+      ]) {
+        const response = await f.app.inject({
+          method: 'PUT',
+          url: `/api/sessions/${f.sessionId}/llm-settings`,
+          headers: f.headers,
+          payload: {
+            operationId: randomUUID(),
+            expectedLastSeq: 0,
+            settings: { followDefault: true, ...overrides },
+          },
+        });
+        expect(response.statusCode).toBe(
+          role === 'member' && 'reasoningEffort' in overrides
+            ? 200
+            : 'reasoningBudgetTokens' in overrides && role === 'member'
+              ? 400
+              : 403,
+        );
+      }
+    }
+  });
   it('allows Members direct model selection without Expert privileges', async () => {
     const f = await fixture('member');
     f.state.published = {

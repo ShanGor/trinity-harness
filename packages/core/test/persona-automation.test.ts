@@ -26,12 +26,15 @@ import { FakeLLM, textChunks, toolCallThenFinish } from '../src/testing/fake-llm
 import { FakeSandbox } from '../src/testing/fake-sandbox.js';
 
 const at = '2026-11-09T00:00:00.000Z';
-async function fixture(autoSaveEnabled = true) {
+async function fixture(autoSaveEnabled: boolean | null = true) {
   const store = new MemorySessionStore();
   const tenantId = randomUUID();
   const userId = randomUUID();
-  let persona: Persona | undefined;
-  if (!autoSaveEnabled)
+  let persona: Persona | undefined =
+    autoSaveEnabled === null
+      ? undefined
+      : { content: '', revision: 0, updatedAt: null, autoSaveEnabled };
+  if (autoSaveEnabled === false)
     persona = { content: '', revision: 1, updatedAt: at, autoSaveEnabled: false };
   const writes: PersonaChange[] = [];
   const memory: MemoryStorePort = {
@@ -770,4 +773,27 @@ it('nightly source admission rejects task wording and behavioral inference', () 
     'source',
   ])
     expect(isNightlyMemorySource(text)).toBe(false);
+});
+
+it('requires an explicit memory request before a new profile can be written', async () => {
+  const f = await fixture(null);
+  const session = await f.session();
+  const patch = {
+    operation: 'update',
+    expectedRevision: 0,
+    sourceQuote: '我叫小张',
+    edits: [{ oldText: '', newText: '- 我叫小张' }],
+  };
+  const ordinary = new FakeLLM(
+    () => toolCallThenFinish('auto', 'persona', patch),
+    () => textChunks('你好，小张。'),
+  );
+  await f.run(session, '我叫小张', ordinary);
+  expect(f.writes).toHaveLength(0);
+  const explicit = new FakeLLM(
+    () => toolCallThenFinish('requested', 'persona', patch),
+    () => textChunks('已记住。'),
+  );
+  await f.run(session, '请记住我叫小张', explicit);
+  expect(f.writes).toHaveLength(1);
 });

@@ -106,7 +106,10 @@ export class PgScheduleStore implements ScheduleStore {
       .from(sessions)
       .where(eq(sessions.id, definition.sourceSessionId));
     const [target] = await this.db.select().from(sessions).where(eq(sessions.id, sessionId));
-    const [owner] = await this.db.select().from(users).where(eq(users.id, actor));
+    const [owner] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, actor), eq(users.disabled, false)));
     if (
       !source ||
       !target ||
@@ -185,7 +188,13 @@ export class PgScheduleStore implements ScheduleStore {
       const [owner] = await tx
         .select()
         .from(users)
-        .where(and(eq(users.id, identity.userId), eq(users.tenantId, identity.tenantId)));
+        .where(
+          and(
+            eq(users.id, identity.userId),
+            eq(users.tenantId, identity.tenantId),
+            eq(users.disabled, false),
+          ),
+        );
       if (
         !source ||
         source.closedAt ||
@@ -251,7 +260,7 @@ export class PgScheduleStore implements ScheduleStore {
         const [owner] = await tx
           .select()
           .from(users)
-          .where(eq(users.id, identity.userId))
+          .where(and(eq(users.id, identity.userId), eq(users.disabled, false)))
           .for('share');
         if (
           !source ||
@@ -507,7 +516,7 @@ export class PgScheduleStore implements ScheduleStore {
         const [owner] = await tx
           .select()
           .from(users)
-          .where(eq(users.id, schedule.userId))
+          .where(and(eq(users.id, schedule.userId), eq(users.disabled, false)))
           .for('share');
         const [active] = await tx
           .select({ id: scheduleOccurrences.id })

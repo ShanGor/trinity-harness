@@ -289,10 +289,11 @@ describe('direct provider and model settings', () => {
       followDefault: true,
     });
   });
-  it('applies reasoning with the selected model and preserves drafts on save failure', async () => {
+  it('lets Members apply reasoning and preserves drafts on save failure', async () => {
     vi.mocked(client.getLlmModels).mockResolvedValue({
       available: true,
-      canTune: true,
+      canTune: false,
+      canSelectReasoning: true,
       defaultModel: { providerId, modelId: model.modelId },
       models: [{ ...model, providerName: provider.name, adapter: 'openai' }],
     });

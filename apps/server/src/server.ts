@@ -13,12 +13,16 @@ import type {
 } from '@trinity-harness/contracts';
 import {
   userRoleUpdateSchema,
-  roleSchema,
+  userCreateSchema,
+  userUpdateSchema,
+  type AuthenticatedUser,
+  type User,
+  UserCreateError,
   hasCapability,
   steeringInputSchema,
 } from '@trinity-harness/contracts';
 import { workspaceDocumentRequestSchema, workspaceDocumentSchema } from '@trinity-harness/shared';
-import { historyPreferencesSchema } from '@trinity-harness/contracts';
+import { toolPreferencesSchema, historyPreferencesSchema } from '@trinity-harness/contracts';
 import {
   AttachmentService,
   matchesCommandPrefix,
@@ -193,15 +197,20 @@ const setPolicySchema = sessionPolicyUpdateSchema;
 
 const approvalRespondSchema = approvalResponseSchema;
 
+function publicUser(user: AuthenticatedUser): User {
+  return {
+    id: user.id,
+    email: user.email,
+    tenantId: user.tenantId,
+    role: user.role,
+    createdAt: user.createdAt,
+    disabled: user.disabled,
+  };
+}
+
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1).max(200),
-});
-
-const createUserSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8).max(200),
-  role: roleSchema.default('member'),
 });
 
 const postParamsSchema = z.object({
@@ -720,10 +729,7 @@ export interface BuildServerOptions {
 }
 
 function canAccess(identity: Identity, meta: SessionMeta): boolean {
-  return (
-    meta.tenantId === identity.tenantId &&
-    (identity.role === 'admin' || meta.userId === identity.userId)
-  );
+  return meta.tenantId === identity.tenantId && meta.userId === identity.userId;
 }
 
 function tokenFrom(req: FastifyRequest): string | null {
@@ -911,7 +917,12 @@ export async function buildServer(
         if ((req.headers.upgrade ?? '').toLowerCase() === 'websocket') req.raw.socket?.end();
         return denied;
       }
-      if (!user || user.tenantId !== identity.tenantId || user.role !== identity.role) {
+      if (
+        !user ||
+        user.tenantId !== identity.tenantId ||
+        user.role !== identity.role ||
+        user.credentialVersion !== identity.credentialVersion
+      ) {
         const denied = reply.code(401).send({ error: 'unauthorized' });
         if ((req.headers.upgrade ?? '').toLowerCase() === 'websocket') req.raw.socket?.end();
         return denied;
@@ -1272,9 +1283,9 @@ export async function buildServer(
       return { sessionId, meta: null };
     }
     const meta = await auth.metas.get(sessionId);
-    const ownOrAdmin = meta && identity && canAccess(identity, meta);
+    const owned = meta && identity && canAccess(identity, meta);
     const teamMember =
-      !ownOrAdmin &&
+      !owned &&
       meta &&
       identity &&
       meta.tenantId === identity.tenantId &&
@@ -1282,7 +1293,7 @@ export async function buildServer(
       meta.scopeId &&
       deps.teams &&
       (await deps.teams.isMember(meta.scopeId, identity.userId));
-    if (!meta || meta.closedAt || !identity || (!ownOrAdmin && !teamMember)) {
+    if (!meta || meta.closedAt || !identity || (!owned && !teamMember)) {
       emitAudit({
         id: newId(),
         at: new Date().toISOString(),
@@ -1335,7 +1346,7 @@ export async function buildServer(
             (!meta.scopeId || !deps.teams || !(await deps.teams.isMember(meta.scopeId, actor)))
           )
             throw new Error('Team access revoked');
-          if (meta.scope !== 'team' && meta.userId !== actor && user.role !== 'admin')
+          if (meta.scope !== 'team' && meta.userId !== actor)
             throw new Error('Session access revoked');
           await deps.schedules?.assertRunAuthorized(sessionId, actor);
         };
@@ -1508,6 +1519,7 @@ export async function buildServer(
         userId: user.id,
         tenantId: user.tenantId,
         role: user.role,
+        credentialVersion: user.credentialVersion,
       });
       emitAudit({
         id: newId(),
@@ -1517,7 +1529,7 @@ export async function buildServer(
         action: 'auth/login',
         result: 'ok',
       });
-      return { token, user };
+      return { token, user: publicUser(user) };
     });
 
     app.get('/api/me', async (req, reply) => {
@@ -1526,7 +1538,7 @@ export async function buildServer(
       if (!user) {
         return reply.code(404).send({ error: 'user not found' });
       }
-      return { user };
+      return { user: publicUser(user) };
     });
 
     app.post('/api/admin/users', async (req, reply) => {
@@ -1542,17 +1554,27 @@ export async function buildServer(
         });
         return reply.code(403).send({ error: 'admin role required' });
       }
-      const body = createUserSchema.safeParse(req.body);
+      const body = userCreateSchema.safeParse(req.body);
       if (!body.success) {
         return reply.code(400).send({ error: 'invalid body', issues: body.error.issues });
       }
-      const passwordHash = await auth.hasher.hash(body.data.password);
-      const user = await auth.users.createUser({
-        tenantId: identity.tenantId,
-        email: body.data.email,
-        passwordHash,
-        role: body.data.role,
-      });
+      let user;
+      try {
+        user = await auth.users.createUser({
+          tenantId: identity.tenantId,
+          email: body.data.email,
+          passwordHash: await auth.hasher.hash(body.data.password),
+          role: body.data.role,
+          actorId: identity.userId,
+        });
+      } catch (error) {
+        if (error instanceof UserCreateError) {
+          if (error.code === 'email_taken')
+            return reply.code(409).send({ error: 'Email address is unavailable' });
+          return reply.code(403).send({ error: 'Admin access revoked' });
+        }
+        return reply.code(500).send({ error: 'Could not create account' });
+      }
       emitAudit({
         id: newId(),
         at: new Date().toISOString(),
@@ -1563,6 +1585,38 @@ export async function buildServer(
         result: 'ok',
       });
       return reply.code(201).send({ user });
+    });
+
+    app.patch('/api/admin/users/:userId', async (req, reply) => {
+      const identity = req.identity!;
+      if (!hasCapability(identity.role, 'tenant.users.manage'))
+        return reply.code(403).send({ error: 'admin role required' });
+      if (!auth.users.updateUser)
+        return reply.code(503).send({ error: 'User management unavailable' });
+      const params = z.object({ userId: z.uuid() }).safeParse(req.params);
+      const body = userUpdateSchema.safeParse(req.body);
+      if (!params.success || !body.success)
+        return reply.code(400).send({ error: 'Invalid account details' });
+      const { password, ...changes } = body.data;
+      const outcome = await auth.users
+        .updateUser(
+          identity.tenantId,
+          params.data.userId,
+          {
+            ...changes,
+            ...(password === undefined ? {} : { passwordHash: await auth.hasher.hash(password) }),
+          },
+          identity.userId,
+        )
+        .catch(() => null);
+      if (!outcome) return reply.code(500).send({ error: 'Could not update account' });
+      if (outcome === 'not_found') return reply.code(404).send({ error: 'User not found' });
+      if (outcome === 'last_admin')
+        return reply.code(409).send({ error: 'Keep at least one active Admin' });
+      if (outcome === 'email_taken')
+        return reply.code(409).send({ error: 'Email address is unavailable' });
+      if (outcome === 'forbidden') return reply.code(403).send({ error: 'Admin access revoked' });
+      return { ok: true };
     });
 
     app.patch('/api/admin/users/:userId/role', async (req, reply) => {
@@ -3057,6 +3111,36 @@ export async function buildServer(
     return speechPreferencesSchema.parse(saved ?? DEFAULT_SPEECH_PREFERENCES);
   };
 
+  app.get('/api/me/tool-preferences', async (req, reply) => {
+    if (!req.identity) return reply.code(401).send({ error: 'authentication required' });
+    if (!deps.auth?.users.getToolPreferences)
+      return reply.code(501).send({ error: 'tool preferences unavailable' });
+    try {
+      return await deps.auth.users.getToolPreferences(req.identity.tenantId, req.identity.userId);
+    } catch {
+      return reply.code(503).send({ error: 'tool preferences unavailable' });
+    }
+  });
+  app.put('/api/me/tool-preferences', async (req, reply) => {
+    if (!req.identity) return reply.code(401).send({ error: 'authentication required' });
+    if (req.identity.role === 'viewer')
+      return reply.code(403).send({ error: 'viewer role is read-only' });
+    const parsed = toolPreferencesSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid tool preferences' });
+    if (!deps.auth?.users.setToolPreferences)
+      return reply.code(501).send({ error: 'tool preferences unavailable' });
+    try {
+      const saved = await deps.auth.users.setToolPreferences(
+        req.identity.tenantId,
+        req.identity.userId,
+        parsed.data,
+      );
+      return saved ? parsed.data : reply.code(404).send({ error: 'user not found' });
+    } catch {
+      return reply.code(503).send({ error: 'tool preferences unavailable' });
+    }
+  });
+
   app.get('/api/me/history-preferences', async (req, reply) => {
     if (!req.identity) return reply.code(401).send({ error: 'authentication required' });
     if (!deps.auth?.users.getHistoryPreferences)
@@ -3123,9 +3207,14 @@ export async function buildServer(
     if (!body.success) return reply.code(400).send({ error: 'invalid synthesis request' });
     let preferences: SpeechPreferences;
     try {
-      preferences = body.data.voiceStyle
-        ? { voiceStyle: body.data.voiceStyle }
-        : await speechPreferencesOf(req.identity);
+      const saved =
+        body.data.voiceStyle && body.data.voiceName
+          ? DEFAULT_SPEECH_PREFERENCES
+          : await speechPreferencesOf(req.identity);
+      preferences = {
+        voiceStyle: body.data.voiceStyle ?? saved.voiceStyle,
+        voiceName: body.data.voiceName ?? saved.voiceName ?? 'peach',
+      };
     } catch {
       return reply.code(503).send({ error: 'voice preferences unavailable' });
     }
@@ -3155,9 +3244,7 @@ export async function buildServer(
     req.raw.once('aborted', abort);
     reply.raw.once('close', abort);
     try {
-      // Explicit style overrides deployment defaults for every upstream segment.
-      // The local Qwen Base service supplies its configured reference speaker;
-      // instruct carries delivery preferences without selecting a new speaker.
+      // Pin speaker and delivery independently for every upstream segment.
       const upstream = await fetch(new URL('/tts/stream', deps.speech.ttsUrl), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -3165,6 +3252,7 @@ export async function buildServer(
           text: body.data.text,
           language: detectSpeechLanguage(body.data.text, body.data.languageHint),
           instruct: preferences.voiceStyle,
+          voice_name: preferences.voiceName ?? 'peach',
         }),
         signal: AbortSignal.any([cancelled.signal, AbortSignal.timeout(300_000)]),
       });
@@ -3424,6 +3512,7 @@ export async function buildServer(
             text,
             language: detectSpeechLanguage(text),
             instruct: preferences.voiceStyle,
+            voice_name: preferences.voiceName ?? 'peach',
           }),
           signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
         });

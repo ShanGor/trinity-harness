@@ -234,6 +234,10 @@ export function hasLlmSessionOverrides(settings: LlmSessionSettings): boolean {
     settings.reasoningBudgetTokens
   );
 }
+/** Reasoning effort is available to Members; other overrides remain Expert-only. */
+export function hasAdvancedLlmSessionOverrides(settings: LlmSessionSettings): boolean {
+  return hasLlmSessionOverrides({ ...settings, reasoningEffort: undefined });
+}
 export const llmActivitySchema = z.object({
   id,
   at: z.iso.datetime(),
@@ -550,6 +554,7 @@ export function llmSelectionPolicy(
 export const llmModelsResponseSchema = z.object({
   available: z.boolean(),
   canTune: z.boolean(),
+  canSelectReasoning: z.boolean().optional(),
   defaultModel: llmModelReferenceSchema.nullable(),
   models: z
     .array(

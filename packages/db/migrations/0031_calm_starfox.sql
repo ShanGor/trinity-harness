@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "speech_voice_name" text DEFAULT 'peach' NOT NULL;

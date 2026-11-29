@@ -161,7 +161,7 @@ export class PgSessionMetaStore implements SessionMetaStore {
 
   async listForIdentity(identity: Identity): Promise<SessionMeta[]> {
     // Team sessions are visible to every member of the team (shared space);
-    // everything else is own-sessions-only. Admin sees the whole tenant.
+    // everything else is own-sessions-only, including for tenant Admins.
     const myTeamIds = this.db
       .select({ teamId: teamMembers.teamId })
       .from(teamMembers)
@@ -169,12 +169,10 @@ export class PgSessionMetaStore implements SessionMetaStore {
     const where = and(
       eq(sessions.tenantId, identity.tenantId),
       isNull(sessions.closedAt),
-      identity.role === 'admin'
-        ? undefined
-        : or(
-            and(eq(sessions.userId, identity.userId), eq(sessions.scope, 'personal')),
-            and(eq(sessions.scope, 'team'), inArray(sessions.scopeId, myTeamIds)),
-          ),
+      or(
+        and(eq(sessions.userId, identity.userId), eq(sessions.scope, 'personal')),
+        and(eq(sessions.scope, 'team'), inArray(sessions.scopeId, myTeamIds)),
+      ),
     );
     const latest = sql`(select payload from ${sessionEvents} e where e.session_id = ${sessions.id} and e.type in ('message/user','turn/start','turn/end','approval/requested','approval/resolved') order by e.seq desc limit 1)`;
     // Qualify outer columns explicitly: schedule rows also have id/tenant_id/user_id.

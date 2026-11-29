@@ -314,7 +314,7 @@ describe('CoreAgentLoop M4: multimodal prompts', () => {
 });
 
 describe('CoreAgentLoop M4: system augmentation', () => {
-  it('appends the augmenter output to the system prompt each step', async () => {
+  it('puts changing diagnostics in runtime control messages', async () => {
     const store = new MemorySessionStore();
     const registry = new CoreToolRegistry(new FakeSandbox());
     const llm = new FakeLLM(() => textChunks('ok'));
@@ -330,8 +330,10 @@ describe('CoreAgentLoop M4: system augmentation', () => {
     });
     await loop.run('s1', 'hi', new CollectingSink());
     const [request] = llm.requests;
-    expect(request!.system).toContain(
-      'base\n\n[language-server diagnostics]\n- [error] a.py:1 bad',
+    expect(request!.system).toContain('base');
+    expect(request!.system).not.toContain('[language-server diagnostics]');
+    expect(request!.messages.at(-1)?.content).toContain(
+      '[language-server diagnostics]\n- [error] a.py:1 bad',
     );
   });
 });

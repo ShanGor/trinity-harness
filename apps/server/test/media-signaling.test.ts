@@ -43,10 +43,7 @@ class FakeMetaStore implements SessionMetaStore {
   }
   async listForIdentity(identity: Identity): Promise<SessionMeta[]> {
     return [...this.metas.values()].filter(
-      (m) =>
-        !m.closedAt &&
-        m.tenantId === identity.tenantId &&
-        (identity.role === 'admin' || m.userId === identity.userId),
+      (m) => !m.closedAt && m.tenantId === identity.tenantId && m.userId === identity.userId,
     );
   }
   async setPolicy(sessionId: string, policy: string): Promise<void> {

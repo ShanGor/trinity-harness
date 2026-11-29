@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Descriptions, Flex, Form, Modal, Select, Spin, Typography } from 'antd';
 import type { AcpClient, TeamView } from '@trinity-harness/client-acp';
+import { ToolSettingsModal } from './tool-settings';
 import type { SessionSettings } from '@trinity-harness/shared';
 
 const permissionOptions = [
@@ -19,6 +20,7 @@ export function SessionSettingsModal({
   teams: TeamView[];
   onClose: () => void;
 }): ReactElement {
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [settings, setSettings] = useState<SessionSettings | null>(null);
   const [policy, setPolicy] = useState('');
   const [loading, setLoading] = useState(true);
@@ -106,6 +108,16 @@ export function SessionSettingsModal({
         </Flex>
       }
     >
+      {toolsOpen && (
+        <ToolSettingsModal
+          client={client}
+          sessionId={sessionId}
+          onClose={() => {
+            setToolsOpen(false);
+            setLoadVersion((n) => n + 1);
+          }}
+        />
+      )}
       <div className="session-settings" aria-busy={loading || saving}>
         {loading && (
           <Spin tip="Loading session settings…">
@@ -166,6 +178,12 @@ export function SessionSettingsModal({
               Session type and workspace are fixed after creation. Use New or Create related Work to
               choose a different workspace.
             </Typography.Paragraph>
+            <Button
+              disabled={!settings.canChangePolicy || saving}
+              onClick={() => setToolsOpen(true)}
+            >
+              Configure conversation tools
+            </Button>
             <Form layout="vertical">
               <Form.Item label="Tool permissions" htmlFor="session-permissions">
                 <Select

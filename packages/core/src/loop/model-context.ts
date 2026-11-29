@@ -47,6 +47,12 @@ export async function modelContextRecord(
     sourceToSeq: events.length,
     digest: createHash('sha256').update(data).digest('hex'),
     bytes: data.byteLength,
+    sections: {
+      systemBytes: new TextEncoder().encode(request.system ?? '').byteLength,
+      messageBytes: new TextEncoder().encode(JSON.stringify(request.messages)).byteLength,
+      toolBytes: new TextEncoder().encode(JSON.stringify(request.tools)).byteLength,
+      toolCount: request.tools.length,
+    },
     ...(purpose === 'assistant' && selection ? { selectionEventId: selection.eventId } : {}),
     ...(snapshotUri ? { snapshotUri } : {}),
   };

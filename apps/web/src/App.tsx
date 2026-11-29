@@ -86,7 +86,9 @@ import { InboxIndicator } from './inbox-indicator';
 import { PersonalComputer } from './personal-computer';
 import { WorkspaceBrowser } from './workspace-browser';
 import { LlmAdministration, LlmSessionSettings } from './llm-settings';
+import { UserManagement } from './user-management';
 import { SessionSettingsModal } from './session-settings';
+import { ToolSettingsModal } from './tool-settings';
 import { SpeechSettingsModal } from './speech-settings';
 import { loadTimelineWithPrompt } from './conversation-history';
 import { transcribeSpeechAudio, openSpeechSynthesisStream } from './speech';
@@ -165,6 +167,7 @@ function workspaceLabel(s: SessionSummary, teams: TeamView[]): string {
 export default function App() {
   const { message, modal } = AntdApp.useApp();
   const [user, setUser] = useState<MeUser | null>(null);
+  const [userManagementOpen, setUserManagementOpen] = useState(false);
   const [llmAdministrationOpen, setLlmAdministrationOpen] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [headerActionsOpen, setHeaderActionsOpen] = useState(false);
@@ -248,6 +251,7 @@ export default function App() {
     else if (params.get('calendar') === '1') setPage('calendar');
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
   const [speechSettingsOpen, setSpeechSettingsOpen] = useState(false);
   const [items, setItems] = useState<ChatItem[]>([]);
   const [usageRecords, setUsageRecords] = useState<ModelUsage[]>([]);
@@ -612,6 +616,7 @@ export default function App() {
     timelineHistory.current.clear();
     setMainSessionId(null);
     streamRef.current?.close();
+    setUserManagementOpen(false);
     setUser(null);
     setItems([]);
     setUsageRecords([]);
@@ -1624,9 +1629,11 @@ export default function App() {
                 { key: 'teams', label: 'Teams' },
                 { key: 'memory', label: 'Memory' },
                 { key: 'voice', label: 'Voice settings' },
+                { key: 'tools', label: 'Tool settings' },
                 ...(user.role === 'admin'
                   ? [
                       { key: 'llm', label: 'Administration · AI configuration' },
+                      { key: 'users', label: 'Administration · User management' },
                       { key: 'audit', label: 'Audit log' },
                     ]
                   : []),
@@ -1634,7 +1641,9 @@ export default function App() {
               ],
               onClick: ({ key }) => {
                 if (key === 'memory') setPage('memory');
+                if (key === 'tools') setToolSettingsOpen(true);
                 if (key === 'voice') setSpeechSettingsOpen(true);
+                if (key === 'users') setUserManagementOpen(true);
                 if (key === 'llm') setLlmAdministrationOpen(true);
                 if (key === 'audit') setPage('audit');
                 if (key === 'teams') setTeamsOpen(true);
@@ -1658,6 +1667,21 @@ export default function App() {
         </div>
         {llmAdministrationOpen && user?.role === 'admin' && (
           <LlmAdministration client={client} onClose={() => setLlmAdministrationOpen(false)} />
+        )}
+        {userManagementOpen && user.role === 'admin' && (
+          <UserManagement
+            client={client}
+            currentUserId={user.id}
+            onClose={() => setUserManagementOpen(false)}
+            onReauthenticate={logout}
+          />
+        )}
+        {toolSettingsOpen && (
+          <ToolSettingsModal
+            key={user.id}
+            client={client}
+            onClose={() => setToolSettingsOpen(false)}
+          />
         )}
         {speechSettingsOpen && (
           <SpeechSettingsModal

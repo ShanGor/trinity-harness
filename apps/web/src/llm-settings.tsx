@@ -21,8 +21,6 @@ import {
 import type { AcpClient } from '@trinity-harness/client-acp';
 import {
   newId,
-  type User,
-  type Role,
   type LlmProviderSettings,
   type LlmProviderSettingsResponse,
   type LlmModelsResponse,
@@ -816,11 +814,6 @@ export function LlmAdministration({
                   </Space>
                 ),
               },
-              {
-                key: 'users',
-                label: 'Users and roles',
-                children: <TenantUserRoles client={client} />,
-              },
             ]}
           />
           <Typography.Paragraph type="secondary">
@@ -967,28 +960,30 @@ export function LlmSessionSettings({
           );
         }}
       />
-      {catalog?.canTune && selected?.capabilities.reasoning && selected.adapter === 'openai' && (
-        <Form.Item label="Reasoning effort">
-          <Select
-            aria-label="Session reasoning effort"
-            allowClear
-            placeholder="Model default"
-            style={{ width: '100%' }}
-            disabled={readOnly || busy}
-            value={settings.reasoningEffort}
-            options={['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].map((value) => ({
-              value,
-              label: value,
-            }))}
-            onChange={(value) => {
-              const next = { ...settings };
-              if (value) next.reasoningEffort = value;
-              else delete next.reasoningEffort;
-              setSettings(next);
-            }}
-          />
-        </Form.Item>
-      )}
+      {(catalog?.canSelectReasoning ?? catalog?.canTune) &&
+        selected?.capabilities.reasoning &&
+        selected.adapter === 'openai' && (
+          <Form.Item label="Reasoning effort">
+            <Select
+              aria-label="Session reasoning effort"
+              allowClear
+              placeholder="Model default"
+              style={{ width: '100%' }}
+              disabled={readOnly || busy}
+              value={settings.reasoningEffort}
+              options={['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].map((value) => ({
+                value,
+                label: value,
+              }))}
+              onChange={(value) => {
+                const next = { ...settings };
+                if (value) next.reasoningEffort = value;
+                else delete next.reasoningEffort;
+                setSettings(next);
+              }}
+            />
+          </Form.Item>
+        )}
       {!readOnly && (
         <Space>
           <Button
@@ -1002,7 +997,7 @@ export function LlmSessionSettings({
                 ? { model: settings.model }
                 : { followDefault: true };
               if (
-                catalog?.canTune &&
+                (catalog?.canSelectReasoning ?? catalog?.canTune) &&
                 selected?.capabilities.reasoning &&
                 selected.adapter === 'openai' &&
                 settings.reasoningEffort
@@ -1079,68 +1074,5 @@ export function LlmSessionSettings({
         <span aria-hidden="true">⌄</span>
       </Button>
     </Popover>
-  );
-}
-function TenantUserRoles({ client }: { client: AcpClient }): ReactElement {
-  const { modal } = App.useApp();
-  const [users, setUsers] = useState<User[]>([]);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void client
-      .listTenantUsers()
-      .then((value) => {
-        if (live) setUsers(value);
-      })
-      .catch((cause) => {
-        if (live) setError(explain(cause));
-      });
-    return () => {
-      live = false;
-    };
-  }, [client]);
-  return (
-    <Space direction="vertical" style={{ width: '100%' }}>
-      <Alert
-        type="info"
-        message="Admin manages tenant configuration. Expert has advanced session controls. Member has full assistant access. Viewer is read-only. Roles never bypass tool approval or session access."
-      />
-      {error && <Alert type="error" message={error} />}
-      {users.map((user) => (
-        <Flex key={user.id} gap={16} wrap align="center">
-          <Typography.Text>{user.email}</Typography.Text>
-          <Select
-            aria-label={`Role for ${user.email}`}
-            style={{ width: 150 }}
-            disabled={busy}
-            value={user.role}
-            options={['admin', 'expert', 'member', 'viewer'].map((role) => ({
-              value: role,
-              label: role[0]!.toUpperCase() + role.slice(1),
-            }))}
-            onChange={(role: Role) =>
-              modal.confirm({
-                title: `Change ${user.email} to ${role}?`,
-                content:
-                  'Current authorization is checked again for future operations. Downgrading Expert settings requires resetting them. The final tenant Admin is protected.',
-                onOk: async () => {
-                  setBusy(true);
-                  setError('');
-                  try {
-                    await client.setTenantUserRole(user.id, role);
-                    setUsers(await client.listTenantUsers());
-                  } catch (cause) {
-                    setError(explain(cause));
-                  } finally {
-                    setBusy(false);
-                  }
-                },
-              })
-            }
-          />
-        </Flex>
-      ))}
-    </Space>
   );
 }

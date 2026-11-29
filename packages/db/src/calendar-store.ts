@@ -111,7 +111,13 @@ async function assertOwner(tx: Tx, identity: Identity): Promise<void> {
   const [user] = await tx
     .select()
     .from(users)
-    .where(and(eq(users.id, identity.userId), eq(users.tenantId, identity.tenantId)))
+    .where(
+      and(
+        eq(users.id, identity.userId),
+        eq(users.tenantId, identity.tenantId),
+        eq(users.disabled, false),
+      ),
+    )
     .for('share');
   if (!user || user.role === 'viewer' || identity.role === 'viewer')
     throw new CalendarConflict('CALENDAR_FORBIDDEN');
@@ -122,7 +128,13 @@ async function lockedPreferences(tx: Tx, identity: Identity): Promise<CalendarPr
   const [user] = await tx
     .select({ timezone: users.historyTimezone })
     .from(users)
-    .where(and(eq(users.id, identity.userId), eq(users.tenantId, identity.tenantId)));
+    .where(
+      and(
+        eq(users.id, identity.userId),
+        eq(users.tenantId, identity.tenantId),
+        eq(users.disabled, false),
+      ),
+    );
   return { ...defaultCalendarPreferences, timezone: user?.timezone ?? 'UTC' };
 }
 
@@ -782,7 +794,13 @@ export class PgCalendarStore implements CalendarStore {
         const [user] = await tx
           .select()
           .from(users)
-          .where(and(eq(users.id, reminder.userId), eq(users.tenantId, reminder.tenantId)));
+          .where(
+            and(
+              eq(users.id, reminder.userId),
+              eq(users.tenantId, reminder.tenantId),
+              eq(users.disabled, false),
+            ),
+          );
         const cancelled =
           !item ||
           item.revision !== reminder.revision ||
@@ -843,7 +861,13 @@ export class PgCalendarStore implements CalendarStore {
         const [user] = await tx
           .select({ role: users.role })
           .from(users)
-          .where(and(eq(users.id, row.userId), eq(users.tenantId, row.tenantId)))
+          .where(
+            and(
+              eq(users.id, row.userId),
+              eq(users.tenantId, row.tenantId),
+              eq(users.disabled, false),
+            ),
+          )
           .for('share');
         const [config] = await tx
           .select()
@@ -939,7 +963,13 @@ export class PgCalendarStore implements CalendarStore {
         const [user] = await tx
           .select()
           .from(users)
-          .where(and(eq(users.id, identity.userId), eq(users.tenantId, identity.tenantId)))
+          .where(
+            and(
+              eq(users.id, identity.userId),
+              eq(users.tenantId, identity.tenantId),
+              eq(users.disabled, false),
+            ),
+          )
           .for('share');
         const [config] = await tx
           .select()

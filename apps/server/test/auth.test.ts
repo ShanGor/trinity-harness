@@ -12,6 +12,8 @@ import {
 } from '@trinity-harness/core/testing';
 import type {
   AuditRecord,
+  AuthenticatedUser,
+  UserUpdateOutcome,
   HistoryPreferences,
   Identity,
   PasswordHasher,
@@ -19,6 +21,7 @@ import type {
   SessionMeta,
   User,
   UserStore,
+  ToolPreferences,
 } from '@trinity-harness/contracts';
 import { MemorySessionStore } from '@trinity-harness/core';
 import type { SessionMetaStore } from '@trinity-harness/contracts';
@@ -41,7 +44,7 @@ class FakeHasher implements PasswordHasher {
 }
 
 class FakeUserStore implements UserStore {
-  private readonly byId = new Map<string, User>();
+  private readonly byId = new Map<string, AuthenticatedUser>();
   private readonly speech = new Map<string, SpeechPreferences>();
   private readonly passwords = new Map<string, string>();
   constructor(private readonly hasher: FakeHasher) {}
@@ -49,11 +52,12 @@ class FakeUserStore implements UserStore {
   async findByEmail(email: string): Promise<User | null> {
     return [...this.byId.values()].find((u) => u.email === email) ?? null;
   }
-  async findById(userId: string): Promise<User | null> {
-    return this.byId.get(userId) ?? null;
+  async findById(userId: string): Promise<AuthenticatedUser | null> {
+    const user = this.byId.get(userId);
+    return user && !user.disabled ? user : null;
   }
-  async verifyCredentials(email: string, password: string): Promise<User | null> {
-    const user = await this.findByEmail(email);
+  async verifyCredentials(email: string, password: string): Promise<AuthenticatedUser | null> {
+    const user = [...this.byId.values()].find((entry) => entry.email === email && !entry.disabled);
     if (!user) {
       await this.hasher.verify(password, 'h:unknown');
       return null;
@@ -76,6 +80,35 @@ class FakeUserStore implements UserStore {
     this.byId.set(user.id, user);
     this.passwords.set(user.id, input.passwordHash.replace(/^h:/, ''));
     return user;
+  }
+  async updateUser(
+    tenantId: string,
+    userId: string,
+    changes: { passwordHash?: string; disabled?: boolean },
+  ): Promise<UserUpdateOutcome> {
+    const user = this.byId.get(userId);
+    if (!user || user.tenantId !== tenantId) return 'not_found';
+    this.byId.set(userId, {
+      ...user,
+      disabled: changes.disabled ?? user.disabled,
+      credentialVersion: crypto.randomUUID(),
+    });
+    if (changes.passwordHash) this.passwords.set(userId, changes.passwordHash.replace(/^h:/, ''));
+    return 'updated';
+  }
+  private toolPreferences = new Map<string, ToolPreferences>();
+  async getToolPreferences(tenantId: string, userId: string): Promise<ToolPreferences> {
+    if (this.byId.get(userId)?.tenantId !== tenantId) throw new Error('unknown owner');
+    return this.toolPreferences.get(userId) ?? { disabledTools: [] };
+  }
+  async setToolPreferences(
+    tenantId: string,
+    userId: string,
+    preferences: ToolPreferences,
+  ): Promise<boolean> {
+    if (this.byId.get(userId)?.tenantId !== tenantId) return false;
+    this.toolPreferences.set(userId, preferences);
+    return true;
   }
   private history = new Map<string, HistoryPreferences>();
   async getHistoryPreferences(
@@ -120,10 +153,7 @@ class FakeMetaStore implements SessionMetaStore {
   }
   async listForIdentity(identity: Identity): Promise<SessionMeta[]> {
     return [...this.metas.values()].filter(
-      (m) =>
-        !m.closedAt &&
-        m.tenantId === identity.tenantId &&
-        (identity.role === 'admin' || m.userId === identity.userId),
+      (m) => !m.closedAt && m.tenantId === identity.tenantId && m.userId === identity.userId,
     );
   }
   async setPolicy(sessionId: string, policy: string): Promise<void> {
@@ -299,7 +329,10 @@ describe('M2 auth / tenants / RBAC', () => {
       expect(await (await authed(baseUrl, tokens[0], route)).json()).toEqual(
         DEFAULT_SPEECH_PREFERENCES,
       );
-      const custom = { voiceStyle: '标准普通话，温柔沉稳的成年男声，语速舒缓。' };
+      const custom = {
+        voiceName: 'chuanchuan',
+        voiceStyle: '标准普通话，温柔沉稳的成年男声，语速舒缓。',
+      };
       expect(
         (await authed(baseUrl, tokens[0], route, { method: 'PUT', body: JSON.stringify(custom) }))
           .status,
@@ -309,6 +342,7 @@ describe('M2 auth / tenants / RBAC', () => {
         DEFAULT_SPEECH_PREFERENCES,
       );
       for (const body of [
+        { voiceStyle: 'valid', voiceName: 'unknown' },
         { voiceStyle: '' },
         { voiceStyle: 'a'.repeat(1001) },
         { ...custom, userId: 'another-user' },
@@ -450,6 +484,123 @@ describe('M2 auth / tenants / RBAC', () => {
     // Admin can.
     expect((await authed(baseUrl, token, '/api/admin/users')).status).toBe(200);
     expect((await authed(baseUrl, token, '/api/audit')).status).toBe(200);
+  });
+
+  it('rejects non-Admin account edits and invalidates credentials after reset or disable', async () => {
+    const testApp = await makeApp();
+    const accountUrl = await testApp.app.listen({ port: 0, host: '127.0.0.1' });
+    try {
+      const tenantId = crypto.randomUUID();
+      const nonce = crypto.randomUUID();
+      const adminEmail = `admin-${nonce}@example.com`;
+      const userEmail = `member-${nonce}@example.com`;
+      await testApp.users.createUser({
+        tenantId,
+        email: adminEmail,
+        passwordHash: `h:${passwordOf()}`,
+        role: 'admin',
+      });
+      const member = await testApp.users.createUser({
+        tenantId,
+        email: userEmail,
+        passwordHash: `h:${passwordOf()}`,
+        role: 'member',
+      });
+      const admin = (await login(accountUrl, adminEmail, passwordOf())).token!;
+      const memberToken = (await login(accountUrl, userEmail, passwordOf())).token!;
+      const newPassword = passwordOf() + '-reset';
+      const patch = (token: string, body: object) =>
+        authed(accountUrl, token, `/api/admin/users/${member.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+      expect((await patch(memberToken, { password: newPassword })).status).toBe(403);
+      expect((await patch(admin, { password: newPassword })).status).toBe(200);
+      expect((await authed(accountUrl, memberToken, '/api/me')).status).toBe(401);
+      expect((await login(accountUrl, userEmail, passwordOf())).status).toBe(401);
+      const fresh = await login(accountUrl, userEmail, newPassword);
+      expect(fresh.status).toBe(200);
+      expect(fresh.body['user']).not.toHaveProperty('credentialVersion');
+      expect((await patch(admin, { disabled: true })).status).toBe(200);
+      expect((await login(accountUrl, userEmail, newPassword)).status).toBe(401);
+      expect((await patch(admin, { disabled: false })).status).toBe(200);
+      expect((await authed(accountUrl, fresh.token!, '/api/me')).status).toBe(401);
+      expect((await login(accountUrl, userEmail, newPassword)).status).toBe(200);
+    } finally {
+      await testApp.app.close();
+    }
+  });
+
+  it('isolates personal sessions between Admin accounts across REST and ACP', async () => {
+    const tokens: string[] = [];
+    for (const email of ['local-admin@example.com', 'new-admin@example.com']) {
+      await bundle.users.createUser({
+        tenantId: 't1',
+        email,
+        passwordHash: `h:${passwordOf()}`,
+        role: 'admin',
+      });
+      tokens.push((await login(baseUrl, email, passwordOf())).token!);
+    }
+    const sessionIds: string[] = [];
+    for (const token of tokens) {
+      const response = await authed(baseUrl, token, '/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ title: 'Private admin conversation' }),
+      });
+      expect(response.status).toBe(201);
+      sessionIds.push(((await response.json()) as { sessionId: string }).sessionId);
+    }
+    for (const [index, token] of tokens.entries()) {
+      const own = sessionIds[index]!;
+      const other = sessionIds[1 - index]!;
+      const listing = (await (await authed(baseUrl, token, '/api/sessions')).json()) as {
+        sessions: { sessionId: string }[];
+      };
+      expect(listing.sessions.map((session) => session.sessionId)).toEqual([own]);
+      expect((await authed(baseUrl, token, `/api/sessions/${own}/messages`)).status).toBe(200);
+      expect((await authed(baseUrl, token, `/acp/stream?sessionId=${other}`)).status).toBe(404);
+      const before = await bundle.store.load(other);
+      for (const suffix of ['messages', 'timeline', 'export', 'settings', 'events', 'approvals']) {
+        expect((await authed(baseUrl, token, `/api/sessions/${other}/${suffix}`)).status).toBe(404);
+      }
+      for (const [suffix, body] of [
+        ['messages', { text: 'Unauthorized prompt' }],
+        ['policy', { policy: 'read-only' }],
+        ['cancel', {}],
+      ] as const) {
+        expect(
+          (
+            await authed(baseUrl, token, `/api/sessions/${other}/${suffix}`, {
+              method: 'POST',
+              body: JSON.stringify(body),
+            })
+          ).status,
+        ).toBe(404);
+      }
+      expect(
+        (
+          await authed(baseUrl, token, `/api/sessions/${other}`, {
+            method: 'DELETE',
+            body: '{}',
+          })
+        ).status,
+      ).toBe(404);
+      for (const method of ['session/load', 'session/prompt', 'session/cancel']) {
+        const response = await authed(baseUrl, token, '/acp', {
+          method: 'POST',
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: { sessionId: other, prompt: [{ type: 'text', text: 'Unauthorized prompt' }] },
+          }),
+        });
+        expect(response.status).toBe(404);
+      }
+      expect(await bundle.store.load(other)).toEqual(before);
+      expect((await authed(baseUrl, token, '/api/admin/users')).status).toBe(200);
+    }
   });
 
   it('isolates sessions per user and enforces viewer read-only', async () => {
@@ -858,4 +1009,45 @@ describe('authenticated session settings', () => {
       await app.close();
     }
   });
+});
+
+it('scopes tool preferences to each authenticated account and fails closed on storage errors', async () => {
+  const bundle = await makeApp();
+  const baseUrl = await bundle.app.listen({ port: 0, host: '127.0.0.1' });
+  try {
+    const tokens: string[] = [];
+    for (const suffix of ['one', 'two']) {
+      await bundle.users.createUser({
+        tenantId: 'tools-' + suffix,
+        email: suffix + '@tools.test',
+        passwordHash: 'h:password123',
+        role: 'member',
+      });
+      tokens.push((await login(baseUrl, suffix + '@tools.test', 'password123')).token!);
+    }
+    const route = '/api/me/tool-preferences';
+    expect((await authed(baseUrl, undefined, route)).status).toBe(401);
+    expect(await (await authed(baseUrl, tokens[0], route)).json()).toEqual({ disabledTools: [] });
+    const preferences = { disabledTools: ['browser', 'calendar', 'research'] };
+    expect(
+      (
+        await authed(baseUrl, tokens[0], route, {
+          method: 'PUT',
+          body: JSON.stringify(preferences),
+        })
+      ).status,
+    ).toBe(200);
+    expect(await (await authed(baseUrl, tokens[0], route)).json()).toEqual(preferences);
+    expect(await (await authed(baseUrl, tokens[1], route)).json()).toEqual({ disabledTools: [] });
+    for (const body of [{ disabledTools: ['unknown'] }, { ...preferences, userId: 'other' }]) {
+      expect(
+        (await authed(baseUrl, tokens[0], route, { method: 'PUT', body: JSON.stringify(body) }))
+          .status,
+      ).toBe(400);
+    }
+    vi.spyOn(bundle.users, 'getToolPreferences').mockRejectedValueOnce(new Error('storage'));
+    expect((await authed(baseUrl, tokens[0], route)).status).toBe(503);
+  } finally {
+    await bundle.app.close();
+  }
 });

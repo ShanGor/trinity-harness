@@ -53,6 +53,35 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
     verify: async (p: string, e: string) => e === `h:${p}`,
   };
 
+  it('persists owner-scoped tool opt-outs without expanding another account', async () => {
+    const first = await users.createUser({
+      tenantId,
+      email: email(),
+      passwordHash: 'h:test',
+      role: 'member',
+    });
+    const second = await users.createUser({
+      tenantId: otherTenantId,
+      email: email(),
+      passwordHash: 'h:test',
+      role: 'member',
+    });
+    expect(await users.getToolPreferences(tenantId, first.id)).toEqual({ disabledTools: [] });
+    expect(
+      await users.setToolPreferences(tenantId, first.id, {
+        disabledTools: ['research', 'browser'],
+      }),
+    ).toBe(true);
+    expect(await users.getToolPreferences(tenantId, first.id)).toEqual({
+      disabledTools: ['browser', 'research'],
+    });
+    expect(await users.getToolPreferences(otherTenantId, second.id)).toEqual({ disabledTools: [] });
+    expect(await users.setToolPreferences(otherTenantId, first.id, { disabledTools: [] })).toBe(
+      false,
+    );
+    await expect(users.getToolPreferences(otherTenantId, first.id)).rejects.toThrow('unavailable');
+  });
+
   beforeAll(async () => {
     const env = loadEnv();
     pool = createPool(env.DATABASE_URL);
@@ -99,6 +128,75 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
     expect((await users.listByTenant(otherTenantId)).some((u) => u.email === addr)).toBe(false);
   });
 
+  it('updates and disables accounts without losing their identity or the last active Admin', async () => {
+    const tenant = (await createTenant(createDb(pool), 'user-management-test')).id;
+    const create = (role: 'admin' | 'member') =>
+      users.createUser({ tenantId: tenant, email: email(), passwordHash: 'h:old', role });
+    const [admin, member, peer] = await Promise.all([
+      create('admin'),
+      create('member'),
+      create('member'),
+    ]);
+    expect(await users.updateUser(tenant, admin.id, { disabled: true }, admin.id)).toBe(
+      'last_admin',
+    );
+    expect(await users.updateUser(tenant, member.id, { role: 'admin' }, peer.id)).toBe('forbidden');
+    expect(await users.updateUser(otherTenantId, member.id, { disabled: true }, admin.id)).toBe(
+      'forbidden',
+    );
+    expect(await users.updateUser(tenant, member.id, { email: peer.email }, admin.id)).toBe(
+      'email_taken',
+    );
+
+    const nextEmail = email();
+    expect(
+      await users.updateUser(
+        tenant,
+        member.id,
+        {
+          email: nextEmail,
+          passwordHash: 'h:new',
+          role: 'expert',
+        },
+        admin.id,
+      ),
+    ).toBe('updated');
+    expect(await users.verifyCredentials(member.email, 'old')).toBeNull();
+    expect(await users.verifyCredentials(nextEmail, 'old')).toBeNull();
+    const updated = await users.verifyCredentials(nextEmail, 'new');
+    expect(updated).toMatchObject({
+      id: member.id,
+      role: 'expert',
+      credentialVersion: expect.any(String),
+    });
+
+    const secondAdmin = await create('admin');
+    const outcomes = await Promise.all([
+      users.updateUser(tenant, admin.id, { disabled: true }, admin.id),
+      users.updateUser(tenant, secondAdmin.id, { disabled: true }, secondAdmin.id),
+    ]);
+    expect(outcomes.sort()).toEqual(['last_admin', 'updated']);
+
+    const survivor = (await users.listByTenant(tenant)).find(
+      (user) => user.role === 'admin' && !user.disabled,
+    )!;
+    expect(await users.updateUser(tenant, member.id, { disabled: true }, survivor.id)).toBe(
+      'updated',
+    );
+    expect(await users.findById(member.id)).toBeNull();
+    expect(await users.verifyCredentials(nextEmail, 'new')).toBeNull();
+    expect((await users.listByTenant(tenant)).find(({ id }) => id === member.id)).toMatchObject({
+      disabled: true,
+    });
+    expect(await users.updateUser(tenant, member.id, { disabled: false }, survivor.id)).toBe(
+      'updated',
+    );
+    expect(await users.findById(member.id)).toMatchObject({ disabled: false, id: member.id });
+    expect((await users.findById(member.id))?.credentialVersion).not.toBe(
+      updated?.credentialVersion,
+    );
+  });
+
   it('persists account voice preferences with both tenant and user fences', async () => {
     const owner = await users.createUser({
       tenantId,
@@ -112,7 +210,10 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
       passwordHash: 'h',
       role: 'member',
     });
-    const preferences = { voiceStyle: '标准普通话，亲切耐心的女声。' };
+    const preferences = {
+      voiceName: 'chuanchuan' as const,
+      voiceStyle: '标准普通话，亲切耐心的女声。',
+    };
     expect(await users.getSpeechPreferences(tenantId, owner.id)).toBeNull();
     expect(await users.setSpeechPreferences(tenantId, owner.id, preferences)).toBe(true);
     const reopened = new PgUserStore(createDb(pool), fakeHasher);
@@ -128,7 +229,7 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
     ).rejects.toThrow();
   });
 
-  it('stores session metadata and scopes listings by identity role', async () => {
+  it('stores session metadata and scopes personal listings by owner for every role', async () => {
     const owner = await users.createUser({
       tenantId,
       email: email(),
@@ -165,9 +266,14 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
     expect(own.map((m) => m.id)).toContain(id);
     expect(own.every((m) => m.userId === owner.id)).toBe(true);
 
-    // Admin sees the whole tenant; developer never sees the peer's session.
+    // Administrative capabilities never grant access to another owner's sessions.
+    const adminSessionId = crypto.randomUUID();
+    await metas.create({ ...meta, id: adminSessionId, userId: admin.id });
     const adminList = await metas.listForIdentity(adminIdentity);
-    expect(adminList.length).toBeGreaterThanOrEqual(2);
+    expect(adminList.map((m) => m.id)).toEqual([adminSessionId]);
+    expect((await metas.listForIdentity(ownerIdentity)).map((m) => m.id)).not.toContain(
+      adminSessionId,
+    );
     expect(await metas.get(id)).toMatchObject({ userId: owner.id, title: 'owned' });
 
     // M3: default policy is materialized and can be updated.
@@ -302,19 +408,19 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
       tenantId,
       email: email(),
       passwordHash: 'h',
-      role: 'member',
+      role: 'admin',
     });
     const teammate = await users.createUser({
       tenantId,
       email: email(),
       passwordHash: 'h',
-      role: 'member',
+      role: 'admin',
     });
     const outsider = await users.createUser({
       tenantId,
       email: email(),
       passwordHash: 'h',
-      role: 'member',
+      role: 'admin',
     });
     const team = await teams.create({ tenantId, name: 'shared-space', ownerId: owner.id });
     await teams.addMember(team.id, teammate.id, 'member');

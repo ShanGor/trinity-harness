@@ -84,8 +84,9 @@ it('keeps the optional guest route disabled when both host egress services are a
     '/usr/bin/systemctl',
   ]);
 });
-it('does not start a VM if automatic guest route setup fails', async () => {
+it('keeps the provisioning manifest and does not start a VM if guest route setup fails', async () => {
   const sandbox = new FakeSandbox();
+  const write = vi.spyOn(sandbox, 'writeFile');
   const exec = vi
     .spyOn(sandbox, 'execArgv')
     .mockResolvedValueOnce({
@@ -102,9 +103,13 @@ it('does not start a VM if automatic guest route setup fails', async () => {
     })
     .mockResolvedValueOnce({ exitCode: 1, stdout: '', stderr: '', outputOverflow: false });
 
-  await expect(new SystemdNodeRuntime(sandbox).command('start', environment())).rejects.toThrow(
+  const record = environment();
+  await expect(new SystemdNodeRuntime(sandbox).command('start', record)).rejects.toThrow(
     'Host service operation failed',
   );
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0]![0]).toBe(`instances/${record.id}-${record.generation}.json`);
+  expect(JSON.parse(write.mock.calls[0]![1])).toEqual(record);
   expect(exec).toHaveBeenCalledTimes(3);
 });
 it('does not start a VM while an installed host egress service is failing', async () => {

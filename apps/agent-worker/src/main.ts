@@ -362,6 +362,18 @@ async function main(): Promise<void> {
           }
           return new CoreAgentLoop({
             resolveClockTimezone: () => resolveClockTimezone(parentSessionId),
+            resolveToolPreferences: async () => {
+              const owner = await metas.get(parentSessionId);
+
+              if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
+
+              return {
+                ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
+                  disabledTools: [],
+                }),
+                ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
+              };
+            },
             llm,
             routing: llmRouting,
             routingSessionId: parentSessionId,
@@ -469,6 +481,18 @@ async function main(): Promise<void> {
     createLoop: (sessionId, workspaceRoot) =>
       new CoreAgentLoop({
         resolveClockTimezone: () => resolveClockTimezone(sessionId),
+        resolveToolPreferences: async () => {
+          const owner = await metas.get(sessionId);
+
+          if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
+
+          return {
+            ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
+              disabledTools: [],
+            }),
+            ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
+          };
+        },
         llm,
         routing: llmRouting,
         model: env.MODEL,

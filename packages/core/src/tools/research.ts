@@ -161,7 +161,7 @@ export function createResearchTool(store: SessionStore, blobs?: BlobStore): Tool
     name: 'research',
     effect: { kind: 'read', scope: 'reference', evidence: 'none' },
     description:
-      'Optional working notes for extended research: track a research question, evidence-backed findings and unresolved questions. Direct answers and short explanations do not require notes. Failed note recording does not invalidate successful source reads or require more research. Record replaces the bounded notes for this turn; status recovers them. Prefer observationId/blockId and optional code-point start/end from successful browser results; the server resolves exact passages. Legacy observed URL/quote sources remain supported. Extraction call IDs are optional and resolved automatically. Source matching verifies observed text, not the truth of a claim. Set readyToAnswer when evidence permits a useful qualified conclusion, stating remaining uncertainty.',
+      'Optional research notes. Direct answers and short explanations do not require notes. record replaces this turn’s notes; status reads them. Prefer delivered observationId/blockId with optional code-point start/end; observed URL/quote citations remain supported. Extraction call IDs resolve automatically. Reference validation checks observed text, not claim truth. Set readyToAnswer for a useful qualified conclusion and record open questions. Failed notes do not invalidate source reads or require further research.',
     parameters: researchArgumentsSchema,
     concurrency: 'exclusive',
     execute: async (args, ctx): Promise<ToolResult> => {

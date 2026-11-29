@@ -167,7 +167,13 @@ export class PgLlmConfigurationStore implements LlmConfigurationPort {
       const [actor] = await tx
         .select({ role: users.role })
         .from(users)
-        .where(and(eq(users.id, identity.userId), eq(users.tenantId, identity.tenantId)));
+        .where(
+          and(
+            eq(users.id, identity.userId),
+            eq(users.tenantId, identity.tenantId),
+            eq(users.disabled, false),
+          ),
+        );
       if (actor?.role !== 'admin')
         throw new LlmConfigurationError('FORBIDDEN', 'Admin access revoked');
       await tx.execute(
