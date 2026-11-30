@@ -102,11 +102,11 @@ browser.web_search(query)
 
 在 **Account → Tool settings → Web research** 放置三个 radio card：
 
-| 选项           | 建议文案                                                                                                             | 实际含义                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **自动**       | 公共文字检索优先使用 Search API；需要图片、登录页面、交互或渲染导出时使用浏览器。                                    | 按操作选择后端；完成延迟/质量评估后才增加“推荐”文案                        |
-| **Search API** | 搜索和正文抓取使用 DeepSeek，减少浏览器启动与渲染步骤；返回摘要与 Markdown，不保证图片或完整渲染。可能产生检索费用。 | 通用 `web_search` / `web_fetch` 强制 API，不静默改用浏览器；速度优势待测量 |
-| **浏览器**     | 搜索和阅读均使用授权浏览器；速度较慢，可保留渲染页面、截图及当前可捕获的图片。                                       | 通用操作强制 Browser，不向 DeepSeek 发送 query/URL                         |
+| 选项           | 建议文案                                                                                                                       | 实际含义                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| **自动**       | 公共文字检索优先使用 Search API；需要图片、登录页面、交互或渲染导出时使用浏览器。DeepSeek 服务出错时会显示原因并继续用浏览器。 | 按操作选择后端；只有明确的 provider failures 可见地 fallback；完成延迟/质量评估后才增加“推荐”文案 |
+| **Search API** | 搜索和正文抓取使用 DeepSeek，减少浏览器启动与渲染步骤；返回摘要与 Markdown，不保证图片或完整渲染。可能产生检索费用。           | 通用 `web_search` / `web_fetch` 强制 API，不静默改用浏览器；速度优势待测量                        |
+| **浏览器**     | 搜索和阅读均使用授权浏览器；速度较慢，可保留渲染页面、截图及当前可捕获的图片。                                                 | 通用操作强制 Browser，不向 DeepSeek 发送 query/URL                                                |
 
 补充规则：
 
@@ -120,15 +120,15 @@ browser.web_search(query)
 
 ### 4.2 路由表
 
-| 模型操作 / 任务                           | `auto`                                                                        | `api`           | `browser`                    |
-| ----------------------------------------- | ----------------------------------------------------------------------------- | --------------- | ---------------------------- |
-| `web_search`                              | 优先 DeepSeek Search；请求发出前 API 不适用时可用 Browser Google              | DeepSeek Search | Browser Google               |
-| `web_fetch(url)`                          | 优先 DeepSeek Fetch；请求发出前 API 不适用时可用 Browser navigate + text read | DeepSeek Fetch  | Browser navigate + text read |
-| 需要截图、图表、页面布局或图片字节        | `navigate` 后走 Browser                                                       | 同左            | 同左                         |
-| 需要登录态、点击、表单、滚动或当前 tab    | Browser                                                                       | Browser         | Browser                      |
-| 需要 rendered HTML/Markdown export        | Browser `capture_document` → export                                           | 同左            | 同左                         |
-| `read_observation` / `search_observation` | 只读已保存 artifact，无网络、无 provider                                      | 同左            | 同左                         |
-| 无可用 live provider                      | saved-only                                                                    | 返回配置不可用  | 返回浏览器不可用             |
+| 模型操作 / 任务                           | `auto`                                                                                                   | `api`           | `browser`                    |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------- | ---------------------------- |
+| `web_search`                              | 优先 DeepSeek Search；请求发出前 API 不适用或 eligible provider error 时可用 Browser Google              | DeepSeek Search | Browser Google               |
+| `web_fetch(url)`                          | 优先 DeepSeek Fetch；请求发出前 API 不适用或 eligible provider error 时可用 Browser navigate + text read | DeepSeek Fetch  | Browser navigate + text read |
+| 需要截图、图表、页面布局或图片字节        | `navigate` 后走 Browser                                                                                  | 同左            | 同左                         |
+| 需要登录态、点击、表单、滚动或当前 tab    | Browser                                                                                                  | Browser         | Browser                      |
+| 需要 rendered HTML/Markdown export        | Browser `capture_document` → export                                                                      | 同左            | 同左                         |
+| `read_observation` / `search_observation` | 只读已保存 artifact，无网络、无 provider                                                                 | 同左            | 同左                         |
+| 无可用 live provider                      | saved-only                                                                                               | 返回配置不可用  | 返回浏览器不可用             |
 
 `auto` 的“需要图片”不是服务端对 query 的分类结果，而是现有模型工具选择：工具描述和 trailing runtime guidance 明确要求视觉任务进入 Browser 操作。Search API 仍可用于发现候选页面，随后用 Browser 打开选定页面，实现“快速发现 + 高保真阅读”。
 
@@ -306,31 +306,34 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 解析当前认证偏好和配置 revision
   → 检查工具/session/owner policy
   → 检查 operation 与参数能力
-  → 在任何 provider 请求前选定 route
+  → 在任何 provider 请求前选定初始 route 与保守 effect
   → 持久化本次 attempt/route
   → 执行同一 provider 的有界请求
+  → auto 下符合条件的 provider error：记录 error/activity，再走 Browser
   → 保存 artifact、usage 和实际 route result
 ```
 
-- `api` / `browser` 不做跨 provider fallback。
-- `auto` 的跨 provider 选择只发生在**首次请求尚未发出**时，例如 API 未配置、query 超出其能力或 Browser capability 不存在。
-- 请求一旦发出，失败不能静默换到另一服务。这样可避免重复计费、意外披露 query/URL，以及用另一访问路径绕过目标站或 provider 的拒绝。
-- 模型 guidance 应要求先报告失败，而不是立即换 provider 重试同一目标。后续是否改路由必须留下新的可见调用和实际 provider 记录。
+- 显式 `api` / `browser` 不做跨 provider fallback。
+- `auto` 在 dispatch 前可按能力选 Browser；非取消类的 DeepSeek capability revalidation failure 也会留下 progress 后使用 Browser，但不会创建付费 attempt。DeepSeek 已 dispatch 后，以下明确的 provider failures 会先写入可回放的执行 progress，再用同一工具调用走 Browser：`PROVIDER_UNAVAILABLE`、`UNAUTHORIZED`、`INSUFFICIENT_BALANCE`、`INVALID_OUTPUT` 和 `TRANSPORT_OVERFLOW`。必须已有配置好的 Browser。
+- Fallback 使用浏览器原有的 ownership、target、privacy 和 egress checks。prepared effect 按 Browser navigation 保守分类；tool/result 记录实际 Browser route。执行结果显示 DeepSeek error code 与 Browser fallback。DeepSeek attempt 的 usage 独立保留。
+- 不得通过 fallback 绕过 provider 403、Fetch 404/page-unavailable、429（可能是目标域限制）、参数拒绝、取消、stale route、policy/child denial 或 task budget rejection。显式 API 偏好仍返回 DeepSeek 错误。
+- 200 响应解析失败或超过传输大小时，不交付部分数据，attempt 费用记为 `unknown` 并保留 reservation；`auto` 可在可见记录该 outcome 后继续 Browser。不能因为 response 无效就把成功传输当作免费。
 
 ### 7.2 错误映射
 
-| DeepSeek 结果         | Trinity 行为                                                                              |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| 400 / 413             | dispatch 前能预防的参数问题返回 `INVALID_ARGUMENTS`；其余为 provider/config error，不重试 |
-| 401                   | 凭据失效，标记配置不可用；不泄露 key，不换 Browser                                        |
-| 402                   | 余额不足，不重试、不自动切换；记录明确的非成功 outcome，不伪造 provider usage             |
-| 403 Fetch             | 安全策略拒绝，不重试；不得把 Browser fallback 当作绕过手段                                |
-| 404 Fetch             | 无可用正文/目标不可达，返回 page unavailable，不生成空正文证据                            |
-| 408 / 429 / 500 / 504 | 在同一 provider、同一 deadline 内至多一次有界重试；429 尊重 `Retry-After`                 |
-| 其他 4xx              | 不修改请求则不重试                                                                        |
-| 200 空 Search results | 成功的空 discovery，不是 transport failure，不自动换引擎                                  |
-| 200 非法/超大 JSON    | `INVALID_OUTPUT` / transport limit，不持久化、不交付部分未验证数据                        |
-| 网络中断或取消        | 传播 cancellation；首版不对不确定网络结果自动跨 provider 重试                             |
+| DeepSeek 结果         | Trinity 行为                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 400 / 413             | dispatch 前能预防的参数问题返回 `INVALID_ARGUMENTS`；其余为 provider/config error，不重试                                            |
+| 401                   | 凭据失效，记录非计费 outcome；仅 `auto` 显示 error/activity 并可用 Browser；显式 `api` 返回错误                                      |
+| 402                   | 余额不足，不重试；仅 `auto` 显示 error/activity 并可用 Browser；显式 `api` 返回错误                                                  |
+| 403 Fetch             | 安全策略拒绝，不重试；不得把 Browser fallback 当作绕过手段                                                                           |
+| 404 Fetch             | 无可用正文/目标不可达，返回 page unavailable，不生成空正文证据                                                                       |
+| 408 / 429 / 500 / 504 | 同一 provider 内至多一次有界重试；429 尊重 `Retry-After`，且最终 429 不 fallback；最终 provider unavailable 仅 `auto` 可见 fallback  |
+| 其他 4xx              | 不修改请求则不重试                                                                                                                   |
+| 200 空 Search results | 成功的空 discovery，不是 transport failure，不自动换引擎                                                                             |
+| 200 非法/超大 JSON    | `INVALID_OUTPUT` / transport limit；不持久化、不交付部分未验证数据，费用 `unknown` 且 reservation 保留；仅 `auto` 可见 fallback      |
+| 网络中断              | `auto` 可先写入可回放的 progress 再使用 Browser；若是否计费不确定，保留 `unknown` reservation 并在 retrieval cost summary 中显示估算 |
+| 取消                  | 传播 cancellation；取消的 Browser 调用结果只标记为取消，不标记为已完成的 fallback                                                    |
 
 重试 attempt 必须有独立 ID、route、时间和 usage outcome，共享任务 deadline 与取消。不得因为 worker replay 再发一次已完成或结果不确定的检索请求。
 
@@ -359,7 +362,7 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 
 按当前文档，rate snapshot 为每次有结果的成功 Search 或 Fetch `CNY 0.005`。Search 空结果和 Fetch 无正文为零计费单位；失败按文档不计费。若连接结果不确定，账目应标 `unknown`，不能假装免费，也不能重复结算。
 
-固定 `config/models.yaml` 可扩展独立的 `webRetrieval` rate section，server/worker 共用同一版本；历史请求永不按新价格重算。不同币种继续分列。Request cost panel 增加“Web retrieval”，与模型 token 费用分开展示但可纳入任务总成本视图。
+固定 `config/models.yaml` 可扩展独立的 `webRetrieval` rate section，server/worker 共用同一版本；历史请求永不按新价格重算。不同币种继续分列。Turn/session cost panel 增加“Web retrieval”，按 attempt ID 合并状态，单独显示 settled、reserved、unknown 与 released 金额，并把已结算费用和 active/unknown reservation estimate 纳入分币种总额。
 
 **费用必须进入执行预算，而不只是展示：**
 
@@ -378,6 +381,7 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 - 使用 operator 配置的稳定 `rateLimitGroup` 做分布式限流/冷却，覆盖 server 与 agent-worker。同一上游账号的重复连接和 key rotation 必须沿用同一 group；不能拿 credential revision 或 key hash 代替上游账号身份。无法确定账号分组时，退化为单一保守 DeepSeek limiter，而不是绕过限流。
 - 旧 credential 的 401/健康结果只能影响其对应 configuration revision，不能把已轮换的新配置标为不可用。
 - 429 可能来自账号或 Fetch 目标域名，退避和诊断要区分可知范围，不记录目标 URL。
+- 固定窗口行按时间索引，并在 limiter acquisition 时删除超过 120 秒的全局旧窗口；无后台清理器，活跃 rate groups 保留约两分钟窗口，静默 group 的过期行会在下一次全局 acquisition 清除。
 - 首版不自动批量抓取搜索结果。模型显式选择少量页面，避免 Search 后无界 Fetch 放大费用和上下文。
 - 所有等待、请求、响应解析、artifact 写入共享 `AbortSignal` 与 deadline。
 
@@ -410,13 +414,13 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 
 ### 10.3 执行历史与来源展示
 
-每次调用显示实际后端，而不是只显示用户偏好：
+每次调用显示实际后端，而不是只显示用户偏好；自动 fallback 同时显示 DeepSeek error code 和 Browser 后端：
 
 - `DeepSeek Search API` / `DeepSeek Fetch API`
 - `Browser · Google Search` / `Browser · Rendered page`
 - `Saved observation · no network`
 
-Search result card 用短 snippet；模型可获得有界长 summary。来源标记 `Discovery`、`Provider Markdown`、`Browser observation` 或 `Screenshot`，并保留 capture 时间、truncation 和 media/coverage limitations。
+Search result card 用短 snippet；模型可获得有界长 summary。Saved observation 使用原始 provenance operation 显示 Search 或 Fetch，并标记 `Saved observation · no network`；来源标记 `Discovery`、`Provider Markdown`、`Browser observation` 或 `Screenshot`，并保留 capture 时间、truncation 和 media/coverage limitations。
 
 ## 11. 模块落点与实施边界
 
@@ -470,7 +474,8 @@ Search result card 用短 snippet；模型可获得有界长 summary。来源标
 - 凭据/配置：tenant isolation、revision/CAS、撤销、数据库错误 fail closed、key 不进入事件/日志/guest，稳定 rate-limit group 跨 key rotation。
 - Evidence：provider provenance、hash、分页、Unicode range、当前 turn 引用、所有 discovery citation 被拒绝、跨会话/删除 suppression。
 - Browser 兼容：旧 artifact/result/replay 不变，API 结果没有 browser-only fields，不能生成 `captureId`。
-- Retry/usage/budget：408/429/5xx 上限与 backoff、取消、torn-tail replay、重复 attempt 不重复执行、空结果/失败/unknown 账目、所有 pre-dispatch 出口的持久化释放、`dispatching` crash 的 unknown 处理、最终回答保留和 child paid-denial。
+- Retry/usage/budget：408/429/5xx 上限与 backoff、仅 Automatic 可见 fallback 及排除项、非法/超大响应的 unknown billing、取消、torn-tail replay、attempt 去重、空结果/失败/unknown 账目、pre-dispatch 持久化释放、`dispatching` crash、retrieval summary replay、final answer 保留及 child paid-denial。
+- Rate windows：shared QPS 行为不变；时间索引与 opportunistic 120 秒清理限制过期 per-second rows。
 - Limits：响应流、artifact、overview/focused read 的独立上限；storage failure 不回退为全文进事件。
 - Preference：旧 client 不清空设置、mid-turn change fence、child/scheduled 继承、stable system/tools、clock 精确回放。
 - UI：账户设置、不可用原因、实际 provider、discovery/page-read 标签、费用 unknown/partial 和 media limitation 展示。

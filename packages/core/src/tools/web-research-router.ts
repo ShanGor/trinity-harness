@@ -96,7 +96,23 @@ export async function prepareWebResearch(
         { tenantId: ctx.tenantId, userId: ctx.authenticatedActor },
         ctx.signal,
       );
-    } catch {
+    } catch (cause) {
+      if (ctx.signal?.aborted || (cause instanceof Error && cause.name === 'AbortError'))
+        throw cause;
+      if (preference === 'auto' && options.hasBrowser) {
+        const operation = args.operation === 'web_search' ? 'search' : 'fetch';
+        const route: WebResearchRoute = {
+          kind: 'browser',
+          operation,
+          preference,
+          reason: 'auto-provider-error-fallback',
+        };
+        await ctx.reportProgress?.(
+          `DeepSeek ${operation} was unavailable before dispatch (PROVIDER_UNAVAILABLE); continuing with Browser in automatic mode.`,
+        );
+        ctx.signal?.throwIfAborted();
+        return { effect: routeEffect(route), webResearch: { route } };
+      }
       return unavailable(
         'The explicit web retrieval provider configuration could not be revalidated. No request was sent and no Browser fallback occurred.',
       );
@@ -150,6 +166,10 @@ export async function prepareWebResearch(
     };
   }
   if (route.kind === 'browser') return { effect: routeEffect(route), webResearch: { route } };
+  const apiEffect: ToolEffect =
+    route.preference === 'auto' && options.hasBrowser
+      ? { kind: 'navigation', scope: 'browser', evidence: 'immutable-observation' }
+      : routeEffect(route);
   if (ctx.paidWebRetrievalAllowed === false)
     return {
       effect: routeEffect(route),
@@ -181,10 +201,10 @@ export async function prepareWebResearch(
       callId: ctx.callId!,
       attempt: 1,
     });
-    return { effect: routeEffect(route), webResearch: { route, reservation } };
+    return { effect: apiEffect, webResearch: { route, reservation } };
   } catch (cause) {
     return {
-      effect: routeEffect(route),
+      effect: apiEffect,
       webResearch: {
         route,
         result: failure(
@@ -223,10 +243,25 @@ export async function executeApiWebResearch(
       });
     };
     try {
-      const current = await provider.capabilities(
-        { tenantId: ctx.tenantId, userId: ctx.authenticatedActor },
-        ctx.signal,
-      );
+      let current: Awaited<ReturnType<WebResearchProviderPort['capabilities']>>;
+      try {
+        current = await provider.capabilities(
+          { tenantId: ctx.tenantId, userId: ctx.authenticatedActor },
+          ctx.signal,
+        );
+      } catch {
+        if (ctx.signal?.aborted) {
+          await release('cancelled-before-dispatch');
+          settled = true;
+          throw new BrowserFailure('CANCELLED', 'Web retrieval configuration check was cancelled.');
+        }
+        await release('provider-capability-unavailable');
+        settled = true;
+        throw new BrowserFailure(
+          'PROVIDER_UNAVAILABLE',
+          'Web retrieval configuration could not be revalidated. No API request was sent.',
+        );
+      }
       if (
         !current ||
         current.providerConfigRevision !== route.providerConfigRevision ||

@@ -57,6 +57,7 @@ const routeReason = z.enum([
   'auto-api',
   'auto-api-unavailable',
   'auto-query-capability',
+  'auto-provider-error-fallback',
 ]);
 const apiRoute = z
   .object({

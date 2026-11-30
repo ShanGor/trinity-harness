@@ -15,7 +15,8 @@ in the server/worker. Prepared route metadata and durable `web/usage` reservatio
 settlement/release and uncertain-dispatch accounting are replayable. Search remains
 discovery evidence; Fetch is provider-extracted Markdown. Delegated children cannot
 create paid retrievals. The settings, admin binding, execution history and citation UI
-show the selected provider, evidence representation and known successful retrieval cost.
+show the selected/actual provider, evidence representation, automatic-mode fallback reason,
+and retrieval cost state, including active reservations and unknown outcomes.
 
 Additive migration `0034` was applied to the confirmed local PostgreSQL database
 `trinity_harness` on `localhost:5432`; schema generation reported no pending changes.
@@ -25,6 +26,19 @@ Prettier check still reports pre-existing formatting issues in unrelated files. 
 DeepSeek binding/credential, live Search/Fetch acceptance, matching server/worker rollout,
 and separate Browser/guest acceptance remain release gates; no provider call or deployment
 is implied.
+
+Follow-up on 2026-11-30: Automatic mode records a visible progress update and can continue
+through the configured Browser after eligible DeepSeek provider failures; explicit API mode
+and target/security errors remain forced. Malformed/oversized 200 responses retain an
+`unknown` retrieval reservation. Turn/session cost panels include per-attempt retrieval
+estimates; saved reads use their original Search/Fetch provenance. Rate-window rows have
+indexed 120-second expiry cleanup. Migration `0035` was generated, reviewed and applied to
+the confirmed local `trinity_harness` database. Cancellation stops cleanly without claiming
+a completed Browser fallback, while uncertain transport failures remain eligible in
+Automatic mode with unknown charges retained. Regression tests cover cancellation, forced
+API routing, direct and runtime Browser fallback, fallback accounting and retrieval usage
+replay/display. Seven focused test files passed (243 tests); workspace typecheck, lint and
+changed-file formatting passed. No live provider call or deployment was made.
 
 ### Admin personal-session isolation — 2026-11-29
 

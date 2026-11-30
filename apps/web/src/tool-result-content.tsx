@@ -1,6 +1,10 @@
 import type { ReactElement } from 'react';
 import { Flex, Tag, Typography } from 'antd';
-import { browserResultSchema, webResearchResultSchema } from '@trinity-harness/contracts';
+import {
+  browserErrorSchema,
+  browserResultSchema,
+  webResearchResultSchema,
+} from '@trinity-harness/contracts';
 
 function displayableResult(content: string): unknown {
   try {
@@ -20,7 +24,7 @@ export function ToolResultContent({ content }: { content: string }): ReactElemen
   const api = webResearchResultSchema.safeParse(value);
   if (api.success) {
     const result = api.data;
-    const action = result.operation === 'web_search' ? 'Search' : 'Fetch';
+    const action = result.provenance.operation === 'search' ? 'Search' : 'Fetch';
     const label = result.saved
       ? 'Saved observation · no network'
       : result.evidenceClass === 'discovery'
@@ -85,6 +89,9 @@ export function ToolResultContent({ content }: { content: string }): ReactElemen
           <Tag color="green">
             {result.operation === 'web_search' ? 'Browser · Google Search' : 'Browser'}
           </Tag>
+          {result.providerFallback && (
+            <Tag color="orange">DeepSeek fallback · {result.providerFallback.errorCode}</Tag>
+          )}
           <Tag>{label}</Tag>
         </Flex>
         <Typography.Paragraph strong style={{ marginTop: 8, marginBottom: 4 }}>
@@ -105,6 +112,22 @@ export function ToolResultContent({ content }: { content: string }): ReactElemen
       </div>
     );
   }
+
+  const browserError = browserErrorSchema.safeParse(value);
+  if (browserError.success && browserError.data.providerFallback)
+    return (
+      <div className="web-research-tool-result">
+        <Flex gap={8} wrap align="center">
+          <Tag color="orange">
+            DeepSeek {browserError.data.providerFallback.operation} failed · Browser fallback
+          </Tag>
+          <Tag>{browserError.data.providerFallback.errorCode}</Tag>
+        </Flex>
+        <Typography.Paragraph style={{ marginTop: 8 }}>
+          {browserError.data.message}
+        </Typography.Paragraph>
+      </div>
+    );
 
   return (
     <Typography.Text code style={{ whiteSpace: 'pre-wrap' }}>

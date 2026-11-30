@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyTimelineEvent,
   mergeModelUsage,
+  mergeWebResearchUsage,
   settleAssistantItems,
   setAssistantApproval,
   mergeAssistantChunk,
@@ -350,5 +351,42 @@ describe('usage attribution', () => {
     expect(
       mergeModelUsage(completed, { ...usage, requestId: 'late', promptId: 'old' }, key)[3],
     ).toBe(completed[3]);
+  });
+
+  it('replays retrieval attempts by prompt and replaces reservation state without duplication', () => {
+    const promptId = '00000000-0000-4000-8000-000000000010';
+    const attemptId = '00000000-0000-4000-8000-000000000011';
+    const prompt = { ...user('current'), messageId: promptId };
+    const reservation = {
+      attemptId,
+      promptId,
+      callId: 'research-call',
+      attempt: 1,
+      provider: 'deepseek-api' as const,
+      operation: 'search' as const,
+      providerConfigRevision: 'deepseek:1:1',
+      stage: 'reserved' as const,
+      outcome: 'unknown' as const,
+      reservedCost: { currency: 'CNY', amount: '0.00500000000000' },
+      rate: { version: 'test-v1', currency: 'CNY', perSuccessfulRequest: '0.005' },
+    };
+    const settled = {
+      ...reservation,
+      stage: 'settled' as const,
+      outcome: 'billable' as const,
+      cost: reservation.reservedCost,
+      reason: 'results',
+    };
+    const initial = mergeWebResearchUsage([prompt], reservation, key);
+    expect(initial[1]?.webResearchUsage).toEqual([reservation]);
+
+    const updated = mergeWebResearchUsage(initial, settled, key);
+    expect(updated).toHaveLength(2);
+    expect(updated[1]?.webResearchUsage).toEqual([settled]);
+    expect(mergeWebResearchUsage(updated, settled, key)[1]).toBe(updated[1]);
+    expect(
+      applyTimelineEvent(updated, { type: 'web/usage', sessionId: 's', usage: settled })[1]
+        ?.webResearchUsage,
+    ).toEqual([settled]);
   });
 });

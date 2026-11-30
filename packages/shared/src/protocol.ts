@@ -3,6 +3,7 @@ import {
   modelUsageSchema,
   answerCitationListSchema,
   recallReceiptSchema,
+  webResearchUsageSchema,
 } from '@trinity-harness/contracts';
 export {
   answerCitationSchema,
@@ -125,6 +126,11 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     text: z.string().optional(),
   }),
   z.object({ type: z.literal('model/usage'), sessionId: z.string(), usage: modelUsageSchema }),
+  z.object({
+    type: z.literal('web/usage'),
+    sessionId: z.string(),
+    usage: webResearchUsageSchema,
+  }),
   z.object({
     type: z.literal('session/update'),
     sessionId: z.string(),

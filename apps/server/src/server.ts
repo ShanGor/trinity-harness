@@ -519,6 +519,8 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
       return { type: 'message/removed', sessionId, promptId: event.promptId, role: event.role };
     case 'model/usage':
       return { type: 'model/usage', sessionId, usage: event.usage };
+    case 'web/usage':
+      return { type: 'web/usage', sessionId, usage: event.usage };
     case 'message/user':
       return {
         type: 'message/committed',
@@ -4066,6 +4068,17 @@ export async function buildServer(
             update: {
               sessionUpdate: 'session_info_update',
               _meta: { 'trinity.modelUsage': event.usage },
+            },
+          },
+        };
+      case 'web/usage':
+        return {
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'session_info_update',
+              _meta: { 'trinity.webResearchUsage': event.usage },
             },
           },
         };

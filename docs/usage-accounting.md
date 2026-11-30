@@ -1,8 +1,8 @@
 # Token usage and estimated cost
 
-Every model request records a `model/usage` event in the session log. The turn footer and session header open the same accounting panel: uncached input, cache reads, cache writes, output, reasoning within output, input cache-hit percentage, estimated money spent, and a breakdown by model. Session export includes these records.
+Every model request records a `model/usage` event in the session log. Paid Web Research attempts record append-only `web/usage` stages in the same session log. The turn footer and session header open the same accounting panel: uncached input, cache reads, cache writes, output, reasoning within output, input cache-hit percentage, estimated model cost, Web Research cost by attempt, and a combined per-currency estimate. Active and uncertain retrieval reservations are included as estimates and labeled; they are not presented as settled charges.
 
-Session totals sum request consumption across turns, including reported compaction and subagent calls. They measure cumulative consumption, not the size of the current context. A model change keeps previous requests attributed to their original model. Rate changes never reprice previous requests. Request IDs prevent duplicate counts during replay/reconnection, while prompt IDs attach usage to the originating turn.
+Session totals sum model request consumption across turns, including reported compaction and subagent calls, and retrieval usage across DeepSeek Search/Fetch attempts. They measure cumulative consumption, not the size of the current context. A model change keeps previous requests attributed to their original model. Rate changes never reprice previous requests. Request/attempt IDs prevent duplicate counts during replay/reconnection, while prompt IDs attach usage to the originating turn.
 
 ## Configure prices
 
@@ -71,7 +71,7 @@ When `cacheWrite1h` is configured, a request with cache writes needs a reported 
 
 Failed/cancelled streams retain usage received before termination; requests that report no usage remain unavailable. Provider-internal attempts that expose no usage cannot be accounted for exactly. These are estimates of configured token charges, not provider invoices: taxes, credits, external tool charges and unsupported billing adjustments are excluded. Configure a separate model route for distinct billing arrangements that cannot be represented by input thresholds.
 
-The existing `model_usage` table remains the tenant token-quota projection. Session accounting is durable in `session_events`, requires no database migration, and survives compaction because the accounting projection reads the complete event log. Auxiliary model calls are included in tenant token quotas; subagent records are forwarded to the parent log without recording the same tokens twice in the quota table.
+The existing `model_usage` table remains the tenant token-quota projection; Web Research costs do not become model token usage or tenant token quota. Session accounting is durable in `session_events` and survives compaction because the accounting projection reads the complete event log. Auxiliary model calls are included in tenant token quotas; subagent records are forwarded to the parent log without recording the same tokens twice in the quota table. DeepSeek reservations, settlements, releases and unknown outcomes remain separate retrieval accounting records.
 
 ## Tenant configuration and fallback attribution (2026-11-17)
 

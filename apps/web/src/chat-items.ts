@@ -10,6 +10,7 @@ import {
   type ServerEvent,
   type RecallReceipt,
   type ModelUsage,
+  type WebResearchUsage,
   type SurfaceMessage,
   type SessionUpdate,
 } from '@trinity-harness/shared';
@@ -52,6 +53,7 @@ export type ChatItem = {
   awaitingApproval?: boolean;
   citationList?: AnswerCitation[];
   usage?: ModelUsage[];
+  webResearchUsage?: WebResearchUsage[];
   recall?: RecallReceipt;
   removed?: boolean;
 };
@@ -362,6 +364,50 @@ export function mergeModelUsage(
   return result;
 }
 
+/** Attribute retrieval accounting to its originating prompt and retain its latest attempt state. */
+export function mergeWebResearchUsage(
+  items: readonly ChatItem[],
+  usage: WebResearchUsage,
+  newKey: () => string,
+): ChatItem[] {
+  const userIndex = items.findIndex(
+    (item) => item.role === 'user' && item.messageId === usage.promptId,
+  );
+  if (userIndex < 0) return [...items];
+  const next = items[userIndex + 1];
+  if (next?.role === 'assistant') {
+    const records = next.webResearchUsage ?? [];
+    const index = records.findIndex((entry) => entry.attemptId === usage.attemptId);
+    if (index < 0)
+      return items.map((item) =>
+        item === next ? { ...item, webResearchUsage: [...records, usage] } : item,
+      );
+    if (JSON.stringify(records[index]) === JSON.stringify(usage)) return [...items];
+    const updated = records.map((entry) => (entry.attemptId === usage.attemptId ? usage : entry));
+    return items.map((item) => (item === next ? { ...item, webResearchUsage: updated } : item));
+  }
+  const result = [...items];
+  result.splice(userIndex + 1, 0, {
+    key: newKey(),
+    role: 'assistant',
+    content: '',
+    streaming: true,
+    tools: [],
+    attachments: [],
+    webResearchUsage: [usage],
+  });
+  return result;
+}
+
+export function mergeWebResearchUsageRecords(
+  records: readonly WebResearchUsage[],
+  usage: WebResearchUsage,
+): WebResearchUsage[] {
+  const index = records.findIndex((entry) => entry.attemptId === usage.attemptId);
+  if (index < 0) return [...records, usage];
+  return records.map((entry) => (entry.attemptId === usage.attemptId ? usage : entry));
+}
+
 export function mergeRecallSelection(
   items: readonly ChatItem[],
   receipt: RecallReceipt,
@@ -436,6 +482,7 @@ export function applyTimelineEvent(items: ChatItem[], event: ServerEvent): ChatI
           event.message,
         );
   if (event.type === 'model/usage') return mergeModelUsage(items, event.usage, newItemKey);
+  if (event.type === 'web/usage') return mergeWebResearchUsage(items, event.usage, newItemKey);
   if (event.type === 'session/update') {
     if (event.update.kind === 'agent_message_chunk')
       return mergeAssistantChunk(items, event.update.text, newItemKey, new Date().toISOString());

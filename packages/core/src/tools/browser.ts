@@ -8,6 +8,8 @@ import {
   browserArgumentsSchema,
   browserCaptureSchema,
   browserErrorSchema,
+  browserProviderFallbackSchema,
+  browserResultSchema,
   browserObservationSchema,
   browserImageSchema,
   browserActionOperations,
@@ -82,6 +84,7 @@ function error(
   message: string,
   recovery?: z.infer<typeof browserErrorSchema>['recovery'],
   reason?: z.infer<typeof browserErrorSchema>['reason'],
+  providerFallback?: z.infer<typeof browserProviderFallbackSchema>,
 ): ToolResult {
   return {
     isError: true,
@@ -93,8 +96,38 @@ function error(
       message,
       recovery,
       reason,
+      ...(providerFallback ? { providerFallback } : {}),
     }),
   };
+}
+
+function eligibleAutomaticFallback(
+  error: unknown,
+): z.infer<typeof browserProviderFallbackSchema>['errorCode'] | undefined {
+  if (!(error instanceof BrowserFailure)) return undefined;
+  return [
+    'PROVIDER_UNAVAILABLE',
+    'UNAUTHORIZED',
+    'INSUFFICIENT_BALANCE',
+    'INVALID_OUTPUT',
+    'TRANSPORT_OVERFLOW',
+  ].includes(error.code)
+    ? (error.code as z.infer<typeof browserProviderFallbackSchema>['errorCode'])
+    : undefined;
+}
+
+function includeProviderFallback(
+  result: { value: unknown; isError: boolean },
+  fallback: z.infer<typeof browserProviderFallbackSchema>,
+): ToolResult {
+  const browser = browserResultSchema.safeParse(result.value);
+  if (browser.success) return { ...result, value: { ...browser.data, providerFallback: fallback } };
+  const failure = browserErrorSchema.safeParse(result.value);
+  if (failure.success)
+    return failure.data.code === 'CANCELLED'
+      ? result
+      : { ...result, value: { ...failure.data, providerFallback: fallback } };
+  return result;
 }
 function browserEffect(args: BrowserArguments): ToolEffect {
   if (['export_markdown', 'export_capture'].includes(args.operation))
@@ -114,6 +147,10 @@ function browserEffect(args: BrowserArguments): ToolEffect {
   if (['read_page', 'get_page_text', 'screenshot', 'capture_document'].includes(args.operation))
     return { kind: 'read', scope: 'browser', evidence: 'immutable-observation' };
   return { kind: 'mutation', scope: 'browser', evidence: 'none' };
+}
+
+function webResearchApiEffect(): ToolEffect {
+  return { kind: 'read', scope: 'reference', evidence: 'immutable-observation' };
 }
 
 /** Provider-neutral bounded browser operations; scripts/paths remain adapter-owned. */
@@ -228,6 +265,7 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
           args.operation,
         );
       const state: { effect: 'none' | 'applied' | 'unknown' } = { effect: 'none' };
+      let providerFallback: z.infer<typeof browserProviderFallbackSchema> | undefined;
       if (browserActionOperations.some((op) => op === args.operation) && !ctx.permissionGranted)
         return error(
           args.operation,
@@ -237,6 +275,15 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
         );
       try {
         ctx.signal?.throwIfAborted();
+        if (
+          prepared?.route?.kind === 'browser' &&
+          prepared.route.reason === 'auto-provider-error-fallback'
+        )
+          providerFallback = browserProviderFallbackSchema.parse({
+            provider: 'deepseek-api',
+            operation: prepared.route.operation,
+            errorCode: 'PROVIDER_UNAVAILABLE',
+          });
         if (!ctx.callId)
           return error(args.operation, 'NOT_AUTHORIZED', 'none', 'Missing originating call');
         if (args.operation === 'capture_document' && !canCapture)
@@ -254,7 +301,7 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
             browserActionOperations.some((op) => op === args.operation)
           )
             state.effect = 'unknown';
-          return await options.runtime.execute(
+          const runtimeResult = await options.runtime.execute(
             {
               sessionId: ctx.sessionId,
               callId: ctx.callId,
@@ -263,6 +310,9 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
             },
             ctx.signal,
           );
+          return providerFallback
+            ? includeProviderFallback(runtimeResult, providerFallback)
+            : runtimeResult;
         }
         const events = await options.store.load(ctx.sessionId);
         ctx.signal?.throwIfAborted();
@@ -463,14 +513,78 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
               'none',
               'The prepared API route has no durable budget reservation. No request was sent.',
             );
-          providerObservation = await executeApiWebResearch(
-            args,
-            ctx,
-            { route: prepared.route, reservation: prepared.reservation },
-            webResearchOptions,
-            options.blobs,
-          );
-          providerArgs = args;
+          try {
+            providerObservation = await executeApiWebResearch(
+              args,
+              ctx,
+              { route: prepared.route, reservation: prepared.reservation },
+              webResearchOptions,
+              options.blobs,
+            );
+            providerArgs = args;
+            if (ctx.preparation) ctx.preparation.effect = webResearchApiEffect();
+          } catch (cause) {
+            if (ctx.signal?.aborted) ctx.signal.throwIfAborted();
+            const errorCode = eligibleAutomaticFallback(cause);
+            if (
+              prepared.route.preference !== 'auto' ||
+              !webResearchOptions.hasBrowser ||
+              !errorCode
+            ) {
+              if (ctx.preparation) ctx.preparation.effect = webResearchApiEffect();
+              throw cause;
+            }
+            const fallbackInfo = browserProviderFallbackSchema.parse({
+              provider: 'deepseek-api',
+              operation: prepared.route.operation,
+              errorCode,
+            });
+            await ctx.reportProgress?.(
+              `DeepSeek ${prepared.route.operation} failed with ${errorCode}; continuing with Browser in automatic mode.`,
+            );
+            ctx.signal?.throwIfAborted();
+            providerFallback = fallbackInfo;
+            const fallbackRoute = {
+              kind: 'browser' as const,
+              operation: prepared.route.operation,
+              preference: 'auto' as const,
+              reason: 'auto-provider-error-fallback' as const,
+            };
+            if (ctx.preparation) {
+              ctx.preparation.effect = {
+                kind: 'navigation',
+                scope: 'browser',
+                evidence: 'immutable-observation',
+              };
+              if (ctx.preparation.webResearch) ctx.preparation.webResearch.route = fallbackRoute;
+            }
+            if (options.runtime) {
+              state.effect = 'unknown';
+              const fallback = await options.runtime.execute(
+                {
+                  sessionId: ctx.sessionId,
+                  callId: ctx.callId,
+                  args,
+                  permissionGranted: ctx.permissionGranted === true,
+                },
+                ctx.signal,
+              );
+              return includeProviderFallback(fallback, providerFallback);
+            }
+            if (!options.access)
+              throw new BrowserFailure(
+                'DISABLED',
+                'DeepSeek failed and no verified Browser network and ownership boundary is installed.',
+              );
+            observation = await captureLive(
+              args,
+              ctx,
+              options,
+              events,
+              deliveries.map((delivery) => delivery.result),
+              state,
+            );
+          }
         } else {
           if (!options.access)
             return error(
@@ -507,9 +621,13 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
               'none',
               'The requested provider evidence response could not fit. Use a smaller saved block scope or focused search.',
               'focused_read',
+              undefined,
+              providerFallback,
             );
           ctx.signal?.throwIfAborted();
-          return { value: result, isError: false };
+          return providerFallback
+            ? { value: { ...result, providerFallback }, isError: false }
+            : { value: result, isError: false };
         }
         if (!observation) throw new BrowserFailure('INVALID_OUTPUT');
         if (observation.derivation && !recheckCapture) {
@@ -545,10 +663,14 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
             state.effect,
             'The requested response could not fit. Use a smaller saved block scope or focused search.',
             'focused_read',
+            undefined,
+            providerFallback,
           );
         await recheckCapture?.();
         ctx.signal?.throwIfAborted();
-        return { value: result, isError: false };
+        return providerFallback
+          ? includeProviderFallback({ value: result, isError: false }, providerFallback)
+          : { value: result, isError: false };
       } catch (err) {
         // An unexpected exception (unparseable CLI output, an adapter schema
         // mismatch, or an internal adapter bug) is a channel/adapter
@@ -620,15 +742,16 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
                 : 'The configured browser has no live rendered-document capture capability. Without an existing authorized saved capture, a new HTML/media export is unavailable; report this capability gap. Repeated page reads or screenshots cannot supply the missing archive.'),
             canCapture ? undefined : 'conclude',
           );
+        const code = ctx.signal?.aborted
+          ? 'CANCELLED'
+          : err instanceof BrowserPersistenceFailure
+            ? 'PERSIST_FAILED'
+            : err instanceof BrowserFailure
+              ? err.code
+              : 'INVALID_OUTPUT';
         return error(
           args.operation,
-          ctx.signal?.aborted
-            ? 'CANCELLED'
-            : err instanceof BrowserPersistenceFailure
-              ? 'PERSIST_FAILED'
-              : err instanceof BrowserFailure
-                ? err.code
-                : 'INVALID_OUTPUT',
+          code,
           state.effect,
           err instanceof BrowserFailure && err.message !== err.code
             ? err.message
@@ -637,6 +760,7 @@ export function createBrowserTool(options: BrowserToolOptions): ToolDefinition {
             ? (err.recovery ?? (err.code === 'LIMIT_REACHED' ? 'focused_read' : undefined))
             : undefined,
           err instanceof BrowserFailure ? err.reason : undefined,
+          code === 'CANCELLED' ? undefined : providerFallback,
         );
       }
     },

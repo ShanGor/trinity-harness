@@ -238,9 +238,18 @@ export class PgWebResearchRateLimiter implements WebResearchRateLimiterPort {
     const result = await this.db.execute<{ request_count: number }>(sql`
       with current_window as (
         select floor(extract(epoch from clock_timestamp()))::bigint as window_start
+      ),
+      cleanup as (
+        delete from ${webResearchRateWindows}
+        where window_start < (select window_start - 120 from current_window)
+        returning 1
+      ),
+      cleanup_barrier as (
+        select count(*) from cleanup
       )
       insert into ${webResearchRateWindows} (rate_limit_group, operation, window_start, request_count)
-      select ${group}, ${kind}, window_start, 1 from current_window
+      select ${group}, ${kind}, current_window.window_start, 1
+      from current_window cross join cleanup_barrier
       on conflict (rate_limit_group, operation, window_start) do update
         set request_count = web_research_rate_windows.request_count + 1
         where web_research_rate_windows.request_count < ${limits[kind]}

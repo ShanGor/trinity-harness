@@ -141,12 +141,12 @@ function mapProviderError(
       'TRANSPORT_OVERFLOW',
       'Web research response exceeded the transport limit',
       {
-        outcome: 'not-billable',
+        outcome: 'unknown',
       },
     );
   if (chain.some((item) => item instanceof InvalidProviderOutput))
     return providerError('INVALID_OUTPUT', 'Web research provider returned invalid output', {
-      outcome: 'not-billable',
+      outcome: 'unknown',
     });
   const configurationError = chain.find(
     (item): item is LlmConfigurationError => item instanceof LlmConfigurationError,

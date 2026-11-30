@@ -48,6 +48,7 @@ function fixture(
       calls.recorded.push(entry);
     }),
   } as unknown as TaskBudgetScope;
+  const reportProgress = vi.fn(async () => {});
   const provider: WebResearchProviderPort = {
     capabilities: vi.fn(async () => ({
       providerConfigRevision: 'deepseek:1:1',
@@ -63,7 +64,7 @@ function fixture(
     search: vi.fn(),
     fetch: vi.fn(),
   };
-  const ctx = {
+  const ctx: ToolContext = {
     sessionId: randomUUID(),
     workspaceRoot: '/workspace',
     sandbox: {} as ToolContext['sandbox'],
@@ -73,7 +74,8 @@ function fixture(
     authenticatedActor: userId,
     paidWebRetrievalAllowed: options.paidWebRetrievalAllowed ?? true,
     taskBudget,
-  } satisfies ToolContext;
+    reportProgress,
+  };
   const base = {
     provider,
     resolvePreference: async () => preference,
@@ -81,7 +83,7 @@ function fixture(
     newId: randomUUID,
     hasBrowser: options.hasBrowser ?? true,
   };
-  return { provider, taskBudget, calls, ctx, base };
+  return { provider, taskBudget, calls, ctx, base, reportProgress };
 }
 
 describe('web research route preparation', () => {
@@ -119,6 +121,23 @@ describe('web research route preparation', () => {
     });
     expect(f.provider.search).not.toHaveBeenCalled();
     expect(f.calls.prepared).toHaveLength(1);
+  });
+
+  it('propagates capability-check cancellation instead of selecting Browser fallback', async () => {
+    const f = fixture('auto');
+    const controller = new AbortController();
+    f.ctx.signal = controller.signal;
+    vi.mocked(f.provider.capabilities).mockImplementation(async (_context, signal) => {
+      controller.abort();
+      signal?.throwIfAborted();
+      return null;
+    });
+
+    await expect(
+      prepareWebResearch({ operation: 'web_search', query: 'public research' }, f.ctx, f.base),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(f.reportProgress).not.toHaveBeenCalled();
+    expect(f.taskBudget.prepareWebRetrieval).not.toHaveBeenCalled();
   });
 
   it('does not fall back from forced API when unavailable, and denies paid child retrieval', async () => {

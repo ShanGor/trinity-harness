@@ -456,6 +456,52 @@ describe('CoreAgentLoop', () => {
     expect((await store.load('s1')).at(-1)).toMatchObject({ type: 'turn/end', reason: 'aborted' });
   });
 
+  it('propagates cancellation raised during tool preparation without recording a failed call', async () => {
+    const ac = new AbortController();
+    const llm = new FakeLLM(() =>
+      toolCallThenFinish('research-call', 'browser', {
+        operation: 'web_search',
+        query: 'public research',
+      }),
+    );
+    const store = new MemorySessionStore();
+    const registry = new CoreToolRegistry(new FakeSandbox());
+    let executed = false;
+    registry.register({
+      name: 'browser',
+      description: 'Web research',
+      parameters: z.object({ operation: z.literal('web_search'), query: z.string() }),
+      prepare: async () => {
+        ac.abort();
+        throw ac.signal.reason;
+      },
+      execute: async () => {
+        executed = true;
+        return { isError: false, value: {} };
+      },
+    });
+    const loop = new CoreAgentLoop({
+      llm,
+      model: 'fake/model',
+      systemPrompt: 'you are a test agent',
+      tools: registry,
+      store,
+      workspaceRoot: '/ws',
+    });
+
+    const outcome = await loop.run('cancel-during-prepare', 'research', new CollectingSink(), {
+      signal: ac.signal,
+    });
+
+    expect(outcome.reason).toBe('aborted');
+    expect(executed).toBe(false);
+    const events = await store.load('cancel-during-prepare');
+    expect(events.some((event) => event.type === 'tool/call' || event.type === 'tool/result')).toBe(
+      false,
+    );
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', reason: 'aborted' });
+  });
+
   it('recovers a reasoning-only finish once without offering tools or committing an empty answer', async () => {
     const llm = new FakeLLM(
       () => [...reasoningChunks('private'), { kind: 'finish', reason: 'stop' }],

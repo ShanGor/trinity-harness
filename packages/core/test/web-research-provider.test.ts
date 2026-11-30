@@ -309,7 +309,7 @@ it('bounds the successful response stream and cancels overflow', async () => {
     ),
     'TRANSPORT_OVERFLOW',
   );
-  expect(error.outcome).toBe('not-billable');
+  expect(error.outcome).toBe('unknown');
   expect(cancelled).toBe(true);
   expect(f.transport).toHaveBeenCalledTimes(1);
 });
@@ -342,7 +342,7 @@ it('maps malformed successful output to a redacted INVALID_OUTPUT error', async 
     ),
     'INVALID_OUTPUT',
   );
-  expect(error.outcome).toBe('not-billable');
+  expect(error.outcome).toBe('unknown');
   expect(JSON.stringify(error)).not.toContain('raw-secret');
   expect(error.message).not.toContain('private');
   expect(error.message).not.toContain(secret);

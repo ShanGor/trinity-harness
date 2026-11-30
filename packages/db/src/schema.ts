@@ -643,6 +643,7 @@ export const webResearchRateWindows = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.rateLimitGroup, t.operation, t.windowStart] }),
+    index('web_research_rate_windows_expiry').on(t.windowStart),
     check('web_research_rate_operation_valid', sql`${t.operation} in ('search', 'fetch')`),
     check('web_research_rate_count_valid', sql`${t.requestCount} > 0`),
   ],

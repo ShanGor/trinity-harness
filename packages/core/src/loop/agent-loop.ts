@@ -1905,7 +1905,8 @@ export class CoreAgentLoop implements AgentLoop {
                     effect: tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' },
                   },
                 );
-              } catch {
+              } catch (cause) {
+                if (signal?.aborted || isAbortError(cause)) throw cause;
                 preparations.set(call.id, {
                   effect: tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' },
                 });

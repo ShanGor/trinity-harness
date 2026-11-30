@@ -113,6 +113,7 @@ export type {
   WebResearchSessionPreference,
   WebResearchBinding,
 } from '@trinity-harness/contracts';
+export type { WebResearchUsage } from '@trinity-harness/contracts';
 export const webResearchBindingSchema = webResearchBindingWriteSchema
   .pick({ connectionId: true, rateLimitGroup: true, enabled: true })
   .extend({

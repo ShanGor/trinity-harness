@@ -99,6 +99,22 @@ vi.mock('@trinity-harness/client-acp', () => ({
     setLlmSessionSettings = fake.setLlmSessionSettings;
     getLlmSessionSettings = async () => ({ expectedLastSeq: 0, settings: null });
     getSessionSettings = fake.getSessionSettings;
+    getWebResearchSessionPreference = async () => ({
+      expectedLastSeq: 0,
+      preference: 'inherit' as const,
+      accountDefault: 'browser' as const,
+      effective: 'browser' as const,
+      apiAvailable: false,
+      unavailableReason: null,
+    });
+    setWebResearchSessionPreference = async () => ({
+      expectedLastSeq: 0,
+      preference: 'inherit' as const,
+      accountDefault: 'browser' as const,
+      effective: 'browser' as const,
+      apiAvailable: false,
+      unavailableReason: null,
+    });
     createSession = fake.createSession;
     ensureMainChat = async () => 'main-session';
     getTimeline = fake.getTimeline;
@@ -532,6 +548,7 @@ describe('chat typing and streaming performance', () => {
           outputTokens: 8192,
           adapter: 'openai',
           capabilities: { reasoning: true, tools: true, images: false, files: false },
+          reasoningEfforts: ['high'],
           settings: {},
         },
       ],
@@ -1403,6 +1420,35 @@ it('shows turn and session costs during usage updates while preserving focus, dr
   };
   await emit({ type: 'model/usage', sessionId: 's0', usage });
   await emit({ type: 'model/usage', sessionId: 's0', usage });
+  const retrievalBase = {
+    attemptId: '00000000-0000-4000-8000-000000000004',
+    promptId: '00000000-0000-4000-8000-000000000002',
+    callId: 'research-call',
+    attempt: 1,
+    provider: 'deepseek-api' as const,
+    operation: 'fetch' as const,
+    providerConfigRevision: 'deepseek:1:1',
+    reservedCost: { currency: 'CNY', amount: '0.00500000000000' },
+    rate: { version: 'test-v1', currency: 'CNY', perSuccessfulRequest: '0.005' },
+  };
+  const retrieval = {
+    ...retrievalBase,
+    stage: 'settled' as const,
+    outcome: 'billable' as const,
+    cost: retrievalBase.reservedCost,
+    reason: 'provider-markdown',
+  };
+  await emit({ type: 'web/usage', sessionId: 's0', usage: retrieval });
+  await emit({ type: 'web/usage', sessionId: 's0', usage: retrieval });
+  const uncertainRetrieval = {
+    ...retrievalBase,
+    attemptId: '00000000-0000-4000-8000-000000000005',
+    operation: 'search' as const,
+    stage: 'unknown' as const,
+    outcome: 'unknown' as const,
+    reason: 'uncertain-execution',
+  };
+  await emit({ type: 'web/usage', sessionId: 's0', usage: uncertainRetrieval });
   expect(container.querySelector('[aria-label="Session usage"]')?.textContent).toContain(
     '120 tokens',
   );
@@ -1420,6 +1466,14 @@ it('shows turn and session costs during usage updates while preserving focus, dr
   expect(document.body.textContent).toContain('Uncached input');
   expect(document.body.textContent).toContain('Cache write');
   expect(document.body.textContent).toContain('Of which reasoning');
+  expect(document.body.textContent).toContain('2 retrieval attempts');
+  expect(document.body.textContent).toContain('Web retrieval · CNY 0.01');
+  expect(document.body.textContent).toContain('Unknown; reservation retained');
+  expect(document.body.textContent).toContain(
+    'The displayed total includes its reserved estimate.',
+  );
+  await click(container.querySelector('[aria-label="Session usage"]'));
+  expect(document.body.textContent).toContain('Estimated total cost: USD 0.000315 + CNY 0.01');
 });
 
 it('opens history in the main view with the original prompt and independent drafts', async () => {

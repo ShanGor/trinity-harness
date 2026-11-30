@@ -1,0 +1,1 @@
+CREATE INDEX "web_research_rate_windows_expiry" ON "web_research_rate_windows" USING btree ("window_start");

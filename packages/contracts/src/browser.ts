@@ -274,6 +274,20 @@ export const browserArgumentsSchema = z.discriminatedUnion('operation', [
   screenshot,
 ]);
 export type BrowserArguments = z.infer<typeof browserArgumentsSchema>;
+export const browserProviderFallbackSchema = z
+  .object({
+    provider: z.literal('deepseek-api'),
+    operation: z.enum(['search', 'fetch']),
+    errorCode: z.enum([
+      'PROVIDER_UNAVAILABLE',
+      'UNAUTHORIZED',
+      'INSUFFICIENT_BALANCE',
+      'INVALID_OUTPUT',
+      'TRANSPORT_OVERFLOW',
+    ]),
+  })
+  .strict();
+export type BrowserProviderFallback = z.infer<typeof browserProviderFallbackSchema>;
 export const browserResultSchema = z.object({
   kind: z.literal('browser-result-v1'),
   capture: z
@@ -364,6 +378,7 @@ export const browserResultSchema = z.object({
   image: browserImageSchema.optional(),
   readinessCondition: browserReadinessSchema.optional(),
   effect: z.enum(['none', 'applied', 'unknown']).optional(),
+  providerFallback: browserProviderFallbackSchema.optional(),
 });
 export type BrowserResult = z.infer<typeof browserResultSchema>;
 export const browserErrorSchema = z.object({
@@ -408,6 +423,7 @@ export const browserErrorSchema = z.object({
       'IMAGE_NOT_ACTIONABLE',
     ])
     .optional(),
+  providerFallback: browserProviderFallbackSchema.optional(),
 });
 export type BrowserError = z.infer<typeof browserErrorSchema>;
 

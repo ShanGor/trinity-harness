@@ -30,7 +30,7 @@ import {
   type ReactElement,
 } from 'react';
 
-import type { ServerEvent, ModelUsage } from '@trinity-harness/shared';
+import type { ServerEvent, ModelUsage, WebResearchUsage } from '@trinity-harness/shared';
 import {
   App as AntdApp,
   Button,
@@ -102,6 +102,8 @@ import {
   applyTimelineEvent,
   removeChatMessage,
   mergeModelUsage,
+  mergeWebResearchUsage,
+  mergeWebResearchUsageRecords,
   mergeRecallSelection,
   settleAssistantItems,
   setAssistantApproval,
@@ -233,6 +235,7 @@ export default function App() {
       {
         items: ChatItem[];
         usage: ModelUsage[];
+        retrievalUsage: WebResearchUsage[];
         busy: boolean;
         approval: PendingApproval | null;
         staged: (AttachmentView & { name: string })[];
@@ -242,6 +245,7 @@ export default function App() {
   const currentView = useRef({
     items: [] as ChatItem[],
     usage: [] as ModelUsage[],
+    retrievalUsage: [] as WebResearchUsage[],
     busy: false,
     approval: null as PendingApproval | null,
     staged: [] as (AttachmentView & { name: string })[],
@@ -256,6 +260,7 @@ export default function App() {
   const [speechSettingsOpen, setSpeechSettingsOpen] = useState(false);
   const [items, setItems] = useState<ChatItem[]>([]);
   const [usageRecords, setUsageRecords] = useState<ModelUsage[]>([]);
+  const [retrievalUsageRecords, setRetrievalUsageRecords] = useState<WebResearchUsage[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [teams, setTeams] = useState<TeamView[]>([]);
@@ -272,7 +277,14 @@ export default function App() {
   const [foldersLoading, setFoldersLoading] = useState(false);
   /** M4: attachments staged for the next prompt (uploaded on selection). */
   const [staged, setStaged] = useState<(AttachmentView & { name: string })[]>([]);
-  currentView.current = { items, usage: usageRecords, busy, approval, staged };
+  currentView.current = {
+    items,
+    usage: usageRecords,
+    retrievalUsage: retrievalUsageRecords,
+    busy,
+    approval,
+    staged,
+  };
   const sessionRef = useRef<string | null>(null);
   const streamRef = useRef<{ close(): void } | null>(null);
   const [streamStatus, setStreamStatus] = useState<{
@@ -387,6 +399,11 @@ export default function App() {
             : [...records, event.usage],
         );
         setItems((items) => mergeModelUsage(items, event.usage, newItemKey));
+        return;
+      }
+      if (event.type === 'web/usage') {
+        setRetrievalUsageRecords((records) => mergeWebResearchUsageRecords(records, event.usage));
+        setItems((items) => mergeWebResearchUsage(items, event.usage, newItemKey));
         return;
       }
       if (event.type === 'error') {
@@ -621,6 +638,7 @@ export default function App() {
     setUser(null);
     setItems([]);
     setUsageRecords([]);
+    setRetrievalUsageRecords([]);
     setSessions([]);
     setTeams([]);
     setSessionId(null);
@@ -716,6 +734,7 @@ export default function App() {
       setActivities(activityBySession.current.get(id) ?? []);
       setItems(cached?.items ?? []);
       setUsageRecords(cached?.usage ?? []);
+      setRetrievalUsageRecords(cached?.retrievalUsage ?? []);
       setQueuedPrompts([]);
       setApproval(cached?.approval ?? null);
       setStaged(cached?.staged ?? []);
@@ -751,6 +770,7 @@ export default function App() {
     const cached = conversationCache.current.get('new');
     setItems([]);
     setUsageRecords([]);
+    setRetrievalUsageRecords([]);
     setApproval(null);
     setStaged(cached?.staged ?? []);
     setBusy(false);
@@ -1114,11 +1134,14 @@ export default function App() {
   }, [voiceCall.setMinimized]);
 
   const unrecordedTurns = useMemo(() => {
-    const recorded = new Set(usageRecords.map((record) => record.promptId));
+    const recorded = new Set([
+      ...usageRecords.map((record) => record.promptId),
+      ...retrievalUsageRecords.map((record) => record.promptId),
+    ]);
     return items.filter(
       (item) => item.role === 'user' && (!item.messageId || !recorded.has(item.messageId)),
     ).length;
-  }, [items, usageRecords]);
+  }, [items, usageRecords, retrievalUsageRecords]);
   const loadOlder = useCallback(async (): Promise<void> => {
     const id = sessionRef.current;
     const history = id ? timelineHistory.current.get(id) : undefined;
@@ -1142,6 +1165,18 @@ export default function App() {
         return [
           ...records.filter(
             (record) => !current.some((entry) => entry.requestId === record.requestId),
+          ),
+          ...current,
+        ];
+      });
+      setRetrievalUsageRecords((current) => {
+        const records = page.events.flatMap((event) =>
+          event.type === 'web/usage' ? [event.usage] : [],
+        );
+        const latestPage = records.reduce(mergeWebResearchUsageRecords, []);
+        return [
+          ...latestPage.filter(
+            (record) => !current.some((entry) => entry.attemptId === record.attemptId),
           ),
           ...current,
         ];
@@ -1834,6 +1869,7 @@ export default function App() {
               {sessionId && (
                 <UsagePanel
                   records={usageRecords}
+                  retrievalRecords={retrievalUsageRecords}
                   scope="Session"
                   active={busy}
                   unrecordedTurns={unrecordedTurns}
@@ -2292,6 +2328,7 @@ const ChatMessageContent = memo(function ChatMessageContent({
 
 /** Markdown-rendered assistant bubble: streaming deltas + tool calls below. */
 const EMPTY_USAGE: ModelUsage[] = [];
+const EMPTY_WEB_RESEARCH_USAGE: WebResearchUsage[] = [];
 
 function normalizeMarkdownTableHeadings(markdown: string): string {
   const lines = markdown.split('\n');
@@ -2478,7 +2515,10 @@ function AssistantContent({
         </div>
       )}
       <AttachmentList attachments={item.attachments} />
-      {(item.tools.length > 0 || !!item.activity?.length || !!item.usage?.length) && (
+      {(item.tools.length > 0 ||
+        !!item.activity?.length ||
+        !!item.usage?.length ||
+        !!item.webResearchUsage?.length) && (
         <details className="turn-activity">
           <summary>
             Execution details · {item.activity?.length ?? 0} updates · {item.tools.length} tools
@@ -2528,7 +2568,12 @@ function AssistantContent({
         />
       )}
       {item.recall && <MemoryContextDisclosure receipt={item.recall} />}
-      <UsagePanel records={item.usage ?? EMPTY_USAGE} scope="Turn" active={item.streaming} />
+      <UsagePanel
+        records={item.usage ?? EMPTY_USAGE}
+        retrievalRecords={item.webResearchUsage ?? EMPTY_WEB_RESEARCH_USAGE}
+        scope="Turn"
+        active={item.streaming}
+      />
       <MessageControls client={client} {...controls} item={item} prompt={prompt} editable={false} />
     </article>
   );
