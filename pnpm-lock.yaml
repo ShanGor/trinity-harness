@@ -425,6 +425,9 @@ importers:
       '@ai-sdk/openai':
         specifier: ^4.0.78
         version: 4.0.78(zod@4.6.5)
+      '@ai-sdk/provider-utils':
+        specifier: 5.0.49
+        version: 5.0.49(zod@4.6.5)
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1

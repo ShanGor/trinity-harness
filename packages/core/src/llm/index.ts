@@ -7,3 +7,4 @@ export * from './infrastructure.js';
 export * from './usage.js';
 export { AiSdkEmbeddingGateway } from './embedding-gateway.js';
 export * from './model-pricing-key.js';
+export * from './web-research-provider.js';

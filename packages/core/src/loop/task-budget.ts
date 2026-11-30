@@ -7,6 +7,7 @@ import type {
   TaskBudget,
   TaskBudgetScope,
   TaskExecutionPort,
+  WebResearchUsage,
 } from '@trinity-harness/contracts';
 import { taskBudgetSchema } from '@trinity-harness/contracts';
 import { moneyAmount, moneyUnits, newId } from '@trinity-harness/shared';
@@ -137,6 +138,24 @@ export class EventTaskExecution implements TaskExecutionPort {
           totals.set(cost.currency, (totals.get(cost.currency) ?? 0n) + moneyUnits(cost.amount));
         if (event.requestId === through) break;
       }
+      const attempts = new Map<string, WebResearchUsage>();
+      for (const event of history) {
+        if (event.type === 'web/usage' && event.usage.promptId === promptId)
+          attempts.set(event.usage.attemptId, event.usage);
+      }
+      for (const attempt of attempts.values()) {
+        const cost =
+          attempt.stage === 'settled' && attempt.outcome === 'billable'
+            ? (attempt.cost ?? attempt.reservedCost)
+            : attempt.stage === 'reserved' ||
+                attempt.stage === 'dispatching' ||
+                attempt.stage === 'unknown' ||
+                attempt.outcome === 'unknown'
+              ? attempt.reservedCost
+              : undefined;
+        if (cost)
+          totals.set(cost.currency, (totals.get(cost.currency) ?? 0n) + moneyUnits(cost.amount));
+      }
       return { requests, tokens, costs: totals };
     };
     const toolCount = (history: readonly SessionEvent[], through?: string): number => {
@@ -148,6 +167,53 @@ export class EventTaskExecution implements TaskExecutionPort {
       }
       return count;
     };
+    const appendWeb = async (entry: WebResearchUsage): Promise<void> => {
+      const history = await read();
+      const previous = history.findLast(
+        (event) => event.type === 'web/usage' && event.usage.attemptId === entry.attemptId,
+      );
+      const prior = previous?.type === 'web/usage' ? previous.usage : undefined;
+      if (prior && JSON.stringify(prior) === JSON.stringify(entry)) return;
+      if (prior?.stage === 'settled' || prior?.stage === 'released-predispatch') {
+        if (JSON.stringify(prior) !== JSON.stringify(entry))
+          throw new Error('Web retrieval attempt already has a terminal outcome');
+        return;
+      }
+      await this.store.append(
+        sessionId,
+        [
+          {
+            eventId: newId(),
+            at: new Date(this.now()).toISOString(),
+            type: 'web/usage',
+            usage: entry,
+          },
+        ],
+        appendOpts,
+      );
+    };
+    // Recovery runs under the session execution lock. A reservation that never
+    // reached dispatching is safely releasable; a dispatch marker is conservative unknown.
+    const interrupted = new Map<string, WebResearchUsage>();
+    for (const event of await read())
+      if (event.type === 'web/usage' && event.usage.promptId === promptId)
+        interrupted.set(event.usage.attemptId, event.usage);
+    for (const entry of interrupted.values()) {
+      if (entry.stage === 'reserved')
+        await appendWeb({
+          ...entry,
+          stage: 'released-predispatch',
+          outcome: 'not-billable',
+          reason: 'interrupted-predispatch',
+        });
+      else if (entry.stage === 'dispatching')
+        await appendWeb({
+          ...entry,
+          stage: 'unknown',
+          outcome: 'unknown',
+          reason: 'interrupted-dispatch',
+        });
+    }
     return {
       signal: combined,
       maxSteps: limits.maxSteps,
@@ -287,6 +353,58 @@ export class EventTaskExecution implements TaskExecutionPort {
           appendOpts,
         );
       },
+      prepareWebRetrieval: async ({ route, attemptId, callId, attempt, retryOf }) => {
+        if (combined.aborted || (deadlineAt !== undefined && this.now() >= deadlineAt))
+          throw new TaskBudgetError('Task deadline reached');
+        const reservedCost = {
+          currency: route.rate.currency,
+          amount: moneyAmount(moneyUnits(route.rate.perSuccessfulRequest)),
+        };
+        const history = await read();
+        const used = usage(history);
+        if (limits.maxCost.length) {
+          const ceiling = limits.maxCost.find((item) => item.currency === reservedCost.currency);
+          if (!ceiling)
+            throw new TaskBudgetError(
+              `Task cost cannot be bounded: missing ${reservedCost.currency} retrieval ceiling`,
+            );
+          // Preserve a conservative final-model allowance based on the largest
+          // already admitted model request in this task and currency.
+          const finalReserve = history
+            .filter((event) => event.type === 'task/request' && event.promptId === promptId)
+            .flatMap((event) =>
+              event.type === 'task/request'
+                ? event.reservedCost.filter((cost) => cost.currency === reservedCost.currency)
+                : [],
+            )
+            .reduce<bigint>((max, cost) => {
+              const units = moneyUnits(cost.amount);
+              return units > max ? units : max;
+            }, 0n);
+          if (
+            (used.costs.get(reservedCost.currency) ?? 0n) +
+              moneyUnits(reservedCost.amount) +
+              finalReserve >
+            moneyUnits(ceiling.amount)
+          )
+            throw new TaskBudgetError('Task retrieval cost would consume the final-answer reserve');
+        }
+        return {
+          attemptId,
+          promptId,
+          callId,
+          attempt,
+          ...(retryOf ? { retryOf } : {}),
+          provider: 'deepseek-api' as const,
+          operation: route.operation,
+          providerConfigRevision: route.providerConfigRevision,
+          stage: 'reserved' as const,
+          outcome: 'unknown' as const,
+          reservedCost,
+          rate: route.rate,
+        };
+      },
+      recordWebRetrieval: appendWeb,
       dispose: () => lifetime.abort(),
     };
   }

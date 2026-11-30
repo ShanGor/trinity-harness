@@ -19,6 +19,7 @@ import {
   Typography,
 } from 'antd';
 import type { AcpClient } from '@trinity-harness/client-acp';
+import { WebResearchBindingSettings } from './web-research-settings';
 import {
   newId,
   type LlmProviderSettings,
@@ -412,6 +413,7 @@ export function LlmAdministration({
               </List.Item>
             )}
           />
+          <WebResearchBindingSettings client={client} configuration={saved} />
           {editingId && (
             <Modal
               open

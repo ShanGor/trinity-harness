@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { SpeechPreferences } from './speech.js';
+import type { WebResearchProviderPreference } from './web-research.js';
 
 import type { PermissionPolicy } from './approval.js';
 
@@ -203,6 +204,16 @@ export interface UserStore {
     tenantId: string,
     userId: string,
     preferences: ToolPreferences,
+  ): Promise<boolean>;
+  /** Independent provider preference; missing historical values resolve to Browser. */
+  getWebResearchPreference?(
+    tenantId: string,
+    userId: string,
+  ): Promise<WebResearchProviderPreference>;
+  setWebResearchPreference?(
+    tenantId: string,
+    userId: string,
+    preference: WebResearchProviderPreference,
   ): Promise<boolean>;
   getHistoryPreferences?(tenantId: string, userId: string): Promise<HistoryPreferences | null>;
   setHistoryPreferences?(

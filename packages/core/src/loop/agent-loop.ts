@@ -36,6 +36,8 @@ import type {
   TaskBudgetScope,
   RuntimeClock,
   MemoryFact,
+  ToolPreparation,
+  WebResearchProviderPreference,
 } from '@trinity-harness/contracts';
 import {
   restrictTools,
@@ -46,6 +48,7 @@ import {
   BROWSER_LIMITS,
   turnStepBudgetSchema,
   windowStart,
+  webResearchProviderPreferenceSchema,
 } from '@trinity-harness/contracts';
 import { sumTokenUsage, newId } from '@trinity-harness/shared';
 
@@ -130,7 +133,13 @@ export interface AgentLoopOptions {
   stableContextSegments?: boolean | undefined;
   /** Current authenticated owner opt-outs, also wired for delegated loops. */
   resolveToolPreferences?:
-    (() => Promise<ToolPreferences & { sessionPolicy?: string }>) | undefined;
+    | (() => Promise<
+        ToolPreferences & {
+          sessionPolicy?: string;
+          webResearchPreference?: WebResearchProviderPreference;
+        }
+      >)
+    | undefined;
   sessionMetas?: SessionMetaStore | undefined;
   llm: LLMPort;
   routing?: LlmRoutingPort | undefined;
@@ -262,6 +271,7 @@ export class CoreAgentLoop implements AgentLoop {
       signal,
       tenantId,
       permissionPolicy: runOpts?.policy,
+      paidWebRetrievalAllowed: !actor?.startsWith('subagent:'),
     };
     // M5 OTel: one span per turn/step/tool/approval (design.md §17). No-op
     // without a registered SDK (@opentelemetry/api global fallthrough).
@@ -296,6 +306,9 @@ export class CoreAgentLoop implements AgentLoop {
       const preferences = toolPreferencesSchema.parse({
         disabledTools: settings?.disabledTools ?? [],
       });
+      const researchPreference = webResearchProviderPreferenceSchema.parse(
+        settings?.webResearchPreference ?? 'browser',
+      );
       const latestPolicy =
         settings?.sessionPolicy !== undefined
           ? parsePermissionPolicy(settings.sessionPolicy)
@@ -318,7 +331,9 @@ export class CoreAgentLoop implements AgentLoop {
         if (
           JSON.stringify(toolPreferencesSchema.parse({ disabledTools: current.disabledTools })) !==
             JSON.stringify(preferences) ||
-          current.sessionPolicy !== settings?.sessionPolicy
+          current.sessionPolicy !== settings?.sessionPolicy ||
+          webResearchProviderPreferenceSchema.parse(current.webResearchPreference ?? 'browser') !==
+            researchPreference
         )
           throw new Error(
             'Tool preferences changed. Send a new message to continue with the current settings.',
@@ -1873,19 +1888,55 @@ export class CoreAgentLoop implements AgentLoop {
           let approvalExpired = false;
           for (const wave of waves) {
             throwIfAborted();
+            const preparations = new Map<string, ToolPreparation>();
+            const preparationFailed = new Set<string>();
+            const toolBudgetAllowed = (await taskBudget?.reserveTools(wave.length)) ?? true;
+            for (const call of wave) {
+              if (!toolBudgetAllowed) {
+                preparations.set(call.id, {
+                  effect: tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' },
+                });
+                continue;
+              }
+              try {
+                preparations.set(
+                  call.id,
+                  (await tools.prepare?.(call, ctx)) ?? {
+                    effect: tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' },
+                  },
+                );
+              } catch {
+                preparations.set(call.id, {
+                  effect: tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' },
+                });
+                preparationFailed.add(call.id);
+              }
+            }
+            const initialUsageEvents = wave.flatMap((call) => {
+              const reservation = preparations.get(call.id)?.webResearch?.reservation;
+              return reservation
+                ? [{ ...meta(), type: 'web/usage' as const, usage: reservation }]
+                : [];
+            });
             await store.append(
               sessionId,
-              wave.map((call) => ({
-                ...meta(),
-                type: 'tool/call' as const,
-                callId: call.id,
-                name: call.name,
-                args: call.args,
-                effect: tools.effectOf?.(call) ?? {
-                  kind: 'unknown' as const,
-                  scope: 'unknown' as const,
-                },
-              })),
+              [
+                ...wave.map((call) => {
+                  const preparation = preparations.get(call.id)!;
+                  return {
+                    ...meta(),
+                    type: 'tool/call' as const,
+                    callId: call.id,
+                    name: call.name,
+                    args: call.args,
+                    effect: preparation.effect,
+                    ...(preparation.webResearch?.route
+                      ? { webResearchRoute: preparation.webResearch.route }
+                      : {}),
+                  };
+                }),
+                ...initialUsageEvents,
+              ],
               appendOpts,
             );
             for (const call of wave) {
@@ -1897,8 +1948,19 @@ export class CoreAgentLoop implements AgentLoop {
             // preserved); only allowed calls reach the execution pool.
             const presolved = new Map<string, ToolResult>();
             const executable: ToolCall[] = [];
-            const toolBudgetAllowed = (await taskBudget?.reserveTools(wave.length)) ?? true;
             for (const call of wave) {
+              if (preparationFailed.has(call.id)) {
+                presolved.set(call.id, {
+                  isError: true,
+                  value: {
+                    code: 'TOOL_PREPARATION_FAILED',
+                    effect: 'none',
+                    message:
+                      'Current settings or action routing could not be safely established. Nothing was executed.',
+                  },
+                });
+                continue;
+              }
               if (approvalExpired) {
                 presolved.set(call.id, {
                   isError: true,
@@ -1998,7 +2060,8 @@ export class CoreAgentLoop implements AgentLoop {
                 !bashReferencesSensitiveFile((call.args as { command?: string }).command)
               )
                 decision = 'allowed';
-              const effect = tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' };
+              const effect = preparations.get(call.id)?.effect ??
+                tools.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' };
               if (
                 decision !== 'denied' &&
                 verificationEnabled &&
@@ -2065,10 +2128,14 @@ export class CoreAgentLoop implements AgentLoop {
                     isError: true,
                   });
                 } else {
-                  executable.push(call);
+                  const preparedResult = preparations.get(call.id)?.webResearch?.result;
+                  if (preparedResult) presolved.set(call.id, preparedResult);
+                  else executable.push(call);
                 }
               } else {
-                executable.push(call);
+                const preparedResult = preparations.get(call.id)?.webResearch?.result;
+                if (preparedResult) presolved.set(call.id, preparedResult);
+                else executable.push(call);
               }
             }
 
@@ -2080,7 +2147,32 @@ export class CoreAgentLoop implements AgentLoop {
                 async (call) => {
                   const started = performance.now();
                   try {
-                    return await this.executeTool(call, { ...ctx, permissionGranted: true }, tools);
+                    return await this.executeTool(
+                      call,
+                      {
+                        ...ctx,
+                        preparation: preparations.get(call.id),
+                        permissionGranted: true,
+                      },
+                      tools,
+                    );
+                  } catch (cause) {
+                    const reservation = preparations.get(call.id)?.webResearch?.reservation;
+                    if (reservation && taskBudget?.recordWebRetrieval) {
+                      const latest = (await store.load(sessionId)).findLast(
+                        (event) =>
+                          event.type === 'web/usage' &&
+                          event.usage.attemptId === reservation.attemptId,
+                      );
+                      if (latest?.type === 'web/usage' && latest.usage.stage === 'reserved')
+                        await taskBudget.recordWebRetrieval({
+                          ...reservation,
+                          stage: 'released-predispatch',
+                          outcome: 'not-billable',
+                          reason: 'execution-preflight-failed',
+                        });
+                    }
+                    throw cause;
                   } finally {
                     toolDurations.set(call.id, performance.now() - started);
                   }
@@ -2105,29 +2197,49 @@ export class CoreAgentLoop implements AgentLoop {
               }),
             );
 
+            const releasedUsageEvents = wave.flatMap((call) => {
+              if (!presolved.has(call.id)) return [];
+              const reservation = preparations.get(call.id)?.webResearch?.reservation;
+              return reservation
+                ? [
+                    {
+                      ...meta(),
+                      type: 'web/usage' as const,
+                      usage: {
+                        ...reservation,
+                        stage: 'released-predispatch' as const,
+                        outcome: 'not-billable' as const,
+                        reason: 'tool-not-executed',
+                      },
+                    },
+                  ]
+                : [];
+            });
             await store.append(
               sessionId,
-              wave.map((call, i) => {
-                const result = stored[i]!;
-                return {
-                  ...meta(),
-                  type: 'tool/result' as const,
-                  durationMs: toolDurations.get(call.id),
-                  callId: call.id,
-                  value: result.value,
-                  isError: result.isError,
-                  effect: presolved.has(call.id)
-                    ? {
-                        kind: 'read' as const,
-                        scope: 'control' as const,
-                        evidence: 'none' as const,
-                      }
-                    : (tools.effectOf?.(call) ?? {
+              [
+                ...wave.map((call, i) => {
+                  const result = stored[i]!;
+                  const preparation = preparations.get(call.id);
+                  return {
+                    ...meta(),
+                    type: 'tool/result' as const,
+                    durationMs: toolDurations.get(call.id),
+                    callId: call.id,
+                    value: result.value,
+                    isError: result.isError,
+                    effect: preparation?.effect ??
+                      tools.effectOf?.(call) ?? {
                         kind: 'unknown' as const,
                         scope: 'unknown' as const,
-                      }),
-                };
-              }),
+                      },
+                    ...(preparation?.webResearch?.route
+                      ? { webResearchRoute: preparation.webResearch.route }
+                      : {}),
+                  };
+                }),
+                ...releasedUsageEvents,
+              ],
               appendOpts,
             );
             if (this.opts.personalContext?.observeRecall) {

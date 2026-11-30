@@ -25,7 +25,12 @@ const base = {
 
 /** Grounding categories follow Trinity's Sources / View evidence presentation. */
 export const answerCitationSchema = z.discriminatedUnion('kind', [
-  z.object({ ...base, kind: z.literal('web_source'), url: sourceUrl }),
+  z.object({
+    ...base,
+    kind: z.literal('web_source'),
+    url: sourceUrl,
+    provider: z.enum(['browser', 'deepseek-api']).optional(),
+  }),
   z.object({
     ...base,
     kind: z.literal('workspace_reference'),

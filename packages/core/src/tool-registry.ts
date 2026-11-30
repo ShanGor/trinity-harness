@@ -9,6 +9,7 @@ import type {
   ToolSchema,
   ToolEffect,
   ToolAssessment,
+  ToolPreparation,
 } from '@trinity-harness/contracts';
 import { z } from 'zod';
 import {
@@ -88,6 +89,23 @@ export class CoreToolRegistry implements ToolRegistry {
     return parsed.success ? parsed.data : { kind: 'unknown', scope: 'unknown' };
   }
 
+  async prepare(call: ToolCall, ctx: ToolContextInput): Promise<ToolPreparation> {
+    const def = this.tools.get(call.name);
+    const parsed = def?.parameters.safeParse(call.args);
+    if (!def || !parsed?.success) return { effect: this.effectOf(call) };
+    if (!def.prepare) return { effect: this.effectOf(call) };
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(30_000),
+      ...(ctx.signal ? [ctx.signal] : []),
+    ]);
+    return def.prepare(parsed.data, {
+      ...ctx,
+      callId: call.id,
+      signal,
+      sandbox: this.sandbox.withSignal?.(signal) ?? this.sandbox,
+    });
+  }
+
   async assess(call: ToolCall, ctx: ToolContextInput): Promise<ToolAssessment> {
     const def = this.tools.get(call.name);
     const parsed = def?.parameters.safeParse(call.args);
@@ -145,6 +163,12 @@ export class CoreToolRegistry implements ToolRegistry {
             message: `Invalid or disabled browser operation arguments. Check the tool schema: ${[
               ...new Set(
                 parsed.error.issues.slice(0, 4).map((issue) => {
+                  if (
+                    issue.code === 'unrecognized_keys' &&
+                    (call.args as { operation?: unknown } | null)?.operation === 'read_page' &&
+                    issue.keys.some((key) => key === 'snapshotId' || key === 'ref')
+                  )
+                    return 'scope/custom';
                   const field = issue.path[0];
                   const known =
                     typeof field === 'string' &&

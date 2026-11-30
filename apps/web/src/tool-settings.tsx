@@ -5,7 +5,9 @@ import {
   configurableToolSchema,
   parsePermissionPolicy,
   type ToolPreferences,
+  type WebResearchProviderPreference,
 } from '@trinity-harness/shared';
+import { WebResearchPreferenceOptions } from './web-research-settings';
 
 const labels: Record<(typeof configurableToolSchema.options)[number], string> = {
   browser: 'Browser',
@@ -40,6 +42,11 @@ export function ToolSettingsModal({
 }): ReactElement {
   const [preferences, setPreferences] = useState<ToolPreferences>({ disabledTools: [] });
   const [account, setAccount] = useState<ToolPreferences>({ disabledTools: [] });
+  const [research, setResearch] = useState<
+    Awaited<ReturnType<AcpClient['getWebResearchPreference']>> | undefined
+  >(undefined);
+  const [researchPreference, setResearchPreference] =
+    useState<WebResearchProviderPreference>('browser');
   const [policy, setPolicy] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [editable, setEditable] = useState(true);
@@ -53,10 +60,15 @@ export function ToolSettingsModal({
     void Promise.all([
       client.getToolPreferences(abort.signal),
       sessionId ? client.getSessionSettings(sessionId, abort.signal) : Promise.resolve(null),
+      sessionId ? Promise.resolve(null) : client.getWebResearchPreference(abort.signal),
     ])
-      .then(([owner, session]) => {
+      .then(([owner, session, webResearch]) => {
         if (abort.signal.aborted) return;
         setAccount(owner);
+        if (webResearch) {
+          setResearch(webResearch);
+          setResearchPreference(webResearch.preference);
+        }
         setEditable(session?.canChangePolicy ?? true);
         setPolicy(session?.policy ?? '');
         const restrictions = session ? parsePermissionPolicy(session.policy) : null;
@@ -93,7 +105,11 @@ export function ToolSettingsModal({
           }
         }
         await client.setSessionPolicy(sessionId, JSON.stringify(next));
-      } else await client.setToolPreferences(preferences);
+      } else {
+        await client.setToolPreferences(preferences);
+        if (research && researchPreference !== research.preference)
+          await client.setWebResearchPreference(researchPreference);
+      }
       onClose();
     } catch {
       setLoaded(false);
@@ -135,6 +151,22 @@ export function ToolSettingsModal({
         memory. Automatic profile updates have a separate setting in Memory. Changes take effect
         before subsequent model requests and tool actions.
       </Typography.Paragraph>
+      {!sessionId && research && (
+        <section aria-label="Account web research settings" style={{ marginBottom: 24 }}>
+          <Typography.Title level={5}>Web research</Typography.Title>
+          <WebResearchPreferenceOptions
+            value={researchPreference}
+            disabled={!loaded || saving || !editable}
+            apiAvailable={research.apiAvailable}
+            onChange={(value) => {
+              if (value !== 'inherit') setResearchPreference(value);
+            }}
+          />
+          {!research.apiAvailable && research.unavailableReason && (
+            <Alert type="info" showIcon message={research.unavailableReason} />
+          )}
+        </section>
+      )}
       {error && (
         <Alert
           type="error"

@@ -239,6 +239,13 @@
       "when": 1795957318089,
       "tag": "0033_sad_psynapse",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796024237938,
+      "tag": "0034_careful_mad_thinker",
+      "breakpoints": true
     }
   ]
 }

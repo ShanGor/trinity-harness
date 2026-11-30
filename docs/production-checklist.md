@@ -10,6 +10,15 @@
 - [ ] Roll matching API and agent-worker builds; sign in separately as the local Admin and a second Admin, verify private session lists and direct-ID REST/ACP denial in both directions, and retain account management/team membership access. No data migration or ownership changes are needed.
 - [ ] Resolve the broader-suite memory consolidation `save` failure (expected Persona missing); this path runs a direct Loop independently of the changed HTTP/worker/routing gates.
 
+## Web Research Provider (2026-11-30)
+
+- [x] Implement contracts, pre-call route/effect admission, DeepSeek Search/Fetch adapter through Vercel AI SDK provider utilities, endpoint-policy and credential revalidation, immutable discovery/page artifacts, exact citation receipts, and provider/cost presentation.
+- [x] Keep old accounts on Browser; persist account preference separately from tool opt-outs and session override through an expected-sequence event. Enforce no post-dispatch provider fallback, paid-retrieval child denial, durable task-budget reservations and distributed Search/Fetch QPS limits.
+- [x] Apply additive migration `0034` to the confirmed local PostgreSQL database `trinity_harness` on `localhost:5432`; schema generation reported no pending changes. Focused provider, Loop, Browser, API, PostgreSQL and UI checks passed (14 files, 306 tests); repository lint and workspace typecheck passed; changed-file formatting and `git diff --check` passed. The repository-wide Prettier check still reports pre-existing formatting issues in unrelated files.
+- [ ] Configure an explicit tenant DeepSeek connection/binding and endpoint policy; validate Admin and account/session preference flows using authenticated deployed API and Web clients.
+- [ ] Run opt-in real Search/Fetch acceptance with bounded synthetic public pages; verify current billing terms, zero-result/error billing outcomes, response limits, cancellation and no query/URL/body leakage in logs. Do not infer provider quality from fixtures.
+- [ ] Roll out matching server/worker/Web readers before writers. Separately accept configured Browser and deployed guest behavior; no Browser Runtime or guest changes are part of the API transport.
+
 ## Returning to personal Work (2026-11-29)
 
 - [x] Apply additive migrations 0029 and 0030 locally and exercise terminal reconciliation, quiet-hour deferral and duplicate ticks with an isolated PostgreSQL schema.

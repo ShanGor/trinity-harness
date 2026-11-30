@@ -18,6 +18,16 @@ beforeEach(() => {
   client = new AcpClient();
   vi.spyOn(client, 'getToolPreferences').mockResolvedValue({ disabledTools: [] });
   vi.spyOn(client, 'setToolPreferences').mockImplementation(async (value) => value);
+  vi.spyOn(client, 'getWebResearchPreference').mockResolvedValue({
+    preference: 'browser',
+    apiAvailable: true,
+    unavailableReason: null,
+  });
+  vi.spyOn(client, 'setWebResearchPreference').mockImplementation(async (preference) => ({
+    preference,
+    apiAvailable: true,
+    unavailableReason: null,
+  }));
   vi.spyOn(client, 'setSessionPolicy').mockResolvedValue();
   container = document.createElement('div');
   document.body.append(container);

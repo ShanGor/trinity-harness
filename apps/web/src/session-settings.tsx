@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, Descriptions, Flex, Form, Modal, Select, Spin, Typography } from 'antd';
 import type { AcpClient, TeamView } from '@trinity-harness/client-acp';
 import { ToolSettingsModal } from './tool-settings';
+import { WebResearchSessionSettings } from './web-research-settings';
 import type { SessionSettings } from '@trinity-harness/shared';
 
 const permissionOptions = [
@@ -184,6 +185,11 @@ export function SessionSettingsModal({
             >
               Configure conversation tools
             </Button>
+            <WebResearchSessionSettings
+              client={client}
+              sessionId={sessionId}
+              readOnly={!settings.canChangePolicy || saving}
+            />
             <Form layout="vertical">
               <Form.Item label="Tool permissions" htmlFor="session-permissions">
                 <Select

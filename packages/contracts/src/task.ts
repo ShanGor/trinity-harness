@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { LLMRequest } from './llm.js';
 import type { ModelUsage } from './usage.js';
+import type { WebResearchApiRoute, WebResearchUsage } from './web-research.js';
 import { effectScopeSchema, effectResourcePathSchema } from './execution-context.js';
 
 export const taskBudgetSchema = z.object({
@@ -259,6 +260,16 @@ export interface TaskBudgetScope {
     lane: 'work' | 'verification' | 'final',
   ): Promise<string>;
   record(usage: ModelUsage): Promise<void>;
+  /** Build an atomic-with-tool-call paid retrieval reservation after budget admission. */
+  prepareWebRetrieval?(input: {
+    route: WebResearchApiRoute;
+    attemptId: string;
+    callId: string;
+    attempt: 1 | 2;
+    retryOf?: string;
+  }): Promise<WebResearchUsage>;
+  /** Append a retry reservation or an attempt lifecycle transition, idempotently. */
+  recordWebRetrieval?(usage: WebResearchUsage): Promise<void>;
   dispose(): void;
 }
 export interface TaskExecutionPort {

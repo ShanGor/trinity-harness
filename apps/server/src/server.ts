@@ -1,4 +1,5 @@
 import { registerMemoryEvolutionApi } from './memory-evolution-api.js';
+import { registerWebResearchApi, type WebResearchAvailability } from './web-research-api.js';
 import type { MemoryEvolutionStorePort } from '@trinity-harness/contracts';
 import { registerLlmConfigurationApi } from './llm-configuration-api.js';
 import { registerCalendarApi } from './calendar-api.js';
@@ -87,6 +88,7 @@ import type {
   TurnCancellationPort,
   UsagePort,
   UserStore,
+  WebResearchBindingStore,
 } from '@trinity-harness/contracts';
 import {
   attachmentMimeType,
@@ -658,6 +660,8 @@ export interface ServerDeps {
   llmPricing?: ModelPricing | undefined;
   llmCredentials?: LlmCredentialPort | undefined;
   llmEndpointPolicy?: LlmEndpointPolicyPort | undefined;
+  webResearchBinding?: WebResearchBindingStore | undefined;
+  webResearchAvailability?: ((identity: Identity) => Promise<WebResearchAvailability>) | undefined;
   browserPreview?: BrowserPreviewPort;
   browserInteraction?: BrowserInteractionPort;
   schedules?: ScheduleStore;
@@ -1324,6 +1328,14 @@ export async function buildServer(
     credentials: deps.llmCredentials,
     endpointPolicy: deps.llmEndpointPolicy,
     store: deps.store,
+    authorizeSession,
+  });
+  registerWebResearchApi(app, {
+    users: auth?.users,
+    store: deps.store,
+    binding: deps.webResearchBinding,
+    configuration: deps.llmConfiguration,
+    availability: deps.webResearchAvailability,
     authorizeSession,
   });
 

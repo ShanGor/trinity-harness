@@ -9,6 +9,11 @@ import { executionContextEventSchemas, toolEffectSchema } from './execution-cont
 
 import { skillSummarySchema, skillSnapshotSchema } from './skills.js';
 import { answerCitationListSchema } from './citations.js';
+import {
+  webResearchRouteSchema,
+  webResearchSessionPreferenceEventSchema,
+  webResearchUsageEventSchema,
+} from './web-research.js';
 
 /** Content blocks exchanged with the model (AI SDK-compatible shape). */
 export const contentBlockSchema = z.discriminatedUnion('kind', [
@@ -148,6 +153,8 @@ export const toolCallEventSchema = z.object({
   ...baseFields,
   type: z.literal('tool/call'),
   effect: toolEffectSchema.optional(),
+  /** Secret-free prepared route; replay must never infer it from current settings. */
+  webResearchRoute: webResearchRouteSchema.optional(),
   callId: z.string().min(1),
   name: z.string().min(1),
   args: z.unknown(),
@@ -158,6 +165,8 @@ export const toolResultEventSchema = z.object({
   type: z.literal('tool/result'),
   durationMs: z.number().nonnegative().optional(),
   effect: toolEffectSchema.optional(),
+  /** Actual route carried forward from the prepared tool/call. */
+  webResearchRoute: webResearchRouteSchema.optional(),
   callId: z.string().min(1),
   value: z.unknown(),
   isError: z.boolean(),
@@ -302,6 +311,8 @@ export const sessionEventSchema = z.discriminatedUnion('type', [
   discardedPromptEventSchema,
   personalContextEventSchema,
   modelUsageEventSchema,
+  webResearchSessionPreferenceEventSchema.extend(baseFields),
+  webResearchUsageEventSchema.extend(baseFields),
   z.object({
     ...baseFields,
     type: z.literal('llm/settings'),

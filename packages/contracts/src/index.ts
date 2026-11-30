@@ -18,6 +18,7 @@ export * from './skills.js';
 export * from './research.js';
 export * from './citations.js';
 export * from './browser.js';
+export * from './web-research.js';
 export * from './browser-driver.js';
 export * from './browser-preview.js';
 export * from './browser-interaction.js';

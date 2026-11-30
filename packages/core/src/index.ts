@@ -1,6 +1,7 @@
 export * from './sandbox/index.js';
 export * from './tools/index.js';
 export * from './tool-registry.js';
+export * from './web-research-preference.js';
 export * from './policy-tool-registry.js';
 export * from './loop/index.js';
 export * from './llm/index.js';

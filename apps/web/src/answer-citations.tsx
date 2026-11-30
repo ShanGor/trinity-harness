@@ -59,7 +59,7 @@ export const AnswerCitationList = memo(function AnswerCitationList({
                     ? 'Workspace reference'
                     : citation.kind === 'research_claim'
                       ? 'Research claim'
-                      : 'Web source'}
+                      : `${citation.provider === 'deepseek-api' ? 'DeepSeek API' : citation.provider === 'browser' ? 'Browser' : 'Web'} source`}
                 </Typography.Text>
                 {citation.kind === 'workspace_reference' && (
                   <div>

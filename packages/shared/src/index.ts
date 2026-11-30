@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { webResearchBindingWriteSchema } from '@trinity-harness/contracts';
+
 export * from './env.js';
 export {
   DEFAULT_SPEECH_STYLE,
@@ -96,6 +99,31 @@ export {
   type ToolPreferences,
 } from '@trinity-harness/contracts';
 export { historyPreferencesSchema, type HistoryPreferences } from '@trinity-harness/contracts';
+export {
+  webResearchProviderPreferenceSchema,
+  webResearchSessionPreferenceSchema,
+  webResearchAccountPreferenceResponseSchema,
+  webResearchAccountPreferenceWriteSchema,
+  webResearchSessionPreferenceResponseSchema,
+  webResearchSessionPreferenceWriteSchema,
+  webResearchBindingWriteSchema,
+} from '@trinity-harness/contracts';
+export type {
+  WebResearchProviderPreference,
+  WebResearchSessionPreference,
+  WebResearchBinding,
+} from '@trinity-harness/contracts';
+export const webResearchBindingSchema = webResearchBindingWriteSchema
+  .pick({ connectionId: true, rateLimitGroup: true, enabled: true })
+  .extend({
+    tenantId: z.uuid(),
+    provider: z.literal('deepseek'),
+    revision: z.number().int().nonnegative(),
+  })
+  .strict();
+export const webResearchBindingResponseSchema = z
+  .object({ binding: webResearchBindingSchema.nullable() })
+  .strict();
 
 export { steeringInputSchema, type SteeringInput } from '@trinity-harness/contracts';
 export {

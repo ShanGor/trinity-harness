@@ -54,9 +54,12 @@ export function createReadBlobTool(
           value: { message: 'Model context snapshots are private runtime artifacts.' },
           isError: true,
         };
-      if (key.split('/').includes('browser') || key.split('/').includes('..') || key.includes('\\'))
+      if (
+        key.split('/').some((part) => ['browser', 'web-research', '..'].includes(part)) ||
+        key.includes('\\')
+      )
         return {
-          value: { message: 'Browser evidence requires bounded browser read_observation' },
+          value: { message: 'Web evidence requires bounded browser read_observation' },
           isError: true,
         };
       const data = await readAttachmentBlob(

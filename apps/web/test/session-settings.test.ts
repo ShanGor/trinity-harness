@@ -64,6 +64,24 @@ beforeEach(() => {
   client = new AcpClient();
   vi.spyOn(client, 'getSessionSettings').mockResolvedValue({ ...session });
   vi.spyOn(client, 'setSessionPolicy').mockResolvedValue();
+  vi.spyOn(client, 'getWebResearchSessionPreference').mockResolvedValue({
+    expectedLastSeq: 4,
+    preference: 'inherit',
+    accountDefault: 'browser',
+    effective: 'browser',
+    apiAvailable: true,
+    unavailableReason: null,
+  });
+  vi.spyOn(client, 'setWebResearchSessionPreference').mockImplementation(
+    async (_sessionId, expectedLastSeq, preference) => ({
+      expectedLastSeq: expectedLastSeq + 1,
+      preference,
+      accountDefault: 'browser',
+      effective: preference === 'inherit' ? 'browser' : preference,
+      apiAvailable: true,
+      unavailableReason: null,
+    }),
+  );
   onClose = vi.fn();
   container = document.createElement('div');
   document.body.append(container);

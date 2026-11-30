@@ -22,6 +22,7 @@ it('renders persisted visual evidence in the existing evidence drawer', async ()
               url: 'https://example.com',
               callId: 'shot',
               evidenceSeq: 3,
+              provider: 'browser',
               imageUri: 'blob://browser/session/shot.png',
               detail: 'Visual evidence only.',
             },
@@ -37,6 +38,7 @@ it('renders persisted visual evidence in the existing evidence drawer', async ()
       'blob://browser/session/shot.png',
     );
     expect(document.body.textContent).toContain('Visual evidence only.');
+    expect(document.body.textContent).toContain('Browser source');
   } finally {
     await act(async () => root.unmount());
     container.remove();

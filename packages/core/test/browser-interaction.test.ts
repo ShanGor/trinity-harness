@@ -222,7 +222,7 @@ function setup(shared = false, desktop = false) {
   supervisors.push(supervisor);
   const take = () => supervisor.interact({ sessionId, viewId, operation: 'take' });
   const model = (
-    operation: 'navigate' | 'web_search' | 'read_page' | 'scroll' = 'navigate',
+    operation: 'navigate' | 'web_search' | 'web_fetch' | 'read_page' | 'scroll' = 'navigate',
   ): BrowserRuntimeRequest => ({
     sessionId,
     callId: randomUUID(),
@@ -231,9 +231,11 @@ function setup(shared = false, desktop = false) {
         ? { operation, url: 'https://example.com/' }
         : operation === 'web_search'
           ? { operation, query: 'fixture source' }
-          : operation === 'scroll'
-            ? { operation, snapshotId: 'prior-snapshot', direction: 'down', pixels: 100 }
-            : { operation, filter: 'all' },
+          : operation === 'web_fetch'
+            ? { operation, url: 'https://example.com/article' }
+            : operation === 'scroll'
+              ? { operation, snapshotId: 'prior-snapshot', direction: 'down', pixels: 100 }
+              : { operation, filter: 'all' },
     permissionGranted: false,
   });
   const input = (r: BrowserInteractionResult) => ({
@@ -1180,7 +1182,7 @@ it('requires a privacy-safe return and a new model observation before subsequent
   expect((await f.supervisor.execute(f.model('read_page'))).isError).toBe(false);
   expect((await f.supervisor.execute(f.model())).isError).toBe(false);
 });
-it.each(['navigate', 'web_search'] as const)(
+it.each(['navigate', 'web_search', 'web_fetch'] as const)(
   'allows %s to capture fresh evidence after human return, including after browser disposal',
   async (operation) => {
     const f = setup(),
@@ -1211,7 +1213,7 @@ it.each(['navigate', 'web_search'] as const)(
     expect((await resumed.execute(request)).isError).toBe(false);
     expect(f.execute).toHaveBeenCalledWith(request, expect.any(AbortSignal));
     expect((await f.controls.get(f.sessionId))?.needsObservation).toBe(false);
-    expect((await resumed.execute(f.model('web_search'))).isError).toBe(false);
+    expect((await resumed.execute(f.model('web_fetch'))).isError).toBe(false);
   },
 );
 it('retains the fresh-observation fence when a permitted navigation fails', async () => {

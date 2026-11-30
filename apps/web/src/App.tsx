@@ -78,6 +78,7 @@ import './chat-layout.css';
 import { MessageControls } from './message-controls';
 import { MessageTimestamp } from './message-timestamp';
 import { AnswerCitationList } from './answer-citations';
+import { ToolResultContent } from './tool-result-content';
 import { UsagePanel } from './usage-panel';
 import { TurnProgress } from './turn-progress';
 import { BrowserActivity } from './browser-activity';
@@ -2503,11 +2504,7 @@ function AssistantContent({
             items={item.tools.map((tool) => ({
               key: tool.toolCallId,
               label: `${tool.status === 'in_progress' ? '⏳' : tool.status === 'failed' ? '❌' : '✅'} ${tool.title} · ${formatExecutionTime([tool.durationMs])}`,
-              children: (
-                <Typography.Text code style={{ whiteSpace: 'pre-wrap' }}>
-                  {tool.content ?? ''}
-                </Typography.Text>
-              ),
+              children: <ToolResultContent content={tool.content ?? ''} />,
             }))}
           />
           {!!item.usage?.length && (

@@ -47,6 +47,7 @@ import {
   bashTool,
   ContextManager,
   EventTaskExecution,
+  DeepSeekWebResearchProvider,
   createTaskTool,
   createSubagentTool,
   CoreAgentLoop,
@@ -61,6 +62,7 @@ import {
   createSkillTool,
   FileSkillCatalog,
   SkillRuntime,
+  resolveWebResearchSessionPreference,
   editFileTool,
   globTool,
   LocalBlobStore,
@@ -84,6 +86,8 @@ import {
   PgSessionStore,
   PgTeamStore,
   PgUsageStore,
+  PgWebResearchBindingStore,
+  PgWebResearchRateLimiter,
   PgUserStore,
   PgLlmConfigurationStore,
   PgLlmProviderOperations,
@@ -100,7 +104,10 @@ import {
   RedisTurnCancelPublisher,
   RedisTurnQueue,
 } from '@trinity-harness/redis';
-import { parsePermissionPolicy } from '@trinity-harness/contracts';
+import {
+  parsePermissionPolicy,
+  type WebResearchProviderPreference,
+} from '@trinity-harness/contracts';
 import type {
   MediaGatewayPort,
   MediaTokenPort,
@@ -211,6 +218,11 @@ async function main(): Promise<void> {
           store,
           blobs: blobStore,
           now: () => new Date(),
+          webResearch: {
+            provider: webResearchProvider,
+            limiter: webResearchLimiter,
+            resolvePreference: async () => webResearchPreferenceForSession(sessionId),
+          },
           access: env.BROWSER_CDP_ENDPOINT
             ? new TrustedCdpBrowserAccess({
                 endpoint: env.BROWSER_CDP_ENDPOINT,
@@ -296,6 +308,11 @@ async function main(): Promise<void> {
                 store: childStore,
                 blobs: blobStore,
                 now: () => new Date(),
+                webResearch: {
+                  provider: webResearchProvider,
+                  limiter: webResearchLimiter,
+                  resolvePreference: async () => webResearchPreferenceForSession(parentSessionId),
+                },
                 access: env.BROWSER_CDP_ENDPOINT
                   ? new TrustedCdpBrowserAccess({
                       endpoint: env.BROWSER_CDP_ENDPOINT,
@@ -323,6 +340,7 @@ async function main(): Promise<void> {
                   ...((await auth?.users.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
                     disabledTools: [],
                   }),
+                  webResearchPreference: await webResearchPreferenceForSession(parentSessionId),
                   ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
                 };
               },
@@ -399,6 +417,9 @@ async function main(): Promise<void> {
     env.LLM_CREDENTIAL_KEYS,
   );
   let llmConfiguration: PgLlmConfigurationStore | undefined;
+  let webResearchBinding: PgWebResearchBindingStore | undefined;
+  let webResearchLimiter: PgWebResearchRateLimiter | undefined;
+  let webResearchProvider: DeepSeekWebResearchProvider | undefined;
   let llmOperations: PgLlmProviderOperations | undefined;
   let llmRouting: TenantLlmRouting | undefined;
   const llm = new AiSdkGateway(undefined, {
@@ -426,6 +447,7 @@ async function main(): Promise<void> {
         ...((await auth?.users.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
           disabledTools: [],
         }),
+        webResearchPreference: await webResearchPreferenceForSession(sessionId),
         ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
       };
     },
@@ -505,6 +527,18 @@ async function main(): Promise<void> {
   let eventReader: RedisSessionEventReader | undefined;
   let liveEvents: RedisLiveEventSubscriber | undefined;
   let auth: Parameters<typeof buildServer>[0]['auth'];
+  const webResearchPreferenceForSession = async (
+    sessionId: string,
+  ): Promise<WebResearchProviderPreference> => {
+    if (!auth?.users.getWebResearchPreference) return 'browser';
+    const owner = await auth.metas.get(sessionId);
+    if (!owner || owner.closedAt) throw new Error('Web research preference owner unavailable');
+    const [accountDefault, events] = await Promise.all([
+      auth.users.getWebResearchPreference(owner.tenantId, owner.userId),
+      store.load(sessionId),
+    ]);
+    return resolveWebResearchSessionPreference(accountDefault, events).effective;
+  };
   let audit: BusAuditEmitter | undefined;
   let auditQuery: PgAuditStore | undefined;
   let approvals: RedisApprovalHub | undefined;
@@ -632,6 +666,14 @@ async function main(): Promise<void> {
       await promptDispatcher.start();
     }
     llmConfiguration = new PgLlmConfigurationStore(db);
+    webResearchBinding = new PgWebResearchBindingStore(db);
+    webResearchLimiter = new PgWebResearchRateLimiter(db);
+    webResearchProvider = new DeepSeekWebResearchProvider({
+      bindings: webResearchBinding,
+      configuration: llmConfiguration,
+      credentials: providerCredentials,
+      policy: providerPolicy,
+    });
     llmOperations = new PgLlmProviderOperations(db);
     llmRouting = new TenantLlmRouting(
       llmConfiguration,
@@ -682,6 +724,17 @@ async function main(): Promise<void> {
       llmPricing: env.modelPricing,
       llmCredentials: providerCredentials,
       llmEndpointPolicy: providerPolicy,
+      webResearchBinding,
+      webResearchAvailability: async (identity) =>
+        (await webResearchProvider?.capabilities({
+          tenantId: identity.tenantId,
+          userId: identity.userId,
+        }))
+          ? { apiAvailable: true, unavailableReason: null }
+          : {
+              apiAvailable: false,
+              unavailableReason: 'DeepSeek web research is not configured or currently available.',
+            },
       memory,
       memoryEvolution,
       sessionRuns,

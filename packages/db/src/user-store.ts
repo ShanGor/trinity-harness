@@ -17,6 +17,8 @@ import {
   type HistoryPreferences,
   speechPreferencesSchema,
   type SpeechPreferences,
+  webResearchProviderPreferenceSchema,
+  type WebResearchProviderPreference,
 } from '@trinity-harness/contracts';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { newId } from '@trinity-harness/shared';
@@ -234,6 +236,35 @@ export class PgUserStore implements UserStore {
     const rows = await this.db
       .update(users)
       .set({ toolPreferences: parsed })
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
+      .returning({ id: users.id });
+    return rows.length === 1;
+  }
+
+  async getWebResearchPreference(
+    tenantId: string,
+    userId: string,
+  ): Promise<WebResearchProviderPreference> {
+    const [row] = await this.db
+      .select({ preference: users.webResearchProvider })
+      .from(users)
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
+      .limit(1);
+    if (!row) throw new Error('Web research preference unavailable');
+    return row.preference == null
+      ? 'browser'
+      : webResearchProviderPreferenceSchema.parse(row.preference);
+  }
+
+  async setWebResearchPreference(
+    tenantId: string,
+    userId: string,
+    preference: WebResearchProviderPreference,
+  ): Promise<boolean> {
+    const parsed = webResearchProviderPreferenceSchema.parse(preference);
+    const rows = await this.db
+      .update(users)
+      .set({ webResearchProvider: parsed })
       .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
       .returning({ id: users.id });
     return rows.length === 1;

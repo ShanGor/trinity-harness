@@ -50,6 +50,100 @@ class CollectingSink implements EventSink {
 const eventTypes = (events: SessionEvent[]) => events.map((e) => e.type);
 
 describe('CoreAgentLoop', () => {
+  it('commits the prepared web route and releases paid admission on policy denial', async () => {
+    const connectionId = crypto.randomUUID();
+    const credentialVersionId = crypto.randomUUID();
+    const attemptId = crypto.randomUUID();
+    let executed = false;
+    const llm = new FakeLLM(
+      () => toolCallThenFinish('web-call', 'browser', { operation: 'web_search', query: 'test' }),
+      () => textChunks('The search was denied before dispatch.'),
+    );
+    const store = new MemorySessionStore();
+    const registry = new CoreToolRegistry(new FakeSandbox());
+    registry.register({
+      name: 'browser',
+      description: 'Web research',
+      parameters: z.object({ operation: z.literal('web_search'), query: z.string() }),
+      prepare: async (_args, ctx) => {
+        if (!ctx.userPromptId || !ctx.callId) throw new Error('Missing loop admission metadata');
+        const rate = {
+          version: 'test-v1',
+          currency: 'CNY',
+          perSuccessfulRequest: '0.005',
+        };
+        return {
+          effect: { kind: 'read', scope: 'reference', evidence: 'immutable-observation' },
+          webResearch: {
+            route: {
+              kind: 'deepseek-api',
+              operation: 'search',
+              preference: 'api',
+              reason: 'preference-api',
+              providerConfigRevision: 'test:1:1',
+              connectionId,
+              credentialVersionId,
+              rateLimitGroup: 'test-account',
+              rate,
+            },
+            reservation: {
+              attemptId,
+              promptId: ctx.userPromptId,
+              callId: ctx.callId,
+              attempt: 1,
+              provider: 'deepseek-api',
+              operation: 'search',
+              providerConfigRevision: 'test:1:1',
+              stage: 'reserved',
+              outcome: 'unknown',
+              reservedCost: { currency: 'CNY', amount: '0.00500000000000' },
+              rate,
+            },
+          },
+        };
+      },
+      execute: async () => {
+        executed = true;
+        return { isError: false, value: {} };
+      },
+    });
+    const loop = new CoreAgentLoop({
+      llm,
+      model: 'fake/model',
+      tools: registry,
+      store,
+      workspaceRoot: '/ws',
+    });
+    await loop.run('web-session', 'Search test', new CollectingSink(), {
+      policy: {
+        onAsk: 'deny',
+        tools: { browser: 'denied' },
+        allowWorkspaceInternalBash: false,
+      },
+    });
+    const events = await store.load('web-session');
+    const call = events.find((event) => event.type === 'tool/call');
+    const result = events.find((event) => event.type === 'tool/result');
+    const usage = events.filter((event) => event.type === 'web/usage');
+    expect(executed).toBe(false);
+    expect(call).toMatchObject({
+      type: 'tool/call',
+      webResearchRoute: { kind: 'deepseek-api', operation: 'search' },
+      effect: { kind: 'read', scope: 'reference' },
+    });
+    expect(result).toMatchObject({
+      type: 'tool/result',
+      isError: true,
+      webResearchRoute: { kind: 'deepseek-api', operation: 'search' },
+      effect: { kind: 'read', scope: 'reference' },
+    });
+    expect(usage.map((event) => event.type === 'web/usage' && event.usage.stage)).toEqual([
+      'reserved',
+      'released-predispatch',
+    ]);
+    llm.assertExhausted();
+  });
+
   it('keeps current-request language guidance on the first response and tool continuations', async () => {
     const llm = new FakeLLM(
       (request) => {

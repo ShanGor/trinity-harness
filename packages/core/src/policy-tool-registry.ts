@@ -8,6 +8,7 @@ import type {
   ToolSchema,
   ToolEffect,
   ToolAssessment,
+  ToolPreparation,
 } from '@trinity-harness/contracts';
 
 import { matchesCommandPrefix } from './tools/command-prefix.js';
@@ -50,6 +51,10 @@ export class PolicyToolRegistry implements ToolRegistry {
 
   effectOf(call: ToolCall): ToolEffect {
     return this.inner.effectOf?.(call) ?? { kind: 'unknown', scope: 'unknown' };
+  }
+
+  async prepare(call: ToolCall, ctx: ToolContextInput): Promise<ToolPreparation> {
+    return (await this.inner.prepare?.(call, ctx)) ?? { effect: this.effectOf(call) };
   }
 
   /** Policy decision for one call; 'ask' means the loop must gate it. */

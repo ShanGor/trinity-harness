@@ -1181,7 +1181,7 @@ export class ManagedBrowserSupervisor
     if (
       control?.needsObservation &&
       !(this.options.scope && control.observedSessions.includes(request.sessionId)) &&
-      !['navigate', 'web_search', 'read_page', 'get_page_text', 'screenshot'].includes(
+      !['navigate', 'web_search', 'web_fetch', 'read_page', 'get_page_text', 'screenshot'].includes(
         request.args.operation,
       )
     )
@@ -1293,7 +1293,7 @@ export class ManagedBrowserSupervisor
           'DISABLED',
         ].includes(result.value.code)) ||
         (result.value.code === 'PAGE_UNAVAILABLE' &&
-          ['navigate', 'web_search'].includes(request.args.operation)));
+          ['navigate', 'web_search', 'web_fetch'].includes(request.args.operation)));
     if (result.isError && !sourceDenied && !pageFailure && !intervention) await this.destroy(scope);
     else if (this.sessions.get(scope) === session) this.armIdle(scope);
     if (result.isError) this.options.onFailure?.(request, result);

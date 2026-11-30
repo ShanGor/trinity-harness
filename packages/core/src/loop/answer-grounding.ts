@@ -43,6 +43,7 @@ export async function answerGrounding(
             artifactUri: delivery.result.artifactUri,
             capturedAt: delivery.result.capturedAt,
             imageUri: delivery.result.image.uri,
+            provider: 'browser',
           });
         } catch {
           signal?.throwIfAborted();
@@ -76,6 +77,7 @@ export async function answerGrounding(
             end: source.end,
             artifactUri: source.artifactUri,
             capturedAt: source.capturedAt,
+            provider: source.provider ?? 'browser',
           });
         } catch {
           signal?.throwIfAborted(); /* Missing/corrupt evidence cannot ground an answer. */
@@ -97,6 +99,7 @@ export async function answerGrounding(
         detail: page.text.slice(0, 600),
         callId: event.callId,
         evidenceSeq: i + 1,
+        provider: 'browser',
       });
     if (call?.name === 'read_file') {
       const parsedFile = fileObservationSchema.safeParse(

@@ -73,6 +73,17 @@ import {
   type ToolPreferences,
   historyPreferencesSchema,
   type HistoryPreferences,
+  webResearchProviderPreferenceSchema,
+  webResearchAccountPreferenceResponseSchema,
+  webResearchAccountPreferenceWriteSchema,
+  webResearchSessionPreferenceResponseSchema,
+  webResearchSessionPreferenceWriteSchema,
+  webResearchBindingWriteSchema,
+  webResearchBindingResponseSchema,
+  webResearchBindingSchema,
+  type WebResearchProviderPreference,
+  type WebResearchSessionPreference,
+  type WebResearchBinding,
 } from '@trinity-harness/shared';
 import {
   personaSchema,
@@ -614,7 +625,10 @@ export class AcpClient {
       ...(signal ? { signal } : {}),
     });
     if (!res.ok) {
-      if (/\/(?:llm(?:\/|-)|admin\/(?:llm|users)(?:\/|$))/.test(path)) {
+      if (
+        path.includes('web-research') ||
+        /\/(?:llm(?:\/|-)|admin\/(?:llm|users)(?:\/|$))/.test(path)
+      ) {
         const body: unknown = await res.json().catch(() => null);
         if (
           typeof body === 'object' &&
@@ -641,6 +655,79 @@ export class AcpClient {
         '/api/me/tool-preferences',
         'PUT',
         toolPreferencesSchema.parse(preferences),
+      ),
+    );
+  }
+
+  async getWebResearchPreference(signal?: AbortSignal) {
+    return webResearchAccountPreferenceResponseSchema.parse(
+      await this.assistantRequest(
+        '/api/me/web-research-preference',
+        'GET',
+        undefined,
+        AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]),
+      ),
+    );
+  }
+  async setWebResearchPreference(preference: WebResearchProviderPreference) {
+    return webResearchAccountPreferenceResponseSchema.parse(
+      await this.assistantRequest(
+        '/api/me/web-research-preference',
+        'PUT',
+        webResearchAccountPreferenceWriteSchema.parse({
+          preference: webResearchProviderPreferenceSchema.parse(preference),
+        }),
+      ),
+    );
+  }
+  async getWebResearchSessionPreference(sessionId: string, signal?: AbortSignal) {
+    return webResearchSessionPreferenceResponseSchema.parse(
+      await this.assistantRequest(
+        `/api/sessions/${encodeURIComponent(sessionId)}/web-research-preference`,
+        'GET',
+        undefined,
+        AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]),
+      ),
+    );
+  }
+  async setWebResearchSessionPreference(
+    sessionId: string,
+    expectedLastSeq: number,
+    preference: WebResearchSessionPreference,
+    operationId = newId(),
+  ) {
+    return webResearchSessionPreferenceResponseSchema.parse(
+      await this.assistantRequest(
+        `/api/sessions/${encodeURIComponent(sessionId)}/web-research-preference`,
+        'PUT',
+        webResearchSessionPreferenceWriteSchema.parse({
+          expectedLastSeq,
+          operationId,
+          preference,
+        }),
+      ),
+    );
+  }
+  async getWebResearchBinding(signal?: AbortSignal): Promise<WebResearchBinding | null> {
+    return webResearchBindingResponseSchema.parse(
+      await this.assistantRequest('/api/admin/web-research/binding', 'GET', undefined, signal),
+    ).binding;
+  }
+  async saveWebResearchBinding(input: {
+    connectionId: string;
+    rateLimitGroup: string;
+    enabled: boolean;
+    expectedRevision: number;
+    operationId?: string;
+  }): Promise<WebResearchBinding> {
+    return webResearchBindingSchema.parse(
+      await this.assistantRequest(
+        '/api/admin/web-research/binding',
+        'PUT',
+        webResearchBindingWriteSchema.parse({
+          ...input,
+          operationId: input.operationId ?? newId(),
+        }),
       ),
     );
   }

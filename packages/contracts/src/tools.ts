@@ -7,6 +7,7 @@ import type { PermissionPolicy } from './approval.js';
 import type { SandboxPort } from './sandbox.js';
 import type { ToolSchema } from './llm.js';
 import type { ToolEffect } from './execution-context.js';
+import type { WebResearchRoute, WebResearchUsage } from './web-research.js';
 
 /**
  * Tool contracts (docs/design.md §5.2, §8): value/render separation —
@@ -24,9 +25,23 @@ export interface ToolResult<V = unknown> {
   isError: boolean;
 }
 
+export interface ToolPreparation {
+  effect: ToolEffect;
+  /** Secret-free prepared route and its initial budget reservation, committed with tool/call. */
+  webResearch?: {
+    route?: WebResearchRoute;
+    reservation?: WebResearchUsage;
+    result?: ToolResult;
+  };
+}
+
 export interface ToolContext {
   /** Owning personal loop only; never inherited by delegated children. */
   personalCalendarAllowed?: boolean;
+  /** Server-owned delegation fence; children cannot create paid retrieval attempts. */
+  paidWebRetrievalAllowed?: boolean;
+  /** Loop-prepared immutable route; never supplied by model arguments. */
+  preparation?: ToolPreparation;
   /** Authenticated originating account, inherited by children; never model input. */
   authenticatedActor?: string | undefined;
   /** Current committed user message's text, supplied by the Loop, never tool arguments. */
@@ -74,6 +89,8 @@ export const toolAssessmentSchema = z.object({
 export type ToolAssessment = z.infer<typeof toolAssessmentSchema>;
 
 export interface ToolDefinition<A = unknown, V = unknown> {
+  /** Async pre-call route/effect admission. It must not dispatch the requested effect. */
+  prepare?(args: A, ctx: ToolContext): Promise<ToolPreparation>;
   assess?(args: A, ctx: ToolContext): Promise<ToolAssessment>;
   /** Adapter-owned effect classification; model arguments never supply this metadata. */
   effect?: ToolEffect;
@@ -95,6 +112,7 @@ export interface ToolDefinition<A = unknown, V = unknown> {
 export type ToolContextInput = Omit<ToolContext, 'sandbox'>;
 
 export interface ToolRegistry {
+  prepare?(call: ToolCall, ctx: ToolContextInput): Promise<ToolPreparation>;
   assess?(call: ToolCall, ctx: ToolContextInput): Promise<ToolAssessment>;
   effectOf?(call: ToolCall): ToolEffect;
   /** Registers a tool; returns a handle that unregisters on dispose. */

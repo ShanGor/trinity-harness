@@ -286,6 +286,7 @@ export const users = pgTable(
     speechVoiceName: text('speech_voice_name').notNull().default('peach'),
     historyTimezone: text('history_timezone'),
     toolPreferences: jsonb('tool_preferences').notNull().default({ disabledTools: [] }),
+    webResearchProvider: text('web_research_provider'),
     role: text('role').notNull().default('member'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .notNull()
@@ -602,6 +603,49 @@ export const llmConfigurationOperations = pgTable(
     activity: jsonb('activity').notNull(),
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.operationId] })],
+);
+export const webResearchBindings = pgTable(
+  'web_research_bindings',
+  {
+    tenantId: uuid('tenant_id')
+      .primaryKey()
+      .references(() => tenants.id),
+    provider: text('provider').notNull().default('deepseek'),
+    connectionId: uuid('connection_id').notNull(),
+    rateLimitGroup: text('rate_limit_group').notNull(),
+    enabled: boolean('enabled').notNull().default(false),
+    revision: bigint('revision', { mode: 'number' }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [check('web_research_provider_valid', sql`${t.provider} = 'deepseek'`)],
+);
+export const webResearchBindingOperations = pgTable(
+  'web_research_binding_operations',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    operationId: uuid('operation_id').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.operationId] })],
+);
+/** Atomic database-clock fixed windows shared by every server and worker process. */
+export const webResearchRateWindows = pgTable(
+  'web_research_rate_windows',
+  {
+    rateLimitGroup: text('rate_limit_group').notNull(),
+    operation: text('operation').notNull(),
+    windowStart: bigint('window_start', { mode: 'number' }).notNull(),
+    requestCount: integer('request_count').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.rateLimitGroup, t.operation, t.windowStart] }),
+    check('web_research_rate_operation_valid', sql`${t.operation} in ('search', 'fetch')`),
+    check('web_research_rate_count_valid', sql`${t.requestCount} > 0`),
+  ],
 );
 export const llmProbes = pgTable(
   'llm_probes',

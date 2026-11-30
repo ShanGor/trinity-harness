@@ -4,6 +4,12 @@ import {
   exposedBrowserRange,
   loadBrowserObservation,
 } from './browser-artifacts.js';
+import { webResearchDeliveries } from './web-research-artifacts.js';
+import {
+  resolveWebResearchQuote,
+  resolveWebResearchSource,
+  webResearchSourceCandidates,
+} from './web-research-evidence.js';
 
 export interface ResolvedBrowserSource {
   observationId: string;
@@ -16,6 +22,8 @@ export interface ResolvedBrowserSource {
   evidenceSeq: number;
   artifactUri: string;
   capturedAt: string;
+  evidenceClass?: 'provider-page' | 'browser-page';
+  provider?: 'deepseek-api' | 'browser';
 }
 
 export class BrowserSourceError extends Error {
@@ -37,6 +45,12 @@ export async function browserSourceCandidates(
   blobs: BlobStore,
   signal?: AbortSignal,
 ): Promise<ResolvedBrowserSource[]> {
+  if (
+    webResearchDeliveries(events, sessionId).some(
+      (delivery) => delivery.result.observationId === source.observationId,
+    )
+  )
+    return webResearchSourceCandidates(source, events, promptSeq, sessionId, blobs, signal);
   const observation = await loadBrowserObservation(
     blobs,
     events,
@@ -85,6 +99,12 @@ export async function resolveBrowserSource(
   blobs: BlobStore,
   signal?: AbortSignal,
 ): Promise<ResolvedBrowserSource> {
+  if (
+    webResearchDeliveries(events, sessionId).some(
+      (delivery) => delivery.result.observationId === source.observationId,
+    )
+  )
+    return resolveWebResearchSource(source, events, promptSeq, sessionId, blobs, signal);
   const observation = await loadBrowserObservation(
     blobs,
     events,
@@ -168,6 +188,8 @@ export async function resolveBrowserSource(
     evidenceSeq: first.seq,
     artifactUri: last.result.artifactUri,
     capturedAt: observation.capturedAt,
+    evidenceClass: 'browser-page',
+    provider: 'browser',
   };
 }
 
@@ -180,6 +202,21 @@ export async function resolveBrowserQuote(
   blobs: BlobStore,
   signal?: AbortSignal,
 ): Promise<ResolvedBrowserSource | null> {
+  if (
+    webResearchDeliveries(events, sessionId, promptSeq).some(
+      (delivery) => delivery.result.url === source.url,
+    )
+  ) {
+    const resolved = await resolveWebResearchQuote(
+      source,
+      events,
+      promptSeq,
+      sessionId,
+      blobs,
+      signal,
+    );
+    if (resolved) return resolved;
+  }
   const deliveries = browserDeliveries(events, sessionId, promptSeq).filter(
     (delivery) =>
       delivery.result.url === source.url && (!source.callId || delivery.callId === source.callId),

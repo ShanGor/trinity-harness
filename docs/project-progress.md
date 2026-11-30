@@ -5,6 +5,27 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Web Research Provider — 2026-11-30
+
+Implemented the provider-neutral `browser.web_search` / `browser.web_fetch` route
+for authorized Browser and DeepSeek Search/Fetch. Account defaults and expected-sequence
+session overrides retain Browser as the historical default. The DeepSeek adapter uses
+Vercel AI SDK `postJsonToApi` under the configured endpoint policy; API credentials stay
+in the server/worker. Prepared route metadata and durable `web/usage` reservations,
+settlement/release and uncertain-dispatch accounting are replayable. Search remains
+discovery evidence; Fetch is provider-extracted Markdown. Delegated children cannot
+create paid retrievals. The settings, admin binding, execution history and citation UI
+show the selected provider, evidence representation and known successful retrieval cost.
+
+Additive migration `0034` was applied to the confirmed local PostgreSQL database
+`trinity_harness` on `localhost:5432`; schema generation reported no pending changes.
+Fourteen focused test files passed (306 tests). Repository lint and workspace typecheck
+passed, as did formatting checks for changed files and `git diff --check`. The repository-wide
+Prettier check still reports pre-existing formatting issues in unrelated files. A configured
+DeepSeek binding/credential, live Search/Fetch acceptance, matching server/worker rollout,
+and separate Browser/guest acceptance remain release gates; no provider call or deployment
+is implied.
+
 ### Admin personal-session isolation — 2026-11-29
 
 Removed the legacy tenant-wide Admin exception from PostgreSQL session listings,

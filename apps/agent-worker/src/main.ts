@@ -14,7 +14,7 @@ import { PgAttachmentCatalog } from '@trinity-harness/db';
 import { AttachmentService, readAttachmentBlob } from '@trinity-harness/core';
 import type { AttachmentCatalog, AttachmentReader } from '@trinity-harness/contracts';
 import { randomUUID } from 'node:crypto';
-import type { SandboxPort } from '@trinity-harness/contracts';
+import type { SandboxPort, WebResearchProviderPreference } from '@trinity-harness/contracts';
 import {
   RemoteSandbox,
   RemoteSkillCatalog,
@@ -38,6 +38,7 @@ import {
   bashTool,
   ContextManager,
   EventTaskExecution,
+  DeepSeekWebResearchProvider,
   createTaskTool,
   CoreAgentLoop,
   CoreToolRegistry,
@@ -52,6 +53,7 @@ import {
   createSkillTool,
   FileSkillCatalog,
   SkillRuntime,
+  resolveWebResearchSessionPreference,
   createSubagentTool,
   editFileTool,
   globTool,
@@ -74,6 +76,8 @@ import {
   PgSessionStore,
   PgUsageStore,
   PgScheduleStore,
+  PgWebResearchBindingStore,
+  PgWebResearchRateLimiter,
 } from '@trinity-harness/db';
 import {
   BusAuditEmitter,
@@ -225,6 +229,21 @@ async function main(): Promise<void> {
     return bytes;
   };
 
+  const providerPolicy = new ProviderEndpointPolicy(env.LLM_PROVIDER_DESTINATIONS);
+  const providerCredentials = infrastructureCredentials(
+    env.LLM_CREDENTIAL_KEY_ID,
+    env.LLM_CREDENTIAL_KEYS,
+  );
+  const llmConfiguration = new PgLlmConfigurationStore(db);
+  const webResearchBinding = new PgWebResearchBindingStore(db);
+  const webResearchLimiter = new PgWebResearchRateLimiter(db);
+  const webResearchProvider = new DeepSeekWebResearchProvider({
+    bindings: webResearchBinding,
+    configuration: llmConfiguration,
+    credentials: providerCredentials,
+    policy: providerPolicy,
+  });
+
   interface RootAssembly {
     sandbox: SandboxPort;
     skills: SkillRuntime;
@@ -274,6 +293,11 @@ async function main(): Promise<void> {
         store,
         blobs: blobStore,
         now: () => new Date(),
+        webResearch: {
+          provider: webResearchProvider,
+          limiter: webResearchLimiter,
+          resolvePreference: async () => webResearchPreferenceForSession(sessionId),
+        },
         access: env.BROWSER_CDP_ENDPOINT
           ? new TrustedCdpBrowserAccess({
               endpoint: env.BROWSER_CDP_ENDPOINT,
@@ -345,6 +369,11 @@ async function main(): Promise<void> {
               store: childStore,
               blobs: blobStore,
               now: () => new Date(),
+              webResearch: {
+                provider: webResearchProvider,
+                limiter: webResearchLimiter,
+                resolvePreference: async () => webResearchPreferenceForSession(parentSessionId),
+              },
               access: env.BROWSER_CDP_ENDPOINT
                 ? new TrustedCdpBrowserAccess({
                     endpoint: env.BROWSER_CDP_ENDPOINT,
@@ -371,6 +400,7 @@ async function main(): Promise<void> {
                 ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
                   disabledTools: [],
                 }),
+                webResearchPreference: await webResearchPreferenceForSession(parentSessionId),
                 ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
               };
             },
@@ -413,12 +443,17 @@ async function main(): Promise<void> {
     return assembly;
   };
 
-  const providerPolicy = new ProviderEndpointPolicy(env.LLM_PROVIDER_DESTINATIONS);
-  const providerCredentials = infrastructureCredentials(
-    env.LLM_CREDENTIAL_KEY_ID,
-    env.LLM_CREDENTIAL_KEYS,
-  );
-  const llmConfiguration = new PgLlmConfigurationStore(db);
+  const webResearchPreferenceForSession = async (
+    sessionId: string,
+  ): Promise<WebResearchProviderPreference> => {
+    const owner = await metas.get(sessionId);
+    if (!owner || owner.closedAt) throw new Error('Web research preference owner unavailable');
+    const [accountDefault, events] = await Promise.all([
+      browserUsers.getWebResearchPreference(owner.tenantId, owner.userId),
+      store.load(sessionId),
+    ]);
+    return resolveWebResearchSessionPreference(accountDefault, events).effective;
+  };
   const llmOperations = new PgLlmProviderOperations(db);
   const llmRouting = new TenantLlmRouting(
     llmConfiguration,
@@ -490,6 +525,7 @@ async function main(): Promise<void> {
             ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
               disabledTools: [],
             }),
+            webResearchPreference: await webResearchPreferenceForSession(sessionId),
             ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
           };
         },

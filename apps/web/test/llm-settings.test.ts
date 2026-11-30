@@ -46,6 +46,7 @@ beforeEach(() => {
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => computed(element));
   client = new AcpClient();
   vi.spyOn(client, 'getLlmProviders').mockResolvedValue(structuredClone(state));
+  vi.spyOn(client, 'getWebResearchBinding').mockResolvedValue(null);
   vi.spyOn(client, 'saveLlmProviders').mockImplementation(async (_version, settings) => ({
     ...state,
     version: 1,

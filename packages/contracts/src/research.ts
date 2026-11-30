@@ -27,6 +27,8 @@ const sourceReceiptSchema = z.object({
   artifactUri: z.string().max(500).optional(),
   capturedAt: z.iso.datetime().optional(),
   evidenceSeq: z.number().int().positive().optional(),
+  evidenceClass: z.enum(['provider-page', 'browser-page']).optional(),
+  provider: z.enum(['browser', 'deepseek-api']).optional(),
   url: sourceUrlSchema.or(z.literal('')).default(''),
   quote: z.string().trim().max(600).default(''),
 });

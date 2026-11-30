@@ -64,6 +64,7 @@ export const browserBlockSchema = z.object({
     .optional(),
 });
 // Structural counts describe extraction limits, never document completeness or page values.
+export type BrowserBlock = z.infer<typeof browserBlockSchema>;
 export const browserExtractionSchema = z.object({
   status: z.enum(['empty', 'heading-only', 'text-captured']),
   visibleFrames: z.number().int().min(0).max(100),
@@ -184,6 +185,10 @@ const webSearch = z.object({
   operation: z.literal('web_search'),
   query: z.string().trim().min(1).max(200),
 });
+const webFetch = z.object({
+  operation: z.literal('web_fetch'),
+  url: browserUrlSchema,
+});
 const readPage = z.object({
   operation: z.literal('read_page'),
   filter: z.enum(['interactive', 'all']).default('interactive'),
@@ -257,6 +262,7 @@ export const browserArgumentsSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('export_markdown'), captureId: id }),
   navigate,
   webSearch,
+  webFetch,
   readPage,
   getText,
   read,
@@ -283,6 +289,7 @@ export const browserResultSchema = z.object({
     'export_markdown',
     'navigate',
     'web_search',
+    'web_fetch',
     'read_page',
     'get_page_text',
     'read_observation',
@@ -376,6 +383,14 @@ export const browserErrorSchema = z.object({
     'NOT_EXECUTED',
     'CANCELLED',
     'PRIVACY_DENIED',
+    'PROVIDER_UNAVAILABLE',
+    'RATE_LIMITED',
+    'UNAUTHORIZED',
+    'INSUFFICIENT_BALANCE',
+    'PROVIDER_DENIED',
+    'TASK_BUDGET_EXHAUSTED',
+    'CHILD_PAID_RETRIEVAL_DISABLED',
+    'STALE_ROUTE',
   ]),
   operation: z.string().max(40),
   effect: z.enum(['none', 'applied', 'unknown']),

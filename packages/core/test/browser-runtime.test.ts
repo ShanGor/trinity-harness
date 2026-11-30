@@ -264,11 +264,13 @@ describe('managed browser supervisor', () => {
       await runtime.dispose();
     }
   });
-  it.each(['navigate', 'web_search'] as const)(
+  it.each(['navigate', 'web_search', 'web_fetch'] as const)(
     'requires owner access and matching active durable %s arguments; cancellation revokes dispatch',
     async (operation) => {
       const r = request();
       if (operation === 'web_search') r.args = { operation, query: 'unfamiliar central term' };
+      else if (operation === 'web_fetch')
+        r.args = { operation, url: 'https://example.com/article' };
       const store = new MemorySessionStore();
       const signal = new AbortController().signal;
       expect(await authorizeManagedBrowserCommand(r, store, async () => true, signal)).toBe(false);
