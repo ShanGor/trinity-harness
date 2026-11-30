@@ -256,8 +256,8 @@ export const UsagePanel = memo(function UsagePanel({
     <Popover trigger="click" title={`${scope} usage`} content={content}>
       <button type="button" className="usage-trigger" aria-label={`${scope} usage`}>
         {scope === 'Session' ? 'Session · ' : ''}
-        {totalLabel} · {summary.costs.length ? '≈' : ''}
-        {costs(summary.costs)}
+        {totalLabel} · {totalCostValues.length ? '≈' : ''}
+        {costs(totalCostValues)}
         {partial ? ' (partial)' : ''}
         {active ? ' · In progress' : ''}
       </button>

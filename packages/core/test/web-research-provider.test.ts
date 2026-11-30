@@ -314,21 +314,33 @@ it('bounds the successful response stream and cancels overflow', async () => {
   expect(f.transport).toHaveBeenCalledTimes(1);
 });
 
-it('bounds error responses without exposing their bodies', async () => {
+it.each([
+  [403, 'PROVIDER_DENIED'],
+  [404, 'PAGE_UNAVAILABLE'],
+  [429, 'RATE_LIMITED'],
+  [500, 'PROVIDER_UNAVAILABLE'],
+] as const)('preserves HTTP %i when an error body exceeds the limit', async (status, code) => {
   const f = fixture(
     async () =>
       new Response('small body', {
-        status: 500,
-        headers: { 'content-length': String(DEEPSEEK_WEB_RESEARCH_MAX_ERROR_BYTES + 1) },
+        status,
+        headers: {
+          'content-length': String(DEEPSEEK_WEB_RESEARCH_MAX_ERROR_BYTES + 1),
+          'retry-after': '5',
+        },
       }),
   );
-  await expectProviderError(
-    f.provider.search(
-      { ...(await request(f, 'search')), query: 'bounded error' },
+  const error = await expectProviderError(
+    f.provider.fetch(
+      { ...(await request(f, 'fetch')), url: 'https://example.com/page' },
       new AbortController().signal,
     ),
-    'TRANSPORT_OVERFLOW',
+    code,
   );
+  expect(error.statusCode).toBe(status);
+  expect(error.outcome).toBe('not-billable');
+  if (status === 429) expect(error.retryAfterMs).toBe(5000);
+  expect(JSON.stringify(error)).not.toContain('small body');
   expect(f.transport).toHaveBeenCalledTimes(1);
 });
 
@@ -377,7 +389,7 @@ it('fences a stale configuration revision before opening a credential', async ()
   f.state.version = 13;
   await expectProviderError(
     f.provider.search({ ...req, query: 'stale route' }, new AbortController().signal),
-    'PROVIDER_UNAVAILABLE',
+    'STALE_ROUTE',
   );
   expect(f.credentials.open).not.toHaveBeenCalled();
   expect(f.transport).not.toHaveBeenCalled();
@@ -392,7 +404,7 @@ it('revalidates configuration after credential opening and before dispatch', asy
     .mockImplementationOnce(async () => ({ ...original, activeRevision: 8, version: 13 }));
   await expectProviderError(
     f.provider.search({ ...req, query: 'changed during open' }, new AbortController().signal),
-    'PROVIDER_UNAVAILABLE',
+    'STALE_ROUTE',
   );
   expect(f.credentials.open).toHaveBeenCalledTimes(1);
   expect(f.transport).not.toHaveBeenCalled();
@@ -411,7 +423,7 @@ it('fences credential revocation after opening and before dispatch', async () =>
     }));
   await expectProviderError(
     f.provider.search({ ...req, query: 'revoked during open' }, new AbortController().signal),
-    'PROVIDER_UNAVAILABLE',
+    'STALE_ROUTE',
   );
   expect(f.credentials.open).toHaveBeenCalledTimes(1);
   expect(f.transport).not.toHaveBeenCalled();

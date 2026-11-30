@@ -1453,10 +1453,13 @@ it('shows turn and session costs during usage updates while preserving focus, dr
     '120 tokens',
   );
   expect(container.querySelector('[aria-label="Session usage"]')?.textContent).toContain(
-    'USD 0.000315',
+    'USD 0.000315 + CNY 0.01',
   );
   expect(container.querySelectorAll('[aria-label="Turn usage"]')[1]?.textContent).toContain(
     '120 tokens',
+  );
+  expect(container.querySelectorAll('[aria-label="Turn usage"]')[1]?.textContent).toContain(
+    'USD 0.000315 + CNY 0.01',
   );
   expect(container.querySelector('textarea')).toBe(textarea);
   expect(document.activeElement).toBe(textarea);

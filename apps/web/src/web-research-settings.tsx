@@ -9,7 +9,7 @@ import {
 } from '@trinity-harness/shared';
 
 const descriptions: Record<WebResearchProviderPreference, string> = {
-  auto: 'Public text search and reading prefer the Search API. Images, signed-in pages, interaction, and rendered export use the browser.',
+  auto: 'Public text search and reading prefer DeepSeek and may incur retrieval charges. If a DeepSeek error allows the browser to continue, execution activity shows the reason before trying it. Images, signed-in pages, interaction, and rendered export use the browser.',
   api: 'Search and page fetching use DeepSeek and may incur retrieval charges. Results contain summaries and Markdown, not images or a fully rendered page. Browser-specific operations remain available.',
   browser:
     'Search and reading use the authorized browser. Queries and URLs are not sent to DeepSeek. Rendering, screenshots, and currently capturable images remain available.',
@@ -50,9 +50,10 @@ export function WebResearchPreferenceOptions({
           : descriptions[value]}
       </Typography.Paragraph>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-        Search API mode sends generated queries and requested URLs to DeepSeek. It does not send
-        cookies, browser profiles, original conversation text, or attachments. Browser search sends
-        queries to Google and browser reading visits the destination and its page resources.
+        When Automatic or Search API uses DeepSeek, it sends generated queries and requested URLs.
+        It does not send cookies, browser profiles, original conversation text, or attachments.
+        Browser search sends queries to Google and browser reading visits the destination and its
+        page resources.
       </Typography.Paragraph>
     </>
   );

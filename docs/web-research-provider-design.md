@@ -17,7 +17,7 @@
 4. `auto` 按**操作和配置能力**路由，不增加 query 意图分类器或额外 LLM 调用。路由、effect 和单次请求成本预留在 tool call 提交前确定；需要图片时，模型应显式使用 `navigate` → `screenshot` / `capture_document`，而不是期待 API `web_fetch` 返回原始页面。
 5. DeepSeek Search 首版固定 `need_content: false`，只承担 discovery；模型选择相关结果后再调用 Fetch。搜索摘要不能冒充目标网页正文。
 6. API 结果进入与浏览器同级的不可变 artifact、bounded delivery、exact receipt 和 Sources / View evidence 体系，但使用真实 provider provenance，绝不伪造浏览器字段或 `captureId`。
-7. 请求发出后不做静默跨 provider fallback。`auto` 只允许在首次外部请求前，因配置/能力不匹配选择另一后端；运行错误通过结构化结果呈现。
+7. 只有 Automatic 模式允许在 DeepSeek 发生符合 §7.1 的错误后切换到 Browser。先记录可回放的执行进度，再使用已授权的 Browser。拒绝、限流、取消和过期路由保持原有停止语义。
 8. 浏览器提供当前渲染状态、截图和可捕获媒体，是视觉保真路径，但**不是逐像素、全资源无损备份**。DeepSeek Markdown 则是 provider-extracted text，二者都不能单独证明网页内容真实或完整。
 9. Search/Fetch 费用进入现有任务成本上限和重试预算，不能只增加一个事后展示账本。首版禁止 child 发起付费检索，待 parent-durable admission 可原子覆盖预算后再开放。速度优势和 Auto 推荐文案均需真实对照评估后才能声称。
 
@@ -25,7 +25,7 @@
 
 实现状态：当前源码已覆盖 contracts/事件、DeepSeek adapter 与 endpoint policy、Router/Browser 集成、账户和会话偏好、管理员绑定、持久使用预留与限流、证据 artifacts/citations、结果 provider/cost 展示，以及 server/worker 装配。确定性测试和 migration workflow 记录在 [project progress](project-progress.md) 与 [production checklist](production-checklist.md)。这些检查不替代部署后的真实 provider acceptance；当前无生产部署或真实 API 请求声明。
 
-## 2. 现有 Browser Search/Read 评审
+## 2. 接入前的 Browser Search/Read 评审
 
 ### 2.1 当前链路
 
@@ -206,7 +206,7 @@ interface WebResearchProviderPort {
   → execute 重检当前设置后按 prepared route 执行
 ```
 
-Browser route 的 effect 是 `navigation + browser scope`，API route 是受约束的 `web retrieval read + immutable evidence`。二者都可保持 routine read 的审批策略，但任务计划、日志、策略检查和 UI 不得把 Browser tab 导航伪装成普通 API read。prepare 不读取/持久化明文 credential；配置或偏好变化使 prepared route 失效，而不是执行时偷偷重选。
+Browser route 的 effect 是 `navigation + browser scope`，API route 的实际 effect 是受约束的 `web retrieval read + immutable evidence`。Automatic 首选 API 且已配置 Browser 时，`tool/call` 记录初始 API route，并按可能发生的 Browser navigation 保守分类，以覆盖 fallback 的权限检查。`tool/result` 记录实际 route 和 effect，成功的 API 检索记录为 read，Browser fallback 记录为 navigation。prepare 不读取或持久化明文 credential。偏好、绑定或凭据 revision 改变会使 prepared route 失效，最终 dispatch 授权检查也适用此规则。
 
 ### 5.3 DeepSeek 请求映射
 
@@ -318,6 +318,7 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 - Fallback 使用浏览器原有的 ownership、target、privacy 和 egress checks。prepared effect 按 Browser navigation 保守分类；tool/result 记录实际 Browser route。执行结果显示 DeepSeek error code 与 Browser fallback。DeepSeek attempt 的 usage 独立保留。
 - 不得通过 fallback 绕过 provider 403、Fetch 404/page-unavailable、429（可能是目标域限制）、参数拒绝、取消、stale route、policy/child denial 或 task budget rejection。显式 API 偏好仍返回 DeepSeek 错误。
 - 200 响应解析失败或超过传输大小时，不交付部分数据，attempt 费用记为 `unknown` 并保留 reservation；`auto` 可在可见记录该 outcome 后继续 Browser。不能因为 response 无效就把成功传输当作免费。
+- 非成功响应的 body 仍有大小上限。已知 HTTP 状态优先于读取 body 时的错误，保留状态对应的计费、重试和 fallback 决策。特别是 403、Fetch 404 和 429，即使 body 超限也不会触发 Browser fallback。最终授权检查发现绑定或凭据失效时返回 `STALE_ROUTE`，不发出 API 请求，也不切换到 Browser。
 
 ### 7.2 错误映射
 
@@ -362,7 +363,7 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 
 按当前文档，rate snapshot 为每次有结果的成功 Search 或 Fetch `CNY 0.005`。Search 空结果和 Fetch 无正文为零计费单位；失败按文档不计费。若连接结果不确定，账目应标 `unknown`，不能假装免费，也不能重复结算。
 
-固定 `config/models.yaml` 可扩展独立的 `webRetrieval` rate section，server/worker 共用同一版本；历史请求永不按新价格重算。不同币种继续分列。Turn/session cost panel 增加“Web retrieval”，按 attempt ID 合并状态，单独显示 settled、reserved、unknown 与 released 金额，并把已结算费用和 active/unknown reservation estimate 纳入分币种总额。
+固定 `config/models.yaml` 可扩展独立的 `webRetrieval` rate section，server/worker 共用同一版本；历史请求永不按新价格重算。不同币种继续分列。Turn/session cost panel 增加“Web retrieval”，按 attempt ID 合并状态，单独显示 settled、reserved、unknown 与 released 金额。Turn footer、session header 和展开面板使用相同的分币种估算，包含已结算费用和 active/unknown reservation estimate。
 
 **费用必须进入执行预算，而不只是展示：**
 
@@ -470,13 +471,13 @@ Search result card 用短 snippet；模型可获得有界长 summary。Saved obs
 
 - Zod：128 Unicode code-point query、非法 URL、credentials、超长/畸形响应、空结果、未知字段和 provider over-return。
 - Router：三种偏好、Account/Session 合成、无 provider、参数能力不匹配、pre-dispatch 选择、post-dispatch 禁止静默 fallback。
-- Prepare/effect：API read 与 Browser navigation 在 tool call 前分类并持久化，route/config 改变会失效，policy/plan 不看到错误 effect。
+- Prepare/effect：持久化初始 route 和覆盖可能 fallback 的保守 effect，结果记录实际 route/effect。配置失效（包括打开凭据期间的变更）停止 dispatch 和 fallback。
 - 凭据/配置：tenant isolation、revision/CAS、撤销、数据库错误 fail closed、key 不进入事件/日志/guest，稳定 rate-limit group 跨 key rotation。
 - Evidence：provider provenance、hash、分页、Unicode range、当前 turn 引用、所有 discovery citation 被拒绝、跨会话/删除 suppression。
 - Browser 兼容：旧 artifact/result/replay 不变，API 结果没有 browser-only fields，不能生成 `captureId`。
 - Retry/usage/budget：408/429/5xx 上限与 backoff、仅 Automatic 可见 fallback 及排除项、非法/超大响应的 unknown billing、取消、torn-tail replay、attempt 去重、空结果/失败/unknown 账目、pre-dispatch 持久化释放、`dispatching` crash、retrieval summary replay、final answer 保留及 child paid-denial。
 - Rate windows：shared QPS 行为不变；时间索引与 opportunistic 120 秒清理限制过期 per-second rows。
-- Limits：响应流、artifact、overview/focused read 的独立上限；storage failure 不回退为全文进事件。
+- Limits：响应流、artifact、overview/focused read 的独立上限。错误 body 超限仍保留 403、Fetch 404、429 等已知 HTTP 状态。storage failure 不回退为全文进事件。
 - Preference：旧 client 不清空设置、mid-turn change fence、child/scheduled 继承、stable system/tools、clock 精确回放。
 - UI：账户设置、不可用原因、实际 provider、discovery/page-read 标签、费用 unknown/partial 和 media limitation 展示。
 

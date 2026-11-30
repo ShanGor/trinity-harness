@@ -1,6 +1,6 @@
 # Token usage and estimated cost
 
-Every model request records a `model/usage` event in the session log. Paid Web Research attempts record append-only `web/usage` stages in the same session log. The turn footer and session header open the same accounting panel: uncached input, cache reads, cache writes, output, reasoning within output, input cache-hit percentage, estimated model cost, Web Research cost by attempt, and a combined per-currency estimate. Active and uncertain retrieval reservations are included as estimates and labeled; they are not presented as settled charges.
+Every model request records a `model/usage` event in the session log. Paid Web Research attempts record append-only `web/usage` stages in the same session log. The turn footer and session header display the same combined estimate by currency as their expanded accounting panels. The panels show token details, estimated model cost, and Web Research cost by attempt. The combined estimate includes active and uncertain retrieval reservations, which the panels label separately from settled charges.
 
 Session totals sum model request consumption across turns, including reported compaction and subagent calls, and retrieval usage across DeepSeek Search/Fetch attempts. They measure cumulative consumption, not the size of the current context. A model change keeps previous requests attributed to their original model. Rate changes never reprice previous requests. Request/attempt IDs prevent duplicate counts during replay/reconnection, while prompt IDs attach usage to the originating turn.
 

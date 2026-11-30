@@ -185,6 +185,26 @@ function memoryBlobs(): BlobStore {
 }
 
 describe('Automatic Web Research fallback', () => {
+  it.each(['PROVIDER_DENIED', 'PAGE_UNAVAILABLE', 'RATE_LIMITED', 'STALE_ROUTE'] as const)(
+    'stops without Browser fallback on %s',
+    async (code) => {
+      const f = setup('auto');
+      vi.mocked(f.provider.fetch).mockRejectedValue(new WebResearchProviderError(code, code));
+      const args = { operation: 'web_fetch', url: 'https://93.184.216.34/page' } as const;
+      const preparation = await f.tool.prepare!(args, f.ctx);
+      const result = await f.tool.execute(args, { ...f.ctx, preparation });
+
+      expect(f.provider.fetch).toHaveBeenCalledOnce();
+      expect(f.runtime.execute).not.toHaveBeenCalled();
+      expect(f.progress).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ isError: true, value: { code } });
+      expect(result.value).not.toHaveProperty('providerFallback');
+      expect(f.taskBudget.recordWebRetrieval).toHaveBeenLastCalledWith(
+        expect.objectContaining({ stage: 'settled', outcome: 'not-billable' }),
+      );
+    },
+  );
+
   it('shows the provider failure, uses Browser, and retains an unknown charge', async () => {
     const f = setup('auto');
     const args = { operation: 'web_search', query: 'public research' } as const;

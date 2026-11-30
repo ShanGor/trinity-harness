@@ -143,6 +143,7 @@ export const webResearchProviderErrorCodes = [
   'PROVIDER_DENIED',
   'PAGE_UNAVAILABLE',
   'RATE_LIMITED',
+  'STALE_ROUTE',
   'PROVIDER_UNAVAILABLE',
   'INVALID_OUTPUT',
   'TRANSPORT_OVERFLOW',

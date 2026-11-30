@@ -120,8 +120,11 @@ function providerError(
   return new WebResearchProviderError(code, message, options);
 }
 
-function unavailable(): WebResearchProviderError {
-  return providerError('PROVIDER_UNAVAILABLE', 'Web research provider is unavailable');
+function staleRoute(): WebResearchProviderError {
+  return providerError(
+    'STALE_ROUTE',
+    'Web retrieval configuration changed after preparation. No API request was sent.',
+  );
 }
 
 function mapProviderError(
@@ -136,18 +139,6 @@ function mapProviderError(
       outcome: dispatched ? 'unknown' : 'not-billable',
     });
   const chain = causeChain(error);
-  if (chain.some((item) => item instanceof DownloadError))
-    return providerError(
-      'TRANSPORT_OVERFLOW',
-      'Web research response exceeded the transport limit',
-      {
-        outcome: 'unknown',
-      },
-    );
-  if (chain.some((item) => item instanceof InvalidProviderOutput))
-    return providerError('INVALID_OUTPUT', 'Web research provider returned invalid output', {
-      outcome: 'unknown',
-    });
   const configurationError = chain.find(
     (item): item is LlmConfigurationError => item instanceof LlmConfigurationError,
   );
@@ -214,6 +205,19 @@ function mapProviderError(
       options,
     );
   }
+  // The SDK preserves the HTTP status when the bounded error handler throws.
+  if (chain.some((item) => item instanceof DownloadError))
+    return providerError(
+      'TRANSPORT_OVERFLOW',
+      'Web research response exceeded the transport limit',
+      {
+        outcome: 'unknown',
+      },
+    );
+  if (chain.some((item) => item instanceof InvalidProviderOutput))
+    return providerError('INVALID_OUTPUT', 'Web research provider returned invalid output', {
+      outcome: 'unknown',
+    });
   return providerError('PROVIDER_UNAVAILABLE', 'Web research transport is unavailable', {
     ...(typeof statusCode === 'number' ? { statusCode } : {}),
     retryable: true,
@@ -426,7 +430,7 @@ export class DeepSeekWebResearchProvider implements WebResearchProviderPort {
     if (request.route.operation !== operation)
       throw providerError('INVALID_ARGUMENTS', 'Web research route does not match the operation');
     const current = await this.current(request.context, signal);
-    if (!current || !sameRoute(request.route, operation, current)) throw unavailable();
+    if (!current || !sameRoute(request.route, operation, current)) throw staleRoute();
     return current;
   }
 
@@ -446,7 +450,7 @@ export class DeepSeekWebResearchProvider implements WebResearchProviderPort {
         initial.connectionId,
         initial.credentialVersionId,
       );
-      if (!sealed) throw unavailable();
+      if (!sealed) throw staleRoute();
       const credential = await this.deps.credentials.open(
         request.context.tenantId,
         initial.connectionId,
@@ -455,7 +459,7 @@ export class DeepSeekWebResearchProvider implements WebResearchProviderPort {
       );
       // Re-read authoritative binding, publication and revocation after opening the secret.
       const current = await this.authorized(request, operation, signal);
-      if (!sameCurrent(initial, current)) throw unavailable();
+      if (!sameCurrent(initial, current)) throw staleRoute();
       signal.throwIfAborted();
       dispatched = true;
       const result = await postJsonToApi<ProviderResponse<T>>({
