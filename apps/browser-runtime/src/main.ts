@@ -240,7 +240,20 @@ async function main(): Promise<void> {
                     : {}),
                 },
               );
-        connection = new ZendriverMcpConnection(process, browserGuest ? 100_000 : 30_000);
+        connection = new ZendriverMcpConnection(
+          process,
+          browserGuest ? 100_000 : 30_000,
+          (diagnostic) => {
+            console.error(
+              JSON.stringify({
+                event: 'browser.mcp_transport_diagnostic',
+                at: new Date().toISOString(),
+                sessionId: request.sessionId,
+                ...diagnostic,
+              }),
+            );
+          },
+        );
         const opener = new ZendriverBrowserDriver(
           connection,
           request.sessionId,

@@ -131,7 +131,7 @@ Keep security guarantees separate from engine choice. `zendriver` does not imply
 
 Recheck the binding, document and target fingerprint immediately before actions; reobserve afterward. A successful driver response does not prove semantic task completion. Reconnection, navigation, changed viewport or document, failed action and uncertain effects invalidate action targets. Retain existing sensitive-control and coordinate freshness checks.
 
-Enforce bounds while reading MCP frames/SSE, before JSON parsing or base64 decoding. Limit diagnostics separately, validate image dimensions and bytes, and preserve existing per-capture/per-response limits. Set no cumulative per-turn text/image allowance. Saved reads must work when the live runtime is unavailable.
+Enforce bounds while reading MCP frames/SSE, before JSON parsing or base64 decoding. Limit diagnostics separately, validate image dimensions and bytes, and preserve existing per-capture/per-response limits. A complete oversized frame fails only its pending browser call: discard through its newline under a separate hard frame ceiling, then keep the MCP process available for fresh observation. Oversized unsolicited frames are discarded under the same bounds. If a frame exceeds that hard ceiling or the process ends before its newline, terminate the owned process because framing cannot be recovered safely. Over-budget notifications are discarded while preserving the pending response. Emit only the operation name, frame/diagnostic category, observed byte count, limit and recovery outcome; never log frame contents or arguments. Set no cumulative per-turn text/image allowance. Saved reads must work when the live runtime is unavailable.
 
 ## 7. Browser configuration and deployment
 

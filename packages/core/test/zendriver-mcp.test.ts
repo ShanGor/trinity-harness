@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BROWSER_LIMITS, type LongRunningProcess } from '@trinity-harness/contracts';
-import { ZendriverMcpConnection } from '../src/index.js';
+import { ZendriverMcpConnection, type ZendriverTransportDiagnostic } from '../src/index.js';
 
 class Process implements LongRunningProcess {
   readonly writes: Array<Record<string, unknown>> = [];
@@ -84,13 +84,100 @@ describe('bounded Zendriver MCP transport', () => {
     await connection.dispose();
     expect(process.kills).toBe(1);
   });
-  it('rejects oversize frames before parsing and kills the process', async () => {
+  it('drains an oversized response frame and keeps the connection usable', async () => {
+    const diagnostics: ZendriverTransportDiagnostic[] = [];
     const process = new Process((message, p) => {
-      if (message.id) p.push(Buffer.alloc(BROWSER_LIMITS.transport + 1, 120));
+      if (!message.id) return;
+      if (message.method === 'initialize') p.respond(message.id, initialize);
+      else if ((message.params as { name: string }).name === 'browser_goto') {
+        const line = Buffer.from(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: message.id,
+            result: {
+              content: [{ type: 'text', text: 'x'.repeat(BROWSER_LIMITS.transport + 200_000) }],
+            },
+          })}\n`,
+        );
+        p.push(line.subarray(0, 200_000));
+        p.push(line.subarray(200_000, 400_000));
+        p.push(line.subarray(400_000));
+      } else {
+        p.respond(message.id, { content: [], structuredContent: { available: true } });
+      }
     });
-    const connection = new ZendriverMcpConnection(process);
+    const connection = new ZendriverMcpConnection(process, 30_000, (diagnostic) => {
+      diagnostics.push(diagnostic);
+    });
+    await connection.initialize();
+    await expect(connection.call('browser_goto', {})).rejects.toMatchObject({
+      code: 'TRANSPORT_OVERFLOW',
+    });
+    expect(process.kills).toBe(0);
+    expect(diagnostics).toMatchObject([
+      {
+        kind: 'frame_overflow',
+        operation: 'browser_goto',
+        limitBytes: BROWSER_LIMITS.transport,
+        recovered: true,
+      },
+    ]);
+    expect(await connection.call('browser_status', {})).toMatchObject({
+      structuredContent: { available: true },
+    });
+    expect(process.kills).toBe(0);
+    await connection.dispose();
+    expect(process.kills).toBe(1);
+  });
+  it('closes the process when an oversized frame never reaches a line boundary', async () => {
+    const diagnostics: ZendriverTransportDiagnostic[] = [];
+    const process = new Process((message, p) => {
+      if (message.id) p.push(Buffer.alloc(BROWSER_LIMITS.image * 2, 120));
+    });
+    const connection = new ZendriverMcpConnection(process, 30_000, (diagnostic) => {
+      diagnostics.push(diagnostic);
+    });
     await expect(connection.initialize()).rejects.toMatchObject({ code: 'TRANSPORT_OVERFLOW' });
     expect(process.kills).toBe(1);
+    expect(diagnostics).toMatchObject([
+      { kind: 'frame_hard_limit', operation: 'initialize', recovered: false },
+    ]);
+    await connection.dispose();
+  });
+  it('drops diagnostic floods without failing the pending tool call', async () => {
+    const diagnostics: ZendriverTransportDiagnostic[] = [];
+    const process = new Process((message, p) => {
+      if (message.method === 'initialize') p.respond(message.id, initialize);
+      else {
+        for (let index = 0; index < 32; index++)
+          p.push(
+            Buffer.from(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'notifications/message',
+                params: { level: 'debug', data: `diagnostic-${index}-${'x'.repeat(100)}` },
+              })}\n`,
+            ),
+          );
+        p.respond(message.id, { content: [], structuredContent: { available: true } });
+      }
+    });
+    const connection = new ZendriverMcpConnection(process, 30_000, (diagnostic) => {
+      diagnostics.push(diagnostic);
+    });
+    await connection.initialize();
+    expect(await connection.call('browser_status', {})).toMatchObject({
+      structuredContent: { available: true },
+    });
+    expect(diagnostics).toMatchObject([
+      {
+        kind: 'diagnostic_budget_exceeded',
+        operation: 'browser_status',
+        limitBytes: BROWSER_LIMITS.diagnostic,
+        recovered: true,
+      },
+    ]);
+    expect(process.kills).toBe(0);
     await connection.dispose();
   });
   it('rejects malformed NDJSON and all pending work on premature exit', async () => {

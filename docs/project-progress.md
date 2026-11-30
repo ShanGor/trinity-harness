@@ -1222,3 +1222,19 @@ its subscription has no configured per-token monetary rate.
   owner's authenticated runtime state request now passes authorization and reports
   no active browser (expected before its next live call). Other services and guest
   images were retained. A fresh live web search has not been executed.
+
+### Zendriver MCP overflow recovery (2026-11-30)
+
+- Oversized MCP responses now fail only the active browser call when their newline
+  boundary can be drained within the hard frame ceiling; the connection remains
+  available for fresh observation. An incomplete or over-ceiling frame still
+  terminates the owned process. Diagnostic notification floods no longer fail the
+  pending browser operation.
+- Browser Runtime logs safe overflow category, operation, observed bytes, limit,
+  and recovery outcome. MCP payloads, arguments and page data are not logged.
+- The existing explicit rendered-document capture remains the large-document path:
+  bounded chunks, privacy screening, immutable artifact and opaque capture ID.
+  No implicit page archive or raw filesystem path was added.
+- Zendriver MCP tests: 10 passed. Workspace typecheck, lint and formatting checks
+  passed. The change is in source only; deployed Browser Runtime and guest images
+  were not restarted or rebuilt.

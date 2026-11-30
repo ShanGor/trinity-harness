@@ -33,6 +33,23 @@ export interface ZendriverClient {
   ): Promise<ZendriverToolResult>;
 }
 
+export interface ZendriverTransportDiagnostic {
+  kind:
+    | 'frame_overflow'
+    | 'unsolicited_frame_overflow'
+    | 'diagnostic_budget_exceeded'
+    | 'frame_hard_limit'
+    | 'frame_boundary_lost';
+  operation: string;
+  observedBytes: number;
+  limitBytes: number;
+  recovered: boolean;
+}
+
+// Covers the existing base64 image response allowance plus JSON framing. Oversized
+// non-image results are drained only up to this hard ceiling before disposal.
+const MAX_DISCARD_FRAME_BYTES = Math.ceil((BROWSER_LIMITS.image * 4) / 3) + 4096;
+
 /**
  * Stops a single agent operation from issuing any more browser calls. An
  * already dispatched call is deliberately left alone: cancelling it would
@@ -68,11 +85,18 @@ export class ZendriverMcpConnection implements ZendriverClient {
   private nextId = 1;
   private failed = false;
   private buffer = Buffer.alloc(0);
+  private discardingFrame = false;
+  private discardedFrameBytes = 0;
+  private discardedOperation = 'unknown';
+  private discardedKind: ZendriverTransportDiagnostic['kind'] = 'frame_overflow';
+  private discardedLimitBytes = BROWSER_LIMITS.transport;
   private readonly reader: Promise<void>;
   private pending?: {
     id: number;
+    operation: string;
     limit: number;
     diagnostics: number;
+    diagnosticReported: boolean;
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
   };
@@ -80,6 +104,7 @@ export class ZendriverMcpConnection implements ZendriverClient {
   constructor(
     private readonly process: LongRunningProcess,
     private readonly requestTimeoutMs = 30_000,
+    private readonly onDiagnostic?: (diagnostic: ZendriverTransportDiagnostic) => void,
   ) {
     if (
       !Number.isInteger(requestTimeoutMs) ||
@@ -106,12 +131,16 @@ export class ZendriverMcpConnection implements ZendriverClient {
   private send(value: unknown): void {
     this.process.write(Buffer.from(`${JSON.stringify(value)}\n`, 'utf8'));
   }
+  private reportDiagnostic(diagnostic: ZendriverTransportDiagnostic): void {
+    this.onDiagnostic?.(diagnostic);
+  }
   private async request(
     method: string,
     params: unknown,
     signal?: AbortSignal,
     limit: number = BROWSER_LIMITS.transport,
     timeoutMs: number = this.requestTimeoutMs,
+    operation = method,
   ): Promise<unknown> {
     signal?.throwIfAborted();
     if (this.failed || this.pending) throw new BrowserDriverError('DRIVER_FAILED');
@@ -140,8 +169,10 @@ export class ZendriverMcpConnection implements ZendriverClient {
       };
       this.pending = {
         id,
+        operation,
         limit,
         diagnostics: 0,
+        diagnosticReported: false,
         resolve: (value) => {
           cleanup();
           this.pending = undefined;
@@ -201,6 +232,7 @@ export class ZendriverMcpConnection implements ZendriverClient {
         ['browser_goto', 'browser_wait_for_load'].includes(name)
           ? Math.min(this.requestTimeoutMs, 30_000)
           : this.requestTimeoutMs,
+        name,
       ),
     );
     if (result.isError) throw new BrowserDriverError('DRIVER_FAILED');
@@ -213,11 +245,74 @@ export class ZendriverMcpConnection implements ZendriverClient {
         const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
         const newline = bytes.indexOf(10, offset);
         const end = newline < 0 ? bytes.length : newline;
+        const segmentLength = end - offset;
+        if (this.discardingFrame) {
+          this.discardedFrameBytes += segmentLength;
+          if (this.discardedFrameBytes > MAX_DISCARD_FRAME_BYTES) {
+            this.reportDiagnostic({
+              kind: 'frame_hard_limit',
+              operation: this.discardedOperation,
+              observedBytes: this.discardedFrameBytes,
+              limitBytes: MAX_DISCARD_FRAME_BYTES,
+              recovered: false,
+            });
+            this.fail();
+            return;
+          }
+          offset = newline < 0 ? bytes.length : newline + 1;
+          if (newline >= 0) {
+            this.reportDiagnostic({
+              kind: this.discardedKind,
+              operation: this.discardedOperation,
+              observedBytes: this.discardedFrameBytes,
+              limitBytes: this.discardedLimitBytes,
+              recovered: true,
+            });
+            this.discardingFrame = false;
+            this.discardedFrameBytes = 0;
+            this.discardedOperation = 'unknown';
+            this.discardedKind = 'frame_overflow';
+            this.discardedLimitBytes = BROWSER_LIMITS.transport;
+          }
+          continue;
+        }
+        const frameBytes = this.buffer.length + segmentLength;
         const limit = this.pending?.limit ?? BROWSER_LIMITS.diagnostic;
-        if (this.buffer.length + end - offset > limit) {
-          this.pending?.reject(new BrowserDriverError('TRANSPORT_OVERFLOW'));
-          this.fail();
-          return;
+        if (frameBytes > limit) {
+          const pending = this.pending;
+          const operation = pending?.operation ?? 'unsolicited';
+          const kind = pending ? 'frame_overflow' : 'unsolicited_frame_overflow';
+          pending?.reject(new BrowserDriverError('TRANSPORT_OVERFLOW'));
+          this.buffer = Buffer.alloc(0);
+          if (frameBytes > MAX_DISCARD_FRAME_BYTES) {
+            this.reportDiagnostic({
+              kind: 'frame_hard_limit',
+              operation,
+              observedBytes: frameBytes,
+              limitBytes: MAX_DISCARD_FRAME_BYTES,
+              recovered: false,
+            });
+            this.fail();
+            return;
+          }
+          if (newline >= 0) {
+            this.reportDiagnostic({
+              kind,
+              operation,
+              observedBytes: frameBytes,
+              limitBytes: limit,
+              recovered: true,
+            });
+            offset = newline + 1;
+          } else {
+            this.discardingFrame = true;
+            this.discardedFrameBytes = frameBytes;
+            this.discardedOperation = operation;
+            this.discardedKind = kind;
+            this.discardedLimitBytes = limit;
+            offset = bytes.length;
+          }
+          continue;
         }
         this.buffer = Buffer.concat([this.buffer, bytes.subarray(offset, end)]);
         offset = end + 1;
@@ -226,7 +321,7 @@ export class ZendriverMcpConnection implements ZendriverClient {
         const message = wire.parse(
           JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(this.buffer)),
         );
-        const length = this.buffer.length;
+        const frameLength = this.buffer.length;
         this.buffer = Buffer.alloc(0);
         if (message.id === this.pending?.id && !message.method) {
           if ('error' in message) this.pending?.reject(new BrowserDriverError('DRIVER_FAILED'));
@@ -244,13 +339,32 @@ export class ZendriverMcpConnection implements ZendriverClient {
           );
         } else {
           if (this.pending) {
-            this.pending.diagnostics += length;
-            if (this.pending.diagnostics > BROWSER_LIMITS.diagnostic)
-              throw new BrowserDriverError('TRANSPORT_OVERFLOW');
+            this.pending.diagnostics += frameLength;
+            if (
+              this.pending.diagnostics > BROWSER_LIMITS.diagnostic &&
+              !this.pending.diagnosticReported
+            ) {
+              this.pending.diagnosticReported = true;
+              this.reportDiagnostic({
+                kind: 'diagnostic_budget_exceeded',
+                operation: this.pending.operation,
+                observedBytes: this.pending.diagnostics,
+                limitBytes: BROWSER_LIMITS.diagnostic,
+                recovered: true,
+              });
+            }
           }
         }
       }
     }
+    if (this.discardingFrame)
+      this.reportDiagnostic({
+        kind: 'frame_boundary_lost',
+        operation: this.discardedOperation,
+        observedBytes: this.discardedFrameBytes,
+        limitBytes: MAX_DISCARD_FRAME_BYTES,
+        recovered: false,
+      });
     this.fail();
   }
   async dispose(): Promise<void> {
