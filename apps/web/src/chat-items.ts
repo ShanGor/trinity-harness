@@ -243,7 +243,7 @@ export function mergeToolUpdate(
   const existing = item.tools.find((tool) => tool.toolCallId === update.toolCallId);
   const tool: ToolCallView = {
     toolCallId: update.toolCallId,
-    title: existing?.title || update.title || update.toolCallId,
+    title: update.title || existing?.title || update.toolCallId,
     status: update.status,
     content: update.content ?? existing?.content,
     startedAt:

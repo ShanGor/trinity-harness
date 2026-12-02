@@ -40,6 +40,15 @@ API routing, direct and runtime Browser fallback, fallback accounting and retrie
 replay/display. Seven focused test files passed (243 tests); workspace typecheck, lint and
 changed-file formatting passed. No live provider call or deployment was made.
 
+Follow-up on 2026-12-01: A local admin turn recorded eight DeepSeek searches and five
+fetches in 14 seconds of combined tool time. Two Browser navigations took 35 seconds,
+including a 31-second failure. The turn took 3 minutes 48 seconds across 21 model requests.
+The browser tool now guides quick research toward focused discovery, early source reads and
+refinement for material gaps. DeepSeek and Browser results share the existing discovery
+guidance. ACP progress and history label the prepared and actual route. The local trace is
+a baseline for this change. Matched real-model latency and source-quality comparisons are
+still pending.
+
 ### Admin personal-session isolation — 2026-11-29
 
 Removed the legacy tenant-wide Admin exception from PostgreSQL session listings,

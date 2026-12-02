@@ -3,11 +3,14 @@ import {
   browserResultSchema,
   turnGuidanceEventSchema,
   type SessionEvent,
+  type WebResearchApiRoute,
 } from '@trinity-harness/contracts';
 import { progressGuidance } from '../src/loop/progress-guidance.js';
 import { toModelMessages } from '../src/index.js';
 import { browserDiscovery } from '../src/tools/browser-discovery.js';
 import { personalModelMessages } from '../src/loop/to-model-messages.js';
+import { deliverWebResearch } from '../src/tools/web-research-delivery.js';
+import { normalizeSearchObservation } from '../src/tools/web-research-normalize.js';
 
 const meta = () => ({ eventId: crypto.randomUUID(), at: '2026-01-01T00:00:00.000Z' });
 const user = (): SessionEvent => ({
@@ -512,7 +515,51 @@ it('detects search variations with no new destinations without equating discover
   expect(progressGuidance(next, next.length, 1, Infinity)).toBeNull();
 });
 
-it('shares discovery across operation paths and providers, without counting saved reads', () => {
+it('shares discovery across Browser and DeepSeek, without treating saved reads as new searches', () => {
+  const route: WebResearchApiRoute = {
+    kind: 'deepseek-api',
+    operation: 'search',
+    preference: 'api',
+    reason: 'preference-api',
+    connectionId: crypto.randomUUID(),
+    credentialVersionId: crypto.randomUUID(),
+    rateLimitGroup: 'test',
+    providerConfigRevision: 'deepseek:1:1',
+    rate: { version: 'test', currency: 'CNY', perSuccessfulRequest: '0.005' },
+  };
+  const api = (id: string, saved = false): SessionEvent[] => {
+    const args = saved
+      ? ({ operation: 'read_observation', observationId: id } as const)
+      : ({ operation: 'web_search', query: id } as const);
+    const observation = normalizeSearchObservation(
+      {
+        results: [
+          {
+            url: `https://source.invalid/reference#${id}`,
+            title: 'Reference',
+            snippet: id,
+            summary: '',
+            siteName: null,
+            date: null,
+            rerankScore: null,
+            authority: null,
+          },
+        ],
+        providerSourceHash: 'a'.repeat(64),
+      },
+      { sessionId: 's', observationId: id, retrievedAt: meta().at, route },
+    );
+    return [
+      { ...meta(), type: 'tool/call', callId: id, name: 'browser', args },
+      {
+        ...meta(),
+        type: 'tool/result',
+        callId: id,
+        isError: false,
+        value: deliverWebResearch(observation, args, id, 16_000),
+      },
+    ];
+  };
   const search = (
     id: string,
     operation: string,
@@ -538,14 +585,16 @@ it('shares discovery across operation paths and providers, without counting save
       'https://html.duckduckgo.com/html/?q=two',
       'https://duckduckgo.com/l/?uddg=https%3A%2F%2Fsource.invalid%2Freference%23section',
     ),
-    ...search('three', 'navigate', 'https://www.bing.com/search?q=three'),
-    ...search('four', 'navigate', 'https://html.duckduckgo.com/html/?q=four'),
+    ...api('three'),
+    ...api('saved-api', true),
+    ...api('four'),
   ];
   const warning = progressGuidance(events, 1, 5, Infinity);
   expect(warning).toContain('last four search observations');
   expect(warning).toContain('Partial captures');
   expect(warning).not.toContain('source.invalid');
   expect(progressGuidance(structuredClone(events), 1, 5, Infinity)).toBe(warning);
+  expect(progressGuidance(events.slice(0, -2), 1, 5, Infinity)).toBeNull();
   const saved = [user(), ...search('first', 'navigate', 'https://www.google.com/search?q=first')];
   for (const id of ['saved1', 'saved2', 'saved3'])
     saved.push(...search(id, 'read_observation', `https://www.google.com/search?q=${id}`));

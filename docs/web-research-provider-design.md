@@ -162,6 +162,13 @@ web_search → Browser Google observation
   → 需要时 screenshot / capture_document
 ```
 
+### 4.4 日常问答的检索节奏
+
+- 快速事实问答或新闻简报从一个聚焦查询开始。第二个查询应覆盖不同主题、检验不同解释，或定位一手来源。有可读候选时，先用 `web_fetch` 阅读，再决定是否改写关键词。
+- 后续查询要对应一个可能改变答案的重要证据缺口。优先核对争议或未证实的说法。如果现有资料已经足够回答，就给出有来源的结论，并说明重要的不确定性。简单问答的查询数量是指导，深度调研可以继续跟进具体问题。
+- 公开文章正文优先走当前路由的 `web_fetch`。读不到时优先找相关替代来源。任务需要渲染、视觉、登录态或交互时再用 Browser 专有操作。Automatic 的既有 fallback 规则仍适用，显式 API 模式和拒绝边界仍按 §7 执行。
+- DeepSeek 和 Browser 的近期发现共用回放指导。最近四次搜索有至少三次没有提供新目的地址时，提示先读已有候选，再判断缺口。保存内容的读取不计入新发现。目的地址的重合仅反映已交付链接，不能判断语义相关性、文章是否已读或调研是否完成。
+
 ## 5. 工具与 Provider 合约
 
 ### 5.1 保持统一模型入口
@@ -383,7 +390,7 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 - 旧 credential 的 401/健康结果只能影响其对应 configuration revision，不能把已轮换的新配置标为不可用。
 - 429 可能来自账号或 Fetch 目标域名，退避和诊断要区分可知范围，不记录目标 URL。
 - 固定窗口行按时间索引，并在 limiter acquisition 时删除超过 120 秒的全局旧窗口；无后台清理器，活跃 rate groups 保留约两分钟窗口，静默 group 的过期行会在下一次全局 acquisition 清除。
-- 首版不自动批量抓取搜索结果。模型显式选择少量页面，避免 Search 后无界 Fetch 放大费用和上下文。
+- 模型显式选择少量页面。多个独立页面可以在同一个模型步骤提出各自的 Fetch 调用，减少模型往返。当前 Loop 仍逐个执行这些 browser 工具调用，同一步骤的后续调用仍受浏览器失败和每步调用限制。提供者并行执行需要独立验证预算预留、取消、限流、回放和 Automatic fallback。
 - 所有等待、请求、响应解析、artifact 写入共享 `AbortSignal` 与 deadline。
 
 ### 9.3 缓存
@@ -415,7 +422,7 @@ DeepSeek Fetch 返回的 content 是不可信输入：
 
 ### 10.3 执行历史与来源展示
 
-每次调用显示实际后端，而不是只显示用户偏好；自动 fallback 同时显示 DeepSeek error code 和 Browser 后端：
+ACP 工具进行中标题取自已提交的准备路由，完成标题使用记录的实际路由。Automatic fallback 发出带 DeepSeek 错误代码的进度，并在完成时显示 Browser。旧记录缺少路由字段时，成功的 API 结果可用已存的 provenance 恢复标题。API 进度不唤起 Browser 活动卡。展示包括：
 
 - `DeepSeek Search API` / `DeepSeek Fetch API`
 - `Browser · Google Search` / `Browser · Rendered page`
@@ -493,7 +500,7 @@ Search result card 用短 snippet；模型可获得有界长 summary。Saved obs
 6. API 可用但 Browser 未配置，以及反向配置；
 7. 需要“快速发现 + Browser 高保真”的混合任务。
 
-指标包括 end-to-end latency、首结果时延、模型 step 数、Search/Fetch 次数与费用、token/context、重复调用、答案完整性、claim support、引用失败、图片覆盖和用户可见限制。截图成功、HTTP 200、artifact 创建或 citation 匹配都不能单独证明任务语义完成。
+对同一组快速新闻、单一事实核对和深度调研 prompt 比较修改前后。分别记录模型等待、API 检索、Browser 启动/导航和失败耗时，按人工抽检比较出处和结论。指标包括 end-to-end latency、首结果时延、模型 step 数、Search/Fetch 次数与费用、token/context、重复调用、答案完整性、claim support、引用失败、图片覆盖和用户可见限制。截图成功、HTTP 200、artifact 创建或 citation 匹配都不能单独证明任务语义完成。
 
 ## 14. 非目标与后续候选
 

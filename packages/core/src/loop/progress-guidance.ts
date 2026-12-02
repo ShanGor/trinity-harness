@@ -4,6 +4,7 @@ import {
   browserErrorSchema,
   researchResultSchema,
   turnGuidanceEventSchema,
+  webResearchResultSchema,
   type SessionEvent,
 } from '@trinity-harness/contracts';
 import { browserCommand } from '../tools/research.js';
@@ -113,6 +114,11 @@ export function progressGuidance(
   const seenBrowserBlocks = new Set<string>();
   const discoveredLinks = new Set<string>();
   const recentDiscovery: boolean[] = [];
+  const recordDiscovery = (keys: readonly string[]): void => {
+    recentDiscovery.push(keys.some((key) => !discoveredLinks.has(key)));
+    if (recentDiscovery.length > 4) recentDiscovery.shift();
+    for (const key of keys) discoveredLinks.add(key);
+  };
   const unavailableTargets = new Set<string>();
   const repeatedUnavailableTargets = new Set<string>();
   let headingOnlySelection = false;
@@ -140,6 +146,22 @@ export function progressGuidance(
     }
     if (call?.name === 'browser') {
       const args = call.args as { operation?: unknown; url?: unknown } | null;
+      const api = webResearchResultSchema.safeParse(event.value);
+      if (!event.isError && api.success) {
+        const result = api.data;
+        if (
+          !result.saved &&
+          result.callId === event.callId &&
+          result.operation === 'web_search' &&
+          result.operation === args?.operation &&
+          result.discovery
+        ) {
+          recordDiscovery(result.discovery.destinationKeys);
+        }
+        // API reads neither test the browser channel nor read a rendered page.
+        continue;
+      }
+      if (event.webResearchRoute?.kind === 'deepseek-api') continue;
       const parsed = browserResultSchema.safeParse(event.value);
       const documentCapture = browserDocumentResultSchema.safeParse(event.value);
       if (
@@ -199,11 +221,9 @@ export function progressGuidance(
               const url = new URL(link.url);
               if (url.origin === new URL(parsed.data.url).origin) return [];
               url.hash = '';
-              return [fingerprint(url.href)];
+              return [createHash('sha256').update(url.href).digest('hex')];
             });
-          recentDiscovery.push(links.some((link) => !discoveredLinks.has(link)));
-          if (recentDiscovery.length > 4) recentDiscovery.shift();
-          for (const link of links) discoveredLinks.add(link);
+          recordDiscovery(links);
         }
         if (!saved && !parsed.data.saved) {
           failures = 0;
@@ -321,7 +341,7 @@ export function progressGuidance(
     );
   if (recentDiscovery.length === 4 && recentDiscovery.filter((novel) => !novel).length >= 3)
     advice.push(
-      'At least three of the last four search observations delivered no new destination URLs beyond earlier search results. Equivalent browser operations share this discovery history. Partial captures and link limits can omit destinations; this does not prove the question is answered or the snippets are complete. Identify the unresolved user requirement and a plausible new source before another query variation; read relevant discovered sources or provide supported findings with explicit uncertainty when further discovery is unlikely to change the answer. Do not infer a fact from missing search results. This is strategy advice, not a tool limit or stop rule.',
+      'At least three of the last four search observations delivered no new destination URLs beyond earlier search results. DeepSeek Search and Browser discovery share this history. Partial captures and link limits can omit destinations; this does not prove the question is answered or the snippets are complete. Read relevant discovered sources with web_fetch before another query variation. Search again for a specific unresolved question that could change the answer, or give supported findings with explicit uncertainty. Do not infer a fact from missing search results. This is strategy advice, not a tool limit or stop rule.',
     );
   if (researchAvailable && citationFailures >= 2)
     advice.push(

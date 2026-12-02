@@ -10,7 +10,14 @@ export function voiceStatusKind(item: ChatItem): VoiceStatusKind {
   const active = item.tools.filter(
     (tool) => tool.status === 'pending' || tool.status === 'in_progress',
   );
-  if (active.some((tool) => /^\s*browser\s*(?:\(|$)/u.test(tool.title))) return 'research';
+  if (
+    active.some((tool) =>
+      /^(?:\s*browser\s*(?:\(|$)|Browser · |DeepSeek (?:Search|Fetch) API|(?:Read|Search) saved observation$)/u.test(
+        tool.title,
+      ),
+    )
+  )
+    return 'research';
   if (active.some((tool) => ACTIVE_SUBTASK_TOOL.test(tool.title))) return 'subtask';
   return 'working';
 }

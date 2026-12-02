@@ -110,9 +110,11 @@ export function deliverWebResearch(
   if (!saved && args.operation === 'web_search') {
     result.discovery = {
       kind: 'search',
-      destinationKeys: (result.links ?? []).map((link) =>
-        createHash('sha256').update(link.url).digest('hex'),
-      ),
+      destinationKeys: (result.links ?? []).map((link) => {
+        const url = new URL(link.url);
+        url.hash = '';
+        return createHash('sha256').update(url.href).digest('hex');
+      }),
       complete: !result.linksTruncated && !result.captureTruncated && !result.providerOverReturned,
     };
   }

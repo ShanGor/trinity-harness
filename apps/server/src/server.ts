@@ -23,7 +23,12 @@ import {
   steeringInputSchema,
 } from '@trinity-harness/contracts';
 import { workspaceDocumentRequestSchema, workspaceDocumentSchema } from '@trinity-harness/shared';
-import { toolPreferencesSchema, historyPreferencesSchema } from '@trinity-harness/contracts';
+import {
+  toolPreferencesSchema,
+  historyPreferencesSchema,
+  webResearchResultSchema,
+  type WebResearchRoute,
+} from '@trinity-harness/contracts';
 import {
   AttachmentService,
   matchesCommandPrefix,
@@ -264,6 +269,42 @@ function preview(value: unknown, max = 2000): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function retrievalTitle(
+  kind: WebResearchRoute['kind'],
+  operation: WebResearchRoute['operation'],
+): string {
+  if (kind === 'deepseek-api')
+    return operation === 'search' ? 'DeepSeek Search API' : 'DeepSeek Fetch API';
+  return operation === 'search' ? 'Browser · Google Search' : 'Browser · Read page';
+}
+
+function toolCallTitle(name: string, args: unknown, route?: WebResearchRoute): string {
+  if (route) return retrievalTitle(route.kind, route.operation);
+  if (name === 'browser' && args && typeof args === 'object' && 'operation' in args) {
+    switch (args.operation) {
+      case 'navigate':
+        return 'Browser · Open page';
+      case 'capture_document':
+        return 'Browser · Capture document';
+      case 'read_observation':
+        return 'Read saved observation';
+      case 'search_observation':
+        return 'Search saved observation';
+    }
+  }
+  return `${name}(${preview(args, 120)})`;
+}
+
+function toolResultTitle(event: Extract<SessionEvent, { type: 'tool/result' }>): string {
+  const route = event.webResearchRoute;
+  if (route) return retrievalTitle(route.kind, route.operation);
+  if (event.isError) return '';
+  // Older events can carry provider provenance only in the delivered result.
+  const result = webResearchResultSchema.safeParse(event.value);
+  if (!result.success || result.data.saved || result.data.callId !== event.callId) return '';
+  return retrievalTitle(result.data.provenance.kind, result.data.provenance.operation);
+}
+
 function blocksToText(content: readonly { kind: string; text?: string; uri?: string }[]): string {
   return content
     .map((b) =>
@@ -432,7 +473,7 @@ export function toServerEvent(sessionId: string, event: LoopEvent): ServerEvent 
         update: {
           kind: 'tool_call',
           toolCallId: event.call.id,
-          title: `${event.call.name}(${preview(event.call.args, 120)})`,
+          title: toolCallTitle(event.call.name, event.call.args),
           status: 'in_progress',
         },
       };
@@ -553,7 +594,7 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
         update: {
           kind: 'tool_call',
           toolCallId: event.callId,
-          title: `${event.name}(${preview(event.args, 120)})`,
+          title: toolCallTitle(event.name, event.args, event.webResearchRoute),
           status: 'in_progress',
         },
       };
@@ -564,7 +605,7 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
         update: {
           kind: 'tool_call',
           toolCallId: event.callId,
-          title: '',
+          title: toolResultTitle(event),
           status: event.isError ? 'failed' : 'completed',
           content: preview(event.value),
         },

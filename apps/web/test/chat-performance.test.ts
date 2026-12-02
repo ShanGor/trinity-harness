@@ -622,6 +622,31 @@ describe('chat typing and streaming performance', () => {
     expect(sessionStorage.getItem('trinity.pendingCreation:user')).toBeNull();
   });
 
+  it('shows DeepSeek progress and updates the history title if the call falls back to Browser', async () => {
+    await click(container.querySelector('.history-item'));
+    const update = { kind: 'tool_call', toolCallId: 'search-1' } as const;
+    await emit({
+      type: 'session/update',
+      sessionId: 's0',
+      update: { ...update, title: 'DeepSeek Search API', status: 'in_progress' },
+    });
+    expect(container.querySelector('[aria-label="Current tool activity"]')?.textContent).toContain(
+      'DeepSeek Search API',
+    );
+    expect(container.querySelector('[aria-label="Browser activity"]')).toBeNull();
+    await emit({
+      type: 'session/update',
+      sessionId: 's0',
+      update: { ...update, title: 'Browser · Google Search', status: 'completed' },
+    });
+    expect(container.querySelector('.turn-activity')?.textContent).toContain(
+      'Browser · Google Search',
+    );
+    expect(container.querySelector('.turn-activity')?.textContent).not.toContain(
+      'DeepSeek Search API',
+    );
+  });
+
   it('shows Browser activity and opens the viewer without replacing the composer or draft', async () => {
     await click(container.querySelector('.history-item'));
     const textarea = container.querySelector('textarea')!;
@@ -632,7 +657,7 @@ describe('chat typing and streaming performance', () => {
       update: {
         kind: 'tool_call',
         toolCallId: 'browser-1',
-        title: 'browser({"operation":"navigate"})',
+        title: 'Browser · Open page',
         status: 'in_progress',
       },
     });

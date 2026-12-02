@@ -2362,7 +2362,7 @@ function AssistantContent({
   const browserSessionId = useContext(BrowserSessionContext);
   const controls = useContext(MessageControlContext);
   const { message } = AntdApp.useApp();
-  const browserTools = item.tools.filter((tool) => /^browser\(/.test(tool.title));
+  const browserTools = item.tools.filter((tool) => /^(?:Browser · |browser\()/.test(tool.title));
 
   // Voice output (docs/design.md §10): stream the reply through the TTS
   // proxy and play token-decoded PCM chunks as they arrive.
