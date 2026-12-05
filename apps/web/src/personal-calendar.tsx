@@ -1076,6 +1076,24 @@ export function PersonalCalendar({
                 onChange={(e) => setDefaultReminderDraft(e.target.value)}
               />
             </label>
+            <label>
+              Default agent message channel
+              <Select
+                aria-label="Default agent message channel"
+                value={preferences.privateMessageChannel ?? 'automatic'}
+                options={[
+                  { value: 'automatic', label: 'Use the only enabled channel' },
+                  { value: 'telegram', label: 'Telegram' },
+                  { value: 'wechat', label: 'WeChat' },
+                ]}
+                onChange={(value: 'automatic' | 'telegram' | 'wechat') =>
+                  setPreferences({
+                    ...preferences,
+                    privateMessageChannel: value === 'automatic' ? null : value,
+                  })
+                }
+              />
+            </label>
             <Checkbox
               checked={!!preferences.quietHours}
               onChange={(e) =>

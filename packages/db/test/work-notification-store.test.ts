@@ -8,6 +8,7 @@ import {
   createPool,
   personalCalendarPreferences,
   personalWorkUpdates,
+  privateMessageOutbox,
   PgSessionStore,
   PgWorkNotificationStore,
   PgWorkClarificationStore,
@@ -70,6 +71,74 @@ describe.skipIf(!url)('PostgreSQL Work notification delivery', () => {
     await f.tick();
     expect(f.deliver).toHaveBeenCalledExactlyOnceWith('completed', signal);
     expect(await f.state()).toMatchObject({ state: 'accepted', receipt: '27', attempts: 1 });
+  });
+
+  it.each([
+    ['accepted', false],
+    ['unknown', false],
+    ['failed', true],
+  ] as const)('waits for an immediate send and handles its %s result', async (result, notify) => {
+    const f = await fixture();
+    const destination = randomUUID();
+    const id = randomUUID();
+    // Build a second Work completion with a tool call preceding its terminal event.
+    const promptId = randomUUID();
+    const noticeId = randomUUID();
+    await new PgSessionStore(db).append(f.sessionId, [
+      {
+        type: 'message/user',
+        eventId: promptId,
+        at: now.toISOString(),
+        surfaceOp: 'append',
+        content: [{ kind: 'text', text: 'Send the report.' }],
+      },
+      {
+        type: 'tool/call',
+        eventId: randomUUID(),
+        at: now.toISOString(),
+        callId: 'send',
+        name: 'send_message',
+        privateMessageDestination: destination,
+        args: { text: 'Report ready' },
+      },
+      { type: 'turn/end', eventId: noticeId, at: now.toISOString(), reason: 'completed', promptId },
+    ]);
+    await db.insert(privateMessageOutbox).values({
+      id,
+      sessionId: f.sessionId,
+      promptId,
+      callId: 'send',
+      tenantId: f.tenantId,
+      userId: f.userId,
+      destination,
+      policy: 'workspace-write',
+      state: 'queued',
+      text: 'Report ready',
+      createdAt: now.toISOString(),
+      nextAt: now.toISOString(),
+    });
+    const worker = new PgWorkNotificationStore(db);
+    const tick = (at: Date) =>
+      worker.tick(
+        { ...f.target, agentMessageDestination: destination },
+        { send: f.deliver },
+        at,
+        signal,
+      );
+    await Promise.all([tick(now), tick(now)]);
+    expect(f.deliver).not.toHaveBeenCalled();
+    await db
+      .update(privateMessageOutbox)
+      .set({ state: result })
+      .where(eq(privateMessageOutbox.id, id));
+    const later = new Date(+now + 31_000);
+    await Promise.all([tick(later), tick(later)]);
+    expect(f.deliver).toHaveBeenCalledTimes(notify ? 1 : 0);
+    const [delivery] = await db
+      .select()
+      .from(workNotificationDeliveries)
+      .where(eq(workNotificationDeliveries.noticeId, noticeId));
+    expect(delivery?.state).toBe(notify ? 'accepted' : 'cancelled');
   });
 
   it('admits one reply for the current owner and resumes from the durable queue after restart', async () => {

@@ -32,13 +32,19 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
   return defineTool({
     name: 'send_message',
     description:
-      'Queue a short plain-text message to the owner’s opted-in private Telegram or WeChat chat. Use only on the owner’s request. The owner reviews the exact text before it is queued. Set sendAt to the agreed UTC time only for an explicitly requested follow-up within 23 hours. Use deferApproval only when the owner requests approval later. Deferred messages await an authenticated decision in Work. Queued does not mean delivered.',
+      'Queue a short message to the owner’s configured private destination. Use only on the owner’s request. The owner reviews the exact text before it is queued. Set sendAt to the agreed UTC time only for an explicitly requested follow-up within 23 hours. Use deferApproval only when the owner requests approval later. Deferred messages await an authenticated decision in Work. Queued does not mean delivered.',
     parameters: sendMessageParametersSchema,
     effect,
-    prepare: async (message, ctx) => {
+    prepare: async (_message, ctx) => {
       const source = sourceOf(ctx);
-      const destination = source ? await outbox.destination(source, message.channel) : undefined;
-      return destination ? { effect, privateMessageDestination: destination } : { effect };
+      const destination = source ? await outbox.destination(source) : undefined;
+      return destination
+        ? {
+            effect,
+            privateMessageDestination: destination.destination,
+            privateMessageChannel: destination.channel,
+          }
+        : { effect };
     },
     concurrency: 'exclusive',
     assess: async (message, ctx) => {
@@ -51,13 +57,14 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
       if (!ctx.preparation?.privateMessageDestination) {
         return {
           decision: 'unavailable',
-          summary: 'The owner has no active private destination on this channel.',
+          summary:
+            'Choose a default private message channel in Calendar preferences, or enable agent messages on one private channel.',
         };
       }
       return {
         decision: 'ask',
         deferredApproval: message.deferApproval,
-        summary: `Send this text to your private ${message.channel} chat${message.sendAt ? ` at ${message.sendAt}` : ''}:\n\n${message.text}`,
+        summary: `Send this text to your private ${ctx.preparation.privateMessageChannel} chat${message.sendAt ? ` at ${message.sendAt}` : ''}:\n\n${message.text}`,
       };
     },
     execute: async (message, ctx): Promise<ToolResult> => {

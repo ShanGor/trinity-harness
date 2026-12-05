@@ -1,5 +1,6 @@
 import { randomUUID, randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { defaultCalendarPreferences } from '@trinity-harness/contracts';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   createDb,
@@ -8,6 +9,7 @@ import {
   PgSessionStore,
   privateMessageOutbox,
   personalWorkUpdates,
+  personalCalendarPreferences,
   sessions,
   users,
 } from '../src/index.js';
@@ -30,9 +32,9 @@ describe.skipIf(!url)('Private message outbox', () => {
       promptId: eventId(),
       callId: 'send-1',
     };
-    const target = { ...scope, destination: randomBytes(32).toString('hex'), enrolledAt: at };
+    const target = { ...scope, destination: randomUUID(), enrolledAt: at };
     const sendAt = new Date(now.getTime() + 60_000).toISOString();
-    const message = { channel: 'telegram' as const, text: 'The report is ready.', sendAt };
+    const message = { text: 'The report is ready.', sendAt };
     await db.insert(users).values({
       id: scope.userId,
       tenantId: scope.tenantId,
@@ -49,7 +51,7 @@ describe.skipIf(!url)('Private message outbox', () => {
       workspaceUri: '/workspace',
       policy: 'workspace-write',
     });
-    await outbox.advertise(target, message.channel, now);
+    await outbox.advertise(target, 'telegram', now);
     const store = new PgSessionStore(db);
     const approvalId = eventId();
     await store.append(
@@ -108,6 +110,24 @@ describe.skipIf(!url)('Private message outbox', () => {
       .update(users)
       .set({ toolPreferences: { disabledTools: [] } })
       .where(eq(users.id, scope.userId));
+    const other = { ...target, destination: randomBytes(32).toString('hex') };
+    expect(await outbox.destination(scope)).toEqual({
+      destination: target.destination,
+      channel: 'telegram',
+    });
+    await outbox.advertise(other, 'wechat', now);
+    expect(await outbox.destination(scope)).toBeUndefined();
+    await db.insert(personalCalendarPreferences).values({
+      tenantId: scope.tenantId,
+      userId: scope.userId,
+      revision: 1,
+      preferences: { ...defaultCalendarPreferences, privateMessageChannel: 'wechat' },
+    });
+    expect(await outbox.enqueue(scope, message)).toBeNull();
+    await db
+      .update(personalCalendarPreferences)
+      .set({ preferences: { ...defaultCalendarPreferences, privateMessageChannel: 'telegram' } })
+      .where(eq(personalCalendarPreferences.userId, scope.userId));
     const queued = await outbox.enqueue(scope, message);
     expect(queued).toMatchObject({ state: 'queued' });
     expect(await outbox.enqueue(scope, message)).toEqual(queued);
@@ -141,7 +161,6 @@ describe.skipIf(!url)('Private message outbox', () => {
     };
     const target = { ...scope, destination: randomBytes(32).toString('hex'), enrolledAt: at };
     const message = {
-      channel: 'wechat' as const,
       text: 'The report is ready.',
       deferApproval: true as const,
     };

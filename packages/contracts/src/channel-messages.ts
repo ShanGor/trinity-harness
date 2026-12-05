@@ -5,7 +5,6 @@ export type PrivateChannel = z.infer<typeof privateChannelSchema>;
 
 export const sendMessageParametersSchema = z
   .object({
-    channel: privateChannelSchema,
     sendAt: z.iso.datetime().optional(),
     deferApproval: z.literal(true).optional(),
     text: z
@@ -33,7 +32,9 @@ export interface PrivateMessageSource {
 }
 
 export interface PrivateMessageOutbox {
-  destination(source: PrivateMessageSource, channel: PrivateChannel): Promise<string | undefined>;
+  destination(
+    source: PrivateMessageSource,
+  ): Promise<{ destination: string; channel: PrivateChannel } | undefined>;
   enqueue(
     source: PrivateMessageSource,
     message: SendMessageParameters,

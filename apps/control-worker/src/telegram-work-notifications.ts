@@ -125,6 +125,7 @@ export function telegramWorkChannel(
         text: string,
         signal: AbortSignal,
         replyTo?: number,
+        markdown = false,
       ): Promise<WorkNotificationResult> => {
         try {
           const response = await request(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -134,7 +135,7 @@ export function telegramWorkChannel(
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chat_id: chatId,
-              ...(replyTo !== undefined ? formatTelegramReply(text) : { text }),
+              ...(markdown ? formatTelegramReply(text) : { text }),
               ...(replyTo !== undefined
                 ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }
                 : {}),
@@ -166,11 +167,13 @@ export function telegramWorkChannel(
         }
       };
       if (managed?.chat?.chatId === chatId) {
-        replyToChat = (text, messageId, signal) => sendText(text, signal, messageId);
+        replyToChat = (text, messageId, signal) => sendText(text, signal, messageId, true);
       }
       return {
         target,
-        agentMessages: allowAgentMessages ? { channel: 'telegram', send: sendText } : undefined,
+        agentMessages: allowAgentMessages
+          ? { channel: 'telegram', send: (text, signal) => sendText(text, signal, undefined, true) }
+          : undefined,
         sender: {
           async send(
             kind: WorkNotificationKind,

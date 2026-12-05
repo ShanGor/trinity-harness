@@ -154,10 +154,8 @@ export const removedMessageEventSchema = z.object({
 export const toolCallEventSchema = z.object({
   ...baseFields,
   type: z.literal('tool/call'),
-  privateMessageDestination: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  // Operator bindings use a digest. Managed Telegram opt-ins use a rotating UUID.
+  privateMessageDestination: z.union([z.string().regex(/^[a-f0-9]{64}$/), z.uuid()]).optional(),
   effect: toolEffectSchema.optional(),
   /** Secret-free prepared route; replay must never infer it from current settings. */
   webResearchRoute: webResearchRouteSchema.optional(),

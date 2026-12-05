@@ -90,7 +90,17 @@ export async function reconcileTelegramIntegrations(
             if (!destination) return;
             const { target, sender, agentMessages } = destination;
             if (current.preferences.notifications)
-              await deps.notifications.tick(target, sender, at, signal);
+              await deps.notifications.tick(
+                {
+                  ...target,
+                  ...(current.agentMessageId
+                    ? { agentMessageDestination: current.agentMessageId }
+                    : {}),
+                },
+                sender,
+                at,
+                signal,
+              );
             if (agentMessages && current.agentMessageId) {
               const messageTarget = { ...target, destination: current.agentMessageId };
               await deps.outbox.advertise(messageTarget, 'telegram', at);

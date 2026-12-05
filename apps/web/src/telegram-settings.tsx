@@ -372,7 +372,7 @@ export function TelegramSettings({
             />
             <Preference
               label="Agent messages"
-              description="Let the agent request your approval to send a private Telegram message."
+              description="Allow approved private messages. Choose the default channel in Calendar preferences."
               checked={settings.preferences.allowAgentMessages}
               disabled={busy}
               onChange={(allowAgentMessages) =>

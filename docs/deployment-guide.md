@@ -529,8 +529,11 @@ accepted clarification notice.
 Apply migration 0038 before deploying matching server, agent worker and control
 worker code. Set `allowAgentMessages: true` on an owner’s opted-in private
 Telegram or WeChat target. In personal Work, the owner can request that the
-agent send up to 1,000 characters of plain text to that channel. Trinity shows
-the exact text in the standard approval flow. Approval queues the message for
+agent send up to 1,000 characters. Set **Default agent message channel** in
+Calendar preferences for accounts with multiple opted-in destinations. With
+one enabled destination, automatic selection is sufficient. The approval
+shows the selected channel and exact source text. Telegram renders supported
+Markdown as message entities. WeChat sends text. Approval queues the message for
 the control worker. Queued means the intent was saved. Provider acceptance
 and device delivery are separate outcomes. An owner can approve a scheduled
 follow-up message by specifying a UTC send time within 23 hours. Quiet hours can delay dispatch
@@ -542,6 +545,14 @@ message as a pending approval and finish the current turn. Return to the
 original Work to decide it. The decision must arrive within 24 hours and
 before any approved scheduled send time. The worker still checks the
 destination, current policy and quiet hours at dispatch.
+
+An immediate approved send for the same Work turn and destination takes
+precedence over the automatic completion notice. If the channel confirms
+failure, the completion notice may still be sent. An uncertain send suppresses
+the notice to avoid a duplicate. Clarifications, failures, and separately
+scheduled follow-ups keep their own delivery. Deploy compatible event and Calendar preference readers before enabling this
+flow. Older readers reject the managed destination reference and the new
+preference.
 
 ## Schedule a one-time Work continuation
 

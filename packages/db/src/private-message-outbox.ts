@@ -3,6 +3,7 @@ import {
   calendarPreferencesSchema,
   defaultCalendarPreferences,
   sendMessageParametersSchema,
+  privateChannelSchema,
   isPrivateMessageTimeAllowed,
   parsePermissionPolicy,
   toolPreferencesSchema,
@@ -98,30 +99,41 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
   private async target(
     db: QueryDb,
     scope: OwnerScope,
-    channel: PrivateChannel,
-  ): Promise<string | undefined> {
+  ): ReturnType<PrivateMessageOutbox['destination']> {
+    const [configuration] = await db
+      .select({ prefs: personalCalendarPreferences.preferences })
+      .from(personalCalendarPreferences)
+      .where(
+        and(
+          eq(personalCalendarPreferences.tenantId, scope.tenantId),
+          eq(personalCalendarPreferences.userId, scope.userId),
+        ),
+      );
+    const channel = calendarPreferencesSchema.parse(
+      configuration?.prefs ?? defaultCalendarPreferences,
+    ).privateMessageChannel;
     const live = await db
-      .select({ destination: bindings.destination })
+      .select({ destination: bindings.destination, channel: bindings.channel })
       .from(bindings)
       .where(
         and(
           eq(bindings.tenantId, scope.tenantId),
           eq(bindings.userId, scope.userId),
-          eq(bindings.channel, channel),
+          channel ? eq(bindings.channel, channel) : undefined,
           gte(bindings.expiresAt, new Date().toISOString()),
         ),
       )
       .limit(2);
-    return live.length === 1 ? live[0]?.destination : undefined;
+    const selected = live.length === 1 ? live[0] : undefined;
+    return selected
+      ? { ...selected, channel: privateChannelSchema.parse(selected.channel) }
+      : undefined;
   }
 
-  async destination(
-    scope: PrivateMessageSource,
-    channel: PrivateChannel,
-  ): Promise<string | undefined> {
+  async destination(scope: PrivateMessageSource): ReturnType<PrivateMessageOutbox['destination']> {
     const [owner] = await ownedWork(this.db, scope);
     return currentSendPolicy(owner) && (await this.sourceExists(this.db, scope))
-      ? this.target(this.db, scope, channel)
+      ? this.target(this.db, scope)
       : undefined;
   }
 
@@ -148,9 +160,10 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         .from(messages)
         .where(source);
       if (existing) return existing;
-      const destination = await this.target(tx, scope, message.channel);
-      if (!destination || !(await this.sourceExists(tx, scope, { ...message, destination })))
-        return null;
+      const target = await this.target(tx, scope);
+      if (!target) return null;
+      const { destination, channel } = target;
+      if (!(await this.sourceExists(tx, scope, { ...message, destination }))) return null;
       const at = new Date();
       if (!isPrivateMessageTimeAllowed(message.sendAt, at)) return null;
       if (message.deferApproval) {
@@ -180,7 +193,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         })
         .returning({ deliveryId: messages.id, state: messages.state });
       if (queued && message.deferApproval) {
-        const argsPreview = `Send this text to your private ${message.channel} chat${message.sendAt ? ` at ${message.sendAt}` : ''}:\n\n${message.text}`;
+        const argsPreview = `Send this text to your private ${channel} chat${message.sendAt ? ` at ${message.sendAt}` : ''}:\n\n${message.text}`;
         await tx.insert(approvals).values({
           id,
           sessionId: scope.sessionId,
@@ -237,6 +250,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           eq(sessionEvents.sessionId, scope.sessionId),
           sql`${sessionEvents.seq} > ${prompt.seq}`,
           sql`((${sessionEvents.type} = 'message/removed' and ${sessionEvents.payload}->>'promptId' = ${scope.promptId})
+        or (${!!message} and ${sessionEvents.type} = 'turn/end' and ${sessionEvents.payload}->>'promptId' = ${scope.promptId})
         or (${sessionEvents.type} = 'turn/cancel_requested' and
             (${sessionEvents.payload}->>'throughPromptSeq')::bigint >= ${prompt.seq}))`,
         ),

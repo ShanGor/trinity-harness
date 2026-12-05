@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ModelUsage } from './usage.js';
 import type { TaskBudgetScope } from './task.js';
+import type { PrivateChannel } from './channel-messages.js';
 import type { MemoryFact } from './memory-evolution.js';
 
 import type { PermissionPolicy } from './approval.js';
@@ -28,6 +29,7 @@ export interface ToolResult<V = unknown> {
 export interface ToolPreparation {
   effect: ToolEffect;
   privateMessageDestination?: string;
+  privateMessageChannel?: PrivateChannel;
   /** Secret-free prepared route and its initial budget reservation, committed with tool/call. */
   webResearch?: {
     route?: WebResearchRoute;

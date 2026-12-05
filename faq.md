@@ -55,3 +55,29 @@ Operators can optionally configure `TASK_MAX_TOOL_CALLS` on both server and work
 No. This message reports a dropped conversation live-update SSE connection. The browser reconnects to the API server; after repeated failures it may make one bounded session-settings request to distinguish authentication or access problems. Neither request wakes a VM or starts an agent turn. They use a small amount of network and control-plane capacity, but do not consume Firecracker guest compute. A VM can be woken by the environment control action or when an authorized agent task needs a guest tool; the SSE reconnect itself does neither. See the [SSE reconnect logic](packages/client-acp/src/acp-client.ts), [session settings route](apps/server/src/server.ts) and [runtime implementation](docs/runtime-implementation.md).
 
 The read-only browser preview is a separate case: while the user has opened the browser viewer, it periodically requests a fresh picture. This can use browser/runtime resources for a capture, but preview viewing does not start a browser or wake a VM. See [Browser Activity](apps/web/src/browser-activity.tsx) and [preview behavior](docs/runtime-implementation.md).
+
+## Can other people use my Telegram bot to access Trinity?
+
+People who find your bot’s username can open a Telegram chat and send it a message. Trinity accepts messages only from the private chat you paired. Other senders are ignored and cannot start a Trinity turn, use your tools, or receive replies from your conversation. Keep your bot token and pairing link private. [Telegram bot discoverability](https://core.telegram.org/bots#how-do-bots-work)
+
+Use `/setjoingroups` in @BotFather to prevent people from adding your bot to groups. This setting leaves private messages to the bot available. [BotFather settings](https://core.telegram.org/bots/features#edit-settings)
+
+Telegram offers an owner-only access setting for Managed Bots. Trinity’s current pairing flow uses its own private chat check. [Managed Bot access settings](https://core.telegram.org/bots/api#setmanagedbotaccesssettings) · [Trinity Telegram setup](docs/deployment-guide.md#telegram-account-setup)
+
+## How does Trinity send messages to Telegram or WeChat?
+
+Trinity automatically replies to an incoming Telegram message in the same
+chat. If you enable Work notifications, Trinity also sends status updates
+when a task finishes or needs your attention. In Personal Work, the agent can
+use `send_message` to propose an additional private message. You review the
+destination and text before Trinity queues it.
+
+Enable **Agent messages** for your private destination. If more than one
+channel is enabled, select **Default agent message channel** in Calendar
+preferences. Telegram renders supported Markdown and WeChat receives text.
+
+If Trinity sends an immediate approved message for a completed Work turn, it
+suppresses the generic completion notice to the same destination. It also
+suppresses the notice if the provider may have accepted the message and the
+result is uncertain. A confirmed failure leaves the notice eligible. You can
+still see the task in Updates.

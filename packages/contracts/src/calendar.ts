@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { privateChannelSchema } from './channel-messages.js';
 import type { Identity } from './identity.js';
 import {
   calendarTimingSchema,
@@ -93,6 +94,7 @@ export const calendarPreferencesSchema = z
       .nullable(),
     pushEnabled: z.boolean(),
     taskUpdatesEnabled: z.boolean().optional(),
+    privateMessageChannel: privateChannelSchema.nullable().optional(),
   })
   .strict();
 export type CalendarPreferences = z.infer<typeof calendarPreferencesSchema>;

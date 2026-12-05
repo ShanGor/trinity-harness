@@ -37,6 +37,14 @@ after processing the page. Local coverage exercises peer filtering, duplicate
 callbacks, expiry, account disablement and restart. Live channel acceptance
 is deferred. See the next entry for Telegram inbound and approved messages.
 
+### Channel routing and completion notice deduplication — 2026-12-05
+
+The source implementation resolves the agent message destination through Calendar
+preferences or a single live binding. Automatic completion notices consult the
+matching immediate tool send before delivery. Telegram uses its rich text renderer
+for approved private messages. Roll matching readers and workers before activating
+the new preference. See [approved private messages](deployment-guide.md#approved-private-messages-from-work).
+
 ### Telegram replies and approved private messages — 2026-12-05
 
 Telegram now shares one durable polling cursor per bot and routes verified

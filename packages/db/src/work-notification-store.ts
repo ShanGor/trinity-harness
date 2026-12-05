@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, ne, notExists } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, ne, notExists, sql } from 'drizzle-orm';
 import {
   calendarPreferencesSchema,
   defaultCalendarPreferences,
@@ -10,6 +10,8 @@ import type { Db } from './client.js';
 import {
   personalCalendarPreferences as preferences,
   personalWorkUpdates as notices,
+  privateMessageOutbox as messages,
+  sessionEvents,
   sessions,
   users,
   workNotificationDeliveries as deliveries,
@@ -19,7 +21,13 @@ export class PgWorkNotificationStore {
   constructor(private readonly db: Db) {}
 
   async tick(
-    target: { tenantId: string; userId: string; destination: string; enrolledAt: string },
+    target: {
+      tenantId: string;
+      userId: string;
+      destination: string;
+      enrolledAt: string;
+      agentMessageDestination?: string;
+    },
     sender: WorkNotificationDeliveryPort,
     at: Date,
     signal: AbortSignal,
@@ -121,6 +129,7 @@ export class PgWorkNotificationStore {
       const [notice] = await tx
         .select({
           status: notices.status,
+          sessionId: notices.sessionId,
           timezone: users.historyTimezone,
         })
         .from(notices)
@@ -150,6 +159,60 @@ export class PgWorkNotificationStore {
       if (!notice || !kind.success) {
         await tx.update(deliveries).set({ state: 'cancelled' }).where(key);
         return;
+      }
+      if (kind.data === 'completed') {
+        // A successful Work turn can have one completion notification per destination.
+        // Its immediate approved message takes precedence over the generic notice.
+        const sends = await tx
+          .select({ state: messages.state })
+          .from(messages)
+          .innerJoin(
+            sessionEvents,
+            and(
+              eq(sessionEvents.sessionId, messages.sessionId),
+              eq(sessionEvents.type, 'turn/end'),
+              sql`${sessionEvents.payload}->>'eventId' = ${claim.noticeId}`,
+              sql`${sessionEvents.payload}->>'promptId' = ${messages.promptId}::text`,
+            ),
+          )
+          .where(
+            and(
+              eq(messages.sessionId, notice.sessionId),
+              eq(messages.tenantId, target.tenantId),
+              eq(messages.userId, target.userId),
+              eq(messages.destination, target.agentMessageDestination ?? target.destination),
+              inArray(messages.state, ['accepted', 'unknown', 'queued', 'dispatching']),
+              sql`exists (
+              select 1 from session_events call
+              join session_events prompt on prompt.session_id = call.session_id
+                and prompt.type = 'message/user'
+                and prompt.payload->>'eventId' = ${messages.promptId}::text
+                and prompt.seq < call.seq
+              where call.session_id = ${messages.sessionId}
+                and call.seq < ${sessionEvents.seq}
+                and call.type = 'tool/call'
+                and call.payload->>'callId' = ${messages.callId}
+                and call.payload->>'name' = 'send_message'
+                and call.payload->>'privateMessageDestination' = ${messages.destination}
+                and call.payload->'args'->>'sendAt' is null
+                and call.payload->'args'->>'deferApproval' is null
+            )`,
+            ),
+          );
+        if (sends.some(({ state }) => state === 'accepted' || state === 'unknown')) {
+          await tx.update(deliveries).set({ state: 'cancelled' }).where(key);
+          return;
+        }
+        if (sends.length) {
+          await tx
+            .update(deliveries)
+            .set({
+              state: 'queued',
+              dueAt: new Date(at.getTime() + 30_000).toISOString(),
+            })
+            .where(key);
+          return;
+        }
       }
       const [configuration] = await tx
         .select({ prefs: preferences.preferences })
