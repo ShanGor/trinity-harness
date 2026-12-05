@@ -128,21 +128,23 @@ export function telegramWorkChannel(
         markdown = false,
       ): Promise<WorkNotificationResult> => {
         try {
-          const response = await request(`https://api.telegram.org/bot${token}/sendMessage`, {
+          const response = await request(`https://api.telegram.org/bot${token}/sendRichMessage`, {
             method: 'POST',
             redirect: 'error',
             signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               chat_id: chatId,
-              ...(markdown ? formatTelegramReply(text) : { text }),
+              rich_message: formatTelegramReply(text, markdown),
               ...(replyTo !== undefined
                 ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }
                 : {}),
-              link_preview_options: { is_disabled: true },
             }),
           });
-          const result = resultSchema.safeParse(await readWorkNotificationResponse(response));
+          // Telegram echoes the full rich message, including expanded table cells.
+          const result = resultSchema.safeParse(
+            await readWorkNotificationResponse(response, 524_288),
+          );
           if (!result.success) return { status: 'unknown' };
           if (result.data.ok) {
             return response.ok

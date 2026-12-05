@@ -30,7 +30,7 @@ describe('Telegram Work notifications', () => {
       receipt: '27',
     });
     expect(request).toHaveBeenCalledWith(
-      expect.stringMatching(/^https:\/\/api\.telegram\.org\/bot[^/]+\/sendMessage$/),
+      expect.stringMatching(/^https:\/\/api\.telegram\.org\/bot[^/]+\/sendRichMessage$/),
       expect.objectContaining({
         method: 'POST',
         redirect: 'error',
@@ -39,8 +39,9 @@ describe('Telegram Work notifications', () => {
     );
     expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({
       chat_id: target.chatId,
-      text: 'Your Trinity Work task needs your answer.\nhttps://trinity.test/?updates=1',
-      link_preview_options: { is_disabled: true },
+      rich_message: {
+        html: '<p>Your Trinity Work task needs your answer.<br>https://trinity.test/?updates=1</p>',
+      },
     });
   });
 
@@ -190,7 +191,24 @@ it('admits ordinary messages only from the paired private chat and replies to th
         ],
       }),
     )
-    .mockResolvedValueOnce(Response.json({ ok: true, result: { message_id: 8 } }));
+    .mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        result: {
+          message_id: 8,
+          rich_message: {
+            blocks: [
+              {
+                type: 'table',
+                cells: Array.from({ length: 100 }, () =>
+                  Array.from({ length: 10 }, () => ({ text: 'Cell', align: 'left' })),
+                ),
+              },
+            ],
+          },
+        },
+      }),
+    );
   const admit = vi.fn(async () => {});
   const channel = telegramWorkChannel(env, request, { chat: { chatId: '12345', admit } });
   await channel.poller!.poll('', signal);
@@ -200,11 +218,36 @@ it('admits ordinary messages only from the paired private chat and replies to th
     receivedAt: new Date(1796463251000).toISOString(),
     text: 'Hello Trinity',
   });
-  expect(await channel.replyToChat?.('Hello from Trinity', 7, signal)).toMatchObject({
+  expect(
+    await channel.replyToChat?.('| Name | Value |\n| --- | --- |\n| A | 42 |', 7, signal),
+  ).toMatchObject({
     status: 'accepted',
   });
   expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toMatchObject({
     chat_id: '12345',
-    reply_parameters: { message_id: 7 },
+    reply_parameters: { message_id: 7, allow_sending_without_reply: true },
+    rich_message: {
+      html: '<table bordered><tr><th>Name</th><th>Value</th></tr><tr><td>A</td><td>42</td></tr></table>',
+    },
+  });
+});
+
+it('uses rich formatting for approved agent messages', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ ok: true, result: { message_id: 29 } }));
+  const [delivery] = telegramWorkNotifications(
+    { ...env, TELEGRAM_WORK_TARGETS: JSON.stringify([{ ...target, allowAgentMessages: true }]) },
+    request,
+  );
+
+  expect(await delivery!.agentMessages!.send('**Update**', signal)).toEqual({
+    status: 'accepted',
+    receipt: '29',
+  });
+  expect(request.mock.calls[0]?.[0]).toMatch(/\/sendRichMessage$/);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({
+    chat_id: target.chatId,
+    rich_message: { html: '<p><b>Update</b></p>' },
   });
 });

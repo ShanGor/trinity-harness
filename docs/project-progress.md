@@ -37,6 +37,12 @@ after processing the page. Local coverage exercises peer filtering, duplicate
 callbacks, expiry, account disablement and restart. Live channel acceptance
 is deferred. See the next entry for Telegram inbound and approved messages.
 
+### Telegram Rich Messages — 2026-12-05
+
+The Telegram adapter uses Bot API `sendRichMessage` for chat replies, approved
+`send_message` calls and Work notices. Markdown tables render as native tables.
+Control worker deployment and real-device rendering verification remain open.
+
 ### Channel routing and completion notice deduplication — 2026-12-05
 
 The source implementation resolves the agent message destination through Calendar
