@@ -1,3 +1,6 @@
+import { createTelegramFetch } from '@trinity-harness/core';
+import { reconcileTelegramIntegrations } from './telegram-integrations.js';
+import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
 import { memoryEvolutionEnvShape } from '@trinity-harness/contracts';
 import { reconcileEmbeddings } from '@trinity-harness/memory';
 import {
@@ -13,6 +16,11 @@ import {
   PgSessionMetaStore,
   PgUsageStore,
   PgUserStore,
+  PgWorkNotificationStore,
+  PgPrivateMessageOutbox,
+  PgWorkClarificationStore,
+  PgTelegramIntegrationStore,
+  PgTelegramChatStore,
 } from '@trinity-harness/db';
 import {
   llmInfrastructureEnvShape,
@@ -25,6 +33,10 @@ import Fastify from 'fastify';
 import { z } from 'zod';
 import { createDb, createPool, PgScheduleStore } from '@trinity-harness/db';
 import { runControlWorker } from './runner.js';
+import { workUpdatesLink } from './work-notification-destination.js';
+import { telegramWorkChannel } from './telegram-work-notifications.js';
+import { wechatWorkNotifications } from './wechat-work-notifications.js';
+import { pollWorkClarifications, type WorkReplyPoller } from './work-clarification-runner.js';
 
 async function main(): Promise<void> {
   const env = z
@@ -37,6 +49,27 @@ async function main(): Promise<void> {
       PORT: z.coerce.number().int().positive().default(3020),
     })
     .parse(process.env);
+  const telegramOrigin =
+    process.env.TELEGRAM_INTEGRATIONS_PUBLIC_ORIGIN || process.env.TELEGRAM_WORK_PUBLIC_ORIGIN;
+  if (telegramOrigin) workUpdatesLink(telegramOrigin);
+  const telegramFetch = createTelegramFetch(process.env.TELEGRAM_HTTPS_PROXY);
+  const telegram = telegramWorkChannel(process.env, telegramFetch);
+  const wechat = wechatWorkNotifications(process.env);
+  const destinations = [...telegram.destinations, ...wechat];
+  const pollers: WorkReplyPoller[] = telegram.poller ? [telegram.poller] : [];
+  for (const { target, receiver } of wechat) {
+    if (!receiver) continue;
+    pollers.push({
+      cursorKey: target.destination,
+      async poll(cursor, signal) {
+        const batch = await receiver.poll(cursor, signal);
+        return {
+          cursor: batch.cursor,
+          replies: batch.replies.map((reply) => ({ binding: target, reply })),
+        };
+      },
+    });
+  }
   const pool = createPool(env.DATABASE_URL, {
     connectionTimeoutMillis: 5000,
     query_timeout: 15_000,
@@ -46,6 +79,7 @@ async function main(): Promise<void> {
   let lastSuccess = 0;
   const db = createDb(pool);
   const store = new PgScheduleStore(db);
+  const deferredTools = new PgDeferredToolApprovalStore(db);
   const vectors =
     env.MEMORY_EVOLUTION_ENABLED && env.MEMORY_EMBEDDING_MODEL
       ? new PgEpisodeVectorStore(db)
@@ -73,6 +107,7 @@ async function main(): Promise<void> {
       tick: async (at, signal) => {
         await store.tick(at, signal);
         await calendar.tick(at, signal);
+        await deferredTools.expire(at);
         lastSuccess = Date.now();
       },
     },
@@ -99,16 +134,128 @@ async function main(): Promise<void> {
           () => console.error('[control-worker] memory embedding unavailable'),
         )
       : Promise.resolve();
+  const notifications = new PgWorkNotificationStore(db);
+  const notificationRunning = destinations.length
+    ? runControlWorker(
+        {
+          tick: async (at, signal) => {
+            const active = signal ?? controller.signal;
+            // Dispatch holds PostgreSQL locks during bounded network I/O.
+            // Reserve capacity in the shared pool for calendar and schedule ticks.
+            let failed = false;
+            for (let start = 0; start < destinations.length; start += 3) {
+              active.throwIfAborted();
+              const results = await Promise.allSettled(
+                destinations
+                  .slice(start, start + 3)
+                  .map(({ target, sender }) => notifications.tick(target, sender, at, active)),
+              );
+              failed ||= results.some(({ status }) => status === 'rejected');
+            }
+            if (failed) throw new Error('Work notification reconciliation unavailable');
+          },
+        },
+        controller.signal,
+        () => new Date(),
+        () => console.error('[control-worker] Work notification reconciliation unavailable'),
+      )
+    : Promise.resolve();
+  const outbox = new PgPrivateMessageOutbox(db);
+  const outbound = destinations.flatMap(({ target, agentMessages }) =>
+    agentMessages ? [{ target, agentMessages }] : [],
+  );
+  const messageDelivery = runControlWorker(
+    {
+      tick: async (at, signal) => {
+        await outbox.expire(at);
+        for (const { target, agentMessages } of outbound)
+          await outbox.advertise(target, agentMessages.channel, at);
+        const active = signal ?? controller.signal;
+        let failed = false;
+        for (let start = 0; start < outbound.length; start += 3) {
+          active.throwIfAborted();
+          const results = await Promise.allSettled(
+            outbound
+              .slice(start, start + 3)
+              .map(({ target, agentMessages }) =>
+                outbox.tick(target, agentMessages.send, new Date(), active),
+              ),
+          );
+          failed ||= results.some(({ status }) => status === 'rejected');
+        }
+        if (failed) throw new Error('Private message delivery unavailable');
+      },
+    },
+    controller.signal,
+    () => new Date(),
+    () => console.error('[control-worker] private message outbox unavailable'),
+  );
+  const inbox = new PgWorkClarificationStore(db);
+  const replyPollers = pollers.map((receiver) =>
+    runControlWorker(
+      {
+        tick: async (_at, signal) =>
+          pollWorkClarifications(inbox, receiver, () => new Date(), signal ?? controller.signal),
+      },
+      controller.signal,
+      () => new Date(),
+      () => console.error('[control-worker] Work reply inbox unavailable'),
+    ),
+  );
+  const managedTelegramStore = new PgTelegramIntegrationStore(db);
+  const telegramChat = new PgTelegramChatStore(db);
+  const telegramCredentials = infrastructureCredentials(
+    env.LLM_CREDENTIAL_KEY_ID,
+    env.LLM_CREDENTIAL_KEYS,
+  );
+  const reservedTelegramOwners = new Set(
+    telegram.destinations.map(({ target }) => `${target.tenantId}/${target.userId}`),
+  );
+  const telegramIntegrations =
+    env.LLM_CREDENTIAL_KEY_ID && env.LLM_CREDENTIAL_KEYS
+      ? runControlWorker(
+          {
+            tick: (at, signal) =>
+              reconcileTelegramIntegrations(
+                {
+                  store: managedTelegramStore,
+                  chat: telegramChat,
+                  credentials: telegramCredentials,
+                  notifications,
+                  outbox,
+                  inbox,
+                  origin: telegramOrigin,
+                  request: telegramFetch,
+                  reservedBot: process.env.TELEGRAM_WORK_BOT_TOKEN?.split(':')[0],
+                  reservedOwners: reservedTelegramOwners,
+                },
+                at,
+                signal ?? controller.signal,
+              ),
+          },
+          controller.signal,
+          () => new Date(),
+          () => console.error('[control-worker] Telegram integration reconciliation unavailable'),
+        )
+      : Promise.resolve();
+  const background = [
+    telegramIntegrations,
+    running,
+    embeddingRunning,
+    notificationRunning,
+    messageDelivery,
+    ...replyPollers,
+  ];
   const shutdown = (): void => controller.abort();
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   try {
     await app.listen({ host: env.HOST, port: env.PORT });
-    await Promise.all([running, embeddingRunning]);
+    await Promise.all(background);
   } finally {
     controller.abort();
     try {
-      await Promise.allSettled([running, embeddingRunning]);
+      await Promise.allSettled(background);
       await app.close();
     } finally {
       await pool.end();

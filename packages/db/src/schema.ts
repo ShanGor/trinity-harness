@@ -775,3 +775,133 @@ export const episodeEmbeddings = pgTable(
     index('episode_embeddings_owner_model').on(t.tenantId, t.userId, t.embeddingModel),
   ],
 );
+
+export const workNotificationDeliveries = pgTable(
+  'work_notification_deliveries',
+  {
+    noticeId: uuid('notice_id').notNull(),
+    destination: text('destination').notNull(),
+    state: text('state').notNull(),
+    dueAt: timestamp('due_at', { withTimezone: true, mode: 'string' }).notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    receipt: text('receipt'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.noticeId, t.destination] }),
+    index('work_notification_due').on(t.destination, t.state, t.dueAt),
+    check(
+      'work_notification_state',
+      sql`${t.state} in ('queued','dispatching','accepted','failed','cancelled','unknown')`,
+    ),
+  ],
+);
+
+export const workChannelCursors = pgTable('work_channel_cursors', {
+  destination: text('destination').primaryKey(),
+  cursor: text('cursor').notNull(),
+});
+
+export const workChannelReplies = pgTable(
+  'work_channel_replies',
+  {
+    destination: text('destination').notNull(),
+    externalId: text('external_id').notNull(),
+    noticeId: uuid('notice_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.destination, t.externalId] })],
+);
+
+export const privateMessageBindings = pgTable(
+  'private_message_bindings',
+  {
+    destination: text('destination').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    channel: text('channel').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
+  },
+  (t) => [index('private_message_binding_owner').on(t.tenantId, t.userId, t.channel)],
+);
+
+export const privateMessageOutbox = pgTable(
+  'private_message_outbox',
+  {
+    id: uuid('id').primaryKey(),
+    destination: text('destination').notNull(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    sessionId: uuid('session_id').notNull(),
+    promptId: uuid('prompt_id').notNull(),
+    callId: text('call_id').notNull(),
+    policy: text('policy').notNull(),
+    text: text('text'),
+    state: text('state').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull(),
+    nextAt: timestamp('next_at', { withTimezone: true, mode: 'string' }).notNull(),
+    receipt: text('receipt'),
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex('private_message_source').on(t.sessionId, t.promptId, t.callId),
+    index('private_message_due').on(t.destination, t.state, t.nextAt),
+  ],
+);
+
+export const deferredToolApprovals = pgTable(
+  'deferred_tool_approvals',
+  {
+    id: uuid('id').primaryKey(),
+    sessionId: uuid('session_id').notNull(),
+    promptId: uuid('prompt_id').notNull(),
+    state: text('state').notNull(),
+    ticket: jsonb('ticket').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
+  },
+  (t) => [
+    index('deferred_tool_session_prompt').on(t.sessionId, t.promptId),
+    index('deferred_tool_state_expiry').on(t.state, t.expiresAt),
+  ],
+);
+
+export const telegramConnections = pgTable(
+  'telegram_connections',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    botId: text('bot_id').notNull().unique(),
+    botName: text('bot_name').notNull(),
+    sealedToken: text('sealed_token').notNull(),
+    pairingHash: text('pairing_hash'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    chatId: text('chat_id'),
+    enrolledAt: timestamp('enrolled_at', { withTimezone: true }),
+    notifications: boolean('notifications').notNull().default(false),
+    receiveReplies: boolean('receive_replies').notNull().default(false),
+    allowAgentMessages: boolean('allow_agent_messages').notNull().default(false),
+    agentMessageId: uuid('agent_message_id'),
+    allowPublicResearch: boolean('allow_public_research').notNull().default(false),
+    enabledTools: jsonb('enabled_tools').notNull().default([]),
+  },
+  (table) => [uniqueIndex('telegram_connections_owner').on(table.tenantId, table.userId)],
+);
+
+export const telegramChatTurns = pgTable(
+  'telegram_chat_turns',
+  {
+    connectionId: uuid('connection_id').notNull(),
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    messageId: bigint('message_id', { mode: 'number' }).notNull(),
+    sessionId: uuid('session_id').notNull(),
+    promptId: uuid('prompt_id').notNull().unique(),
+    admittedAt: timestamp('admitted_at', { withTimezone: true }).notNull(),
+    state: text('state').notNull().default('pending'),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.connectionId, table.updateId] }),
+    index('telegram_chat_turns_delivery').on(table.connectionId, table.state, table.nextAt),
+  ],
+);

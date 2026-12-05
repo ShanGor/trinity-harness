@@ -20,6 +20,8 @@ export interface TurnTask {
   tenantId: string;
   /** M3: session seq of the user message that triggered this turn. */
   promptSeq: number;
+  /** Durable approval decision identifies a separate attempt to resume this prompt. */
+  approvalResumeId?: string;
   /** Source queue watermark before promotion to message/user. */
   cancellationSeq?: number;
   /** M3: session permission policy snapshot for this turn (fail-closed). */
@@ -53,6 +55,7 @@ export interface SessionEventReader {
     sessionId: string,
     afterSeq: number,
     handler: (entry: { seq: number; event: SessionEvent }) => void,
+    onFailure?: () => void,
   ): Disposable & { started: Promise<void> };
   /**
    * Smallest seq still retained in the stream, or null when the stream is

@@ -1,4 +1,5 @@
 import { completedWorkStatus } from './work-status.js';
+import { parsePermissionPolicy } from '@trinity-harness/contracts';
 import type {
   Identity,
   PermissionPolicy,
@@ -8,7 +9,7 @@ import type {
 import { and, desc, eq, inArray, isNull, or, sql, getTableColumns } from 'drizzle-orm';
 
 import type { Db } from './client.js';
-import { sessions, teamMembers, sessionEvents, assistantSchedules } from './schema.js';
+import { auditLog, sessions, teamMembers, sessionEvents, assistantSchedules } from './schema.js';
 import { computeEventHash, GENESIS_HASH } from './session-store.js';
 import { randomUUID } from 'node:crypto';
 
@@ -174,7 +175,8 @@ export class PgSessionMetaStore implements SessionMetaStore {
         and(eq(sessions.scope, 'team'), inArray(sessions.scopeId, myTeamIds)),
       ),
     );
-    const latest = sql`(select payload from ${sessionEvents} e where e.session_id = ${sessions.id} and e.type in ('message/user','turn/start','turn/end','approval/requested','approval/resolved') order by e.seq desc limit 1)`;
+    const latest = sql`(select payload from ${sessionEvents} e where e.session_id = ${sessions.id} and e.type in ('message/user','prompt/queued','prompt/discarded','turn/start','turn/end','approval/requested','approval/resolved')
+      and not (e.type='approval/resolved' and e.payload ? 'deferredToolCallId') order by e.seq desc limit 1)`;
     // Qualify outer columns explicitly: schedule rows also have id/tenant_id/user_id.
     const automationWorkspace = sql<boolean>`exists (select 1 from ${assistantSchedules} automation
           where automation.tenant_id = ${sessions}.tenant_id
@@ -190,9 +192,11 @@ export class PgSessionMetaStore implements SessionMetaStore {
         scheduledRun: sql<boolean>`exists (select 1 from ${sessionEvents} scheduled
           where scheduled.session_id = ${sessions.id}
           and scheduled.type in ('prompt/queued', 'message/user')
-          and scheduled.payload->'trigger'->>'kind' = 'schedule')`,
+          and scheduled.payload->'trigger'->>'kind' = 'schedule'
+          and scheduled.payload->'trigger'->>'continueWork' is distinct from 'true')`,
         taskState: sql<NonNullable<SessionMeta['taskState']>>`case
-        when ${latest}->>'type' = 'message/user' then 'queued'
+        when ${latest}->>'type' in ('message/user','prompt/queued') then 'queued'
+        when ${latest}->>'type' = 'prompt/discarded' then 'cancelled'
         when ${latest}->>'type' = 'approval/requested' then 'needs_approval'
         when ${latest}->>'type' in ('turn/start','approval/resolved') then 'running'
         when ${latest}->>'type' = 'turn/end' then case ${latest}->>'reason' when 'completed' then ${completedWorkStatus(sql`${sessions}.id`, sql`${latest}->>'promptId'`)} when 'aborted' then 'cancelled' else 'failed' end
@@ -204,11 +208,40 @@ export class PgSessionMetaStore implements SessionMetaStore {
     return rows.map(toMeta);
   }
 
-  async setPolicy(sessionId: string, policy: PermissionPolicy | string): Promise<void> {
-    await this.db
-      .update(sessions)
-      .set({ policy: policyText(policy) })
-      .where(eq(sessions.id, sessionId));
+  async setPolicy(
+    sessionId: string,
+    policy: PermissionPolicy | string,
+    actor?: Pick<Identity, 'userId' | 'tenantId'>,
+  ): Promise<void> {
+    const value = policyText(policy);
+    if (!actor) {
+      await this.db.update(sessions).set({ policy: value }).where(eq(sessions.id, sessionId));
+      return;
+    }
+    await this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(sessions)
+        .set({ policy: value })
+        .where(
+          and(
+            eq(sessions.id, sessionId),
+            eq(sessions.tenantId, actor.tenantId),
+            isNull(sessions.closedAt),
+          ),
+        )
+        .returning({ id: sessions.id });
+      if (!updated) throw new Error('Session no longer available');
+      await tx.insert(auditLog).values({
+        id: randomUUID(),
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        sessionId,
+        action: 'session/policy',
+        target: value.slice(0, 100),
+        detail: { policy: typeof policy === 'string' ? parsePermissionPolicy(policy) : policy },
+        result: 'ok',
+      });
+    });
   }
 
   async setTitleIfEmpty(sessionId: string, title: string): Promise<void> {

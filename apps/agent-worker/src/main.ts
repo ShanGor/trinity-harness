@@ -1,4 +1,14 @@
 import {
+  intersectPermissionPolicies,
+  parsePermissionPolicy,
+  TELEGRAM_LIVE_BROWSER,
+  telegramToolPolicy,
+} from '@trinity-harness/contracts';
+import { PgTelegramChatStore } from '@trinity-harness/db';
+import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
+import { createSendMessageTool } from '@trinity-harness/core';
+import { PgPrivateMessageOutbox } from '@trinity-harness/db';
+import {
   EvolutionPersonalContext,
   SemanticRecall,
   createMemoryProposalTool,
@@ -124,13 +134,15 @@ async function main(): Promise<void> {
   const pool = createPool(env.DATABASE_URL);
   const runPool = createPool(env.DATABASE_URL);
   const db = createDb(pool);
+  const messageOutbox = new PgPrivateMessageOutbox(db);
 
   const redis = createRedis(env.REDIS_URL);
+  const publisher = new RedisSessionEventPublisher(redis);
+  const deferredTools = env.SCHEDULING_ENABLED
+    ? new PgDeferredToolApprovalStore(db, publisher)
+    : undefined;
   const bus = new RedisEventBus(redis);
-  const store = new PublishingSessionStore(
-    new PgSessionStore(db),
-    new RedisSessionEventPublisher(redis),
-  );
+  const store = new PublishingSessionStore(new PgSessionStore(db), publisher);
   const skills = new SkillRuntime(skillCatalog, store, {
     browserCdpEndpoint: env.BROWSER_CDP_ENDPOINT,
     managedBrowser: env.BROWSER_DRIVER === 'zendriver',
@@ -250,14 +262,33 @@ async function main(): Promise<void> {
     lsp: LspService | null;
     registry: CoreToolRegistry;
   }
+  const telegramChat = new PgTelegramChatStore(db);
   const assemblies = new Map<string, RootAssembly>();
   const resolveClockTimezone = async (sessionId: string): Promise<string | undefined> => {
     const owner = await metas.get(sessionId);
     if (!owner || owner.closedAt || owner.scope !== 'personal') return undefined;
     return (await browserUsers.getHistoryPreferences(owner.tenantId, owner.userId))?.timezone;
   };
-  const assemblyFor = (root: string, sessionId: string): RootAssembly => {
-    const key = guestRouter ? sessionId : root;
+  const currentTelegramPolicy = async (
+    sessionId: string,
+    policy: string | undefined,
+    liveBrowser: boolean,
+  ): Promise<string> => {
+    const channel = telegramToolPolicy(
+      (await telegramChat.toolSettingsForSession(sessionId)) ?? {},
+    );
+    if (liveBrowser && channel.tools[TELEGRAM_LIVE_BROWSER] !== 'allowed')
+      throw new Error('Telegram browser access changed. Send a new message to continue.');
+    return JSON.stringify(
+      intersectPermissionPolicies(channel, parsePermissionPolicy(policy ?? 'workspace-write'), []),
+    );
+  };
+  const assemblyFor = (
+    root: string,
+    sessionId: string,
+    publicResearchOnly: boolean,
+  ): RootAssembly => {
+    const key = publicResearchOnly ? `telegram:${sessionId}` : guestRouter ? sessionId : root;
     let assembly = assemblies.get(key);
     if (assembly) return assembly;
     const sandbox: SandboxPort = guestRouter
@@ -289,7 +320,8 @@ async function main(): Promise<void> {
     registry.register(createResearchTool(store, blobStore));
     registry.register(
       createBrowserTool({
-        runtime: browserRuntime,
+        publicResearchOnly,
+        runtime: publicResearchOnly ? undefined : browserRuntime,
         store,
         blobs: blobStore,
         now: () => new Date(),
@@ -298,20 +330,22 @@ async function main(): Promise<void> {
           limiter: webResearchLimiter,
           resolvePreference: async () => webResearchPreferenceForSession(sessionId),
         },
-        access: env.BROWSER_CDP_ENDPOINT
-          ? new TrustedCdpBrowserAccess({
-              endpoint: env.BROWSER_CDP_ENDPOINT,
-              sandbox,
-              store,
-              authorizeSession: authorizeBrowserSession,
-            })
-          : undefined,
+        access:
+          !publicResearchOnly && env.BROWSER_CDP_ENDPOINT
+            ? new TrustedCdpBrowserAccess({
+                endpoint: env.BROWSER_CDP_ENDPOINT,
+                sandbox,
+                store,
+                authorizeSession: authorizeBrowserSession,
+              })
+            : undefined,
       }),
     );
     for (const tool of [readFileTool, writeFileTool, editFileTool, globTool, bashTool]) {
       registry.register(tool);
     }
     registry.register(createReadBlobTool(blobStore, attachmentReader, store));
+    registry.register(createSendMessageTool(messageOutbox));
     if (calendar)
       registry.register(createCalendarTool({ calendar, metas, store, users: browserUsers }));
     registry.register(
@@ -350,11 +384,11 @@ async function main(): Promise<void> {
     // sandboxed to the SAME root as the parent turn.
     registry.register(
       createSubagentTool({
-        browserAccess: env.BROWSER_CDP_ENDPOINT ? 'live' : 'saved-only',
+        browserAccess: !publicResearchOnly && env.BROWSER_CDP_ENDPOINT ? 'live' : 'saved-only',
         createLoop: ({ parentSessionId, childSessionId, parentPromptId }) => {
           const childStore = new MemorySessionStore();
           const childSkills = new SkillRuntime(catalog, childStore, {
-            browserCdpEndpoint: env.BROWSER_CDP_ENDPOINT,
+            browserCdpEndpoint: publicResearchOnly ? undefined : env.BROWSER_CDP_ENDPOINT,
           });
           const childRegistry = new CoreToolRegistry(sandbox);
           for (const tool of [readFileTool, writeFileTool, editFileTool, globTool, bashTool]) {
@@ -366,6 +400,7 @@ async function main(): Promise<void> {
           childRegistry.register(createResearchTool(childStore, blobStore));
           childRegistry.register(
             createBrowserTool({
+              publicResearchOnly,
               store: childStore,
               blobs: blobStore,
               now: () => new Date(),
@@ -374,16 +409,17 @@ async function main(): Promise<void> {
                 limiter: webResearchLimiter,
                 resolvePreference: async () => webResearchPreferenceForSession(parentSessionId),
               },
-              access: env.BROWSER_CDP_ENDPOINT
-                ? new TrustedCdpBrowserAccess({
-                    endpoint: env.BROWSER_CDP_ENDPOINT,
-                    sandbox,
-                    store: childStore,
-                    authorizeSession: async (sessionId, signal) =>
-                      sessionId === childSessionId &&
-                      (await authorizeBrowserSession(parentSessionId, signal)),
-                  })
-                : undefined,
+              access:
+                !publicResearchOnly && env.BROWSER_CDP_ENDPOINT
+                  ? new TrustedCdpBrowserAccess({
+                      endpoint: env.BROWSER_CDP_ENDPOINT,
+                      sandbox,
+                      store: childStore,
+                      authorizeSession: async (sessionId, signal) =>
+                        sessionId === childSessionId &&
+                        (await authorizeBrowserSession(parentSessionId, signal)),
+                    })
+                  : undefined,
             }),
           );
           if (sessionLsp) {
@@ -400,7 +436,9 @@ async function main(): Promise<void> {
                 ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
                   disabledTools: [],
                 }),
-                webResearchPreference: await webResearchPreferenceForSession(parentSessionId),
+                webResearchPreference: publicResearchOnly
+                  ? 'api'
+                  : await webResearchPreferenceForSession(parentSessionId),
                 ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
               };
             },
@@ -513,20 +551,30 @@ async function main(): Promise<void> {
     schedules: env.SCHEDULING_ENABLED ? new PgScheduleStore(db) : undefined,
     sessionRuns: new PgSessionRuns(runPool),
     defaultWorkspaceRoot: env.WORKSPACE_ROOT,
-    createLoop: (sessionId, workspaceRoot) =>
-      new CoreAgentLoop({
+    createLoop: async (sessionId, workspaceRoot, admittedPolicy) => {
+      const telegram = await telegramChat.toolSettingsForSession(sessionId);
+      const liveBrowser = Boolean(
+        telegram?.enabledTools?.includes('browser') &&
+        admittedPolicy?.tools[TELEGRAM_LIVE_BROWSER] === 'allowed',
+      );
+      const publicResearchOnly = telegram !== null && !liveBrowser;
+      const assembly = assemblyFor(workspaceRoot, sessionId, publicResearchOnly);
+      return new CoreAgentLoop({
         resolveClockTimezone: () => resolveClockTimezone(sessionId),
         resolveToolPreferences: async () => {
           const owner = await metas.get(sessionId);
-
           if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
-
+          const sessionPolicy = telegram
+            ? await currentTelegramPolicy(sessionId, owner.policy, liveBrowser)
+            : owner.policy;
           return {
             ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
               disabledTools: [],
             }),
-            webResearchPreference: await webResearchPreferenceForSession(sessionId),
-            ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
+            webResearchPreference: publicResearchOnly
+              ? 'api'
+              : await webResearchPreferenceForSession(sessionId),
+            ...(sessionPolicy !== undefined ? { sessionPolicy } : {}),
           };
         },
         llm,
@@ -554,26 +602,28 @@ async function main(): Promise<void> {
           env.modelPricing,
         ),
         systemPrompt: env.SYSTEM_PROMPT,
-        tools: assemblyFor(workspaceRoot, sessionId).registry,
+        tools: assembly.registry,
         personalContext,
         stableContextSegments: env.CONTEXT_SEGMENTS_ENABLED,
         sessionMetas: metas,
-        skills: assemblyFor(workspaceRoot, sessionId).skills,
+        skills: assembly.skills,
         store,
         workspaceRoot,
         // M3: fail-closed human approval channel + durable approval trail.
         approvals: new RedisApprovalRequester(redis),
         approvalStore: new PgApprovalStore(db),
+        deferredTools,
         // M4: compaction + spill + multimodal + diagnostics injection.
         context,
         spill: { store: blobStore, thresholdBytes: env.SPILL_THRESHOLD_BYTES },
         resolveBlob: (uri) => resolveBlob(uri, sessionId),
-        augmentSystem: assemblyFor(workspaceRoot, sessionId).lsp
-          ? makeDiagnosticsAugment(assemblyFor(workspaceRoot, sessionId).lsp!, () => store)
+        augmentSystem: assembly.lsp
+          ? makeDiagnosticsAugment(assembly.lsp!, () => store)
           : undefined,
         // M5: usage recording + tenant quota gate (docs/design.md §17).
         usage,
-      }),
+      });
+    },
     live: new RedisLiveEventPublisher(redis),
     audit: new BusAuditEmitter(bus),
   });

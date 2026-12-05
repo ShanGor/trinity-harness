@@ -1,3 +1,8 @@
+import { createTelegramFetch } from '@trinity-harness/core';
+import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
+import { createSendMessageTool } from '@trinity-harness/core';
+import { PgPrivateMessageOutbox } from '@trinity-harness/db';
+import { createReadinessCheck } from './readiness.js';
 import {
   EvolutionPersonalContext,
   SemanticRecall,
@@ -77,6 +82,7 @@ import {
 } from '@trinity-harness/core';
 import {
   countUsers,
+  PgTelegramIntegrationStore,
   createDb,
   createPool,
   createTenant,
@@ -237,6 +243,7 @@ async function main(): Promise<void> {
         registry.register(tool);
       }
       registry.register(createReadBlobTool(blobStore, attachmentReader, store));
+      if (messageOutbox) registry.register(createSendMessageTool(messageOutbox));
       if (calendar && auth)
         registry.register(
           createCalendarTool({ calendar, metas: auth.metas, store, users: auth.users }),
@@ -417,6 +424,7 @@ async function main(): Promise<void> {
     env.LLM_CREDENTIAL_KEYS,
   );
   let llmConfiguration: PgLlmConfigurationStore | undefined;
+  let telegramIntegration: Parameters<typeof buildServer>[0]['telegramIntegration'];
   let webResearchBinding: PgWebResearchBindingStore | undefined;
   let webResearchLimiter: PgWebResearchRateLimiter | undefined;
   let webResearchProvider: DeepSeekWebResearchProvider | undefined;
@@ -523,6 +531,8 @@ async function main(): Promise<void> {
     });
   };
 
+  const readinessProbes: Array<() => Promise<unknown>> = [];
+  let messageOutbox: PgPrivateMessageOutbox | undefined;
   let queue: RedisTurnQueue | undefined;
   let eventReader: RedisSessionEventReader | undefined;
   let liveEvents: RedisLiveEventSubscriber | undefined;
@@ -557,6 +567,7 @@ async function main(): Promise<void> {
   let calendar: PgCalendarStore | undefined;
   let environments: EnvironmentController | undefined;
   let promptDispatcher: PgPromptDispatcher | undefined;
+  let deferredTools: PgDeferredToolApprovalStore | undefined;
   let memory: PgMemoryStore | undefined;
   let conversationIndex: PgConversationIndex | undefined;
   let personalContext: PersonalContextPort | undefined;
@@ -566,6 +577,17 @@ async function main(): Promise<void> {
   if (databaseUrl) {
     const pool = createPool(databaseUrl);
     const db = createDb(pool);
+    if (env.SCHEDULING_ENABLED && env.LLM_CREDENTIAL_KEY_ID && env.LLM_CREDENTIAL_KEYS) {
+      telegramIntegration = {
+        store: new PgTelegramIntegrationStore(db),
+        credentials: providerCredentials,
+        request: createTelegramFetch(process.env.TELEGRAM_HTTPS_PROXY),
+        publicResearchAvailable: async (owner) =>
+          Boolean(await webResearchProvider?.capabilities(owner)),
+      };
+    }
+    messageOutbox = new PgPrivateMessageOutbox(db);
+    readinessProbes.push(() => pool.query('select 1'));
     runPool = createPool(databaseUrl);
     attachmentCatalog = new PgAttachmentCatalog(db, runPool);
     sessionRuns = new PgSessionRuns(runPool);
@@ -594,8 +616,14 @@ async function main(): Promise<void> {
 
     if (env.REDIS_URL) {
       const redis = createRedis(env.REDIS_URL);
+      readinessProbes.push(async () => {
+        if (redis.status !== 'ready') throw new Error('Redis unavailable');
+        await redis.ping();
+      });
       const bus = new RedisEventBus(redis);
-      store = new PublishingSessionStore(store, new RedisSessionEventPublisher(redis));
+      const publisher = new RedisSessionEventPublisher(redis);
+      store = new PublishingSessionStore(store, publisher);
+      if (env.SCHEDULING_ENABLED) deferredTools = new PgDeferredToolApprovalStore(db, publisher);
       queue = new RedisTurnQueue({ url: env.REDIS_URL });
       eventReader = new RedisSessionEventReader(redis, { store });
       liveEvents = new RedisLiveEventSubscriber(redis);
@@ -662,7 +690,7 @@ async function main(): Promise<void> {
     }
 
     if (queue) {
-      promptDispatcher = new PgPromptDispatcher(pool, db, queue);
+      promptDispatcher = new PgPromptDispatcher(pool, db, queue, deferredTools);
       await promptDispatcher.start();
     }
     llmConfiguration = new PgLlmConfigurationStore(db);
@@ -724,6 +752,7 @@ async function main(): Promise<void> {
       llmPricing: env.modelPricing,
       llmCredentials: providerCredentials,
       llmEndpointPolicy: providerPolicy,
+      telegramIntegration,
       webResearchBinding,
       webResearchAvailability: async (identity) =>
         (await webResearchProvider?.capabilities({
@@ -743,6 +772,7 @@ async function main(): Promise<void> {
       createLoop,
       queue,
       eventReader,
+      isReady: createReadinessCheck(readinessProbes),
       liveEvents,
       auth,
       teams,
@@ -750,6 +780,8 @@ async function main(): Promise<void> {
       auditQuery,
       approvals,
       approvalStore,
+      deferredMessageApprovals: messageOutbox,
+      deferredToolDecisions: deferredTools,
       turns: turnCancel ? { cancel: (sid) => turnCancel!.cancel(sid) } : undefined,
       defaultPolicy,
       blobs: blobStore,

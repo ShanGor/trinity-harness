@@ -62,9 +62,7 @@ it('reclaims Chrome singleton locks only when the previous owner is provably gon
   const root = await mkdtemp(path.join(os.tmpdir(), 'trinity-browser-profile-'));
   try {
     const profile = await prepareBrowserProfile(root, tenantId, userId);
-    expect(
-      (await reclaimStaleBrowserProfileLocks(profile.userDataDir)).state,
-    ).toBe('absent');
+    expect((await reclaimStaleBrowserProfileLocks(profile.userDataDir)).state).toBe('absent');
 
     for (const name of ['SingletonLock', 'SingletonSocket', 'SingletonCookie'])
       await symlink(`testhost-424242`, path.join(profile.userDataDir, name));

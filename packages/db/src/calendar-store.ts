@@ -1,3 +1,4 @@
+import { quietUntil } from './calendar-quiet-hours.js';
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
@@ -42,24 +43,6 @@ import {
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type ItemRow = typeof items.$inferSelect;
-function quietUntil(at: Date, prefs: CalendarPreferences): string | null {
-  const local = calendarLocalParts(at, prefs.timezone);
-  const quiet = prefs.quietHours;
-  if (
-    quiet &&
-    quiet.startHour !== quiet.endHour &&
-    (quiet.startHour < quiet.endHour
-      ? local.hour >= quiet.startHour && local.hour < quiet.endHour
-      : local.hour >= quiet.startHour || local.hour < quiet.endHour)
-  ) {
-    let date = local.date;
-    if (quiet.startHour > quiet.endHour && local.hour >= quiet.startHour)
-      date = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
-    const resume = calendarLocalInstant(date, quiet.endHour, 0, prefs.timezone);
-    return resume?.toISOString() ?? new Date(at.getTime() + 3600000).toISOString();
-  }
-  return null;
-}
 function reminderExpiry(item: ItemRow, eventAt: string): number {
   const timing = itemRecord(item).definition.timing;
   if (timing.allDay) {

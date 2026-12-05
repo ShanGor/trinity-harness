@@ -56,7 +56,7 @@
 | 前端            | **React 19** + **Ant Design 5**                                            | antd 提供企业级组件（表格、审批流、表单），省去大量开发                                                    |
 | 前端构建        | Vite                                                                       |                                                                                                            |
 | 后端框架        | Fastify（HTTP + SSE）                                                      | 轻量、高性能、schema-first                                                                                 |
-| 数据库          | **PostgreSQL 16+**                                                         | 会话事件、用户、审计、配额（pgvector 预留）                                                                |
+| 数据库          | **PostgreSQL 18 + pgvector**                                               | 会话事件、用户、审计、配额、向量召回                                                                       |
 | 缓存/事件       | **Redis 7+**（Stream + Pub/Sub + 分布式锁）                                | Stream 做事件总线，Pub/Sub 做低延迟信号                                                                    |
 | 任务队列        | BullMQ（基于 Redis）                                                       | Agent 任务异步调度、重试                                                                                   |
 | ORM             | Drizzle（**Drizzle Kit 管理迁移**）                                        | 类型安全、轻量；`drizzle-kit generate` 生成 SQL 迁移文件、`drizzle-kit migrate` 应用，禁止运行时改表       |
@@ -165,34 +165,36 @@ trinity-harness/
 
 ### 5.1 模块总览
 
-| 模块                       | 职责                                                                                                                                                                                       | 关键依赖（仅 contracts）                                                                                                             |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `LLM Gateway`              | 统一模型访问：流式、工具调用、多模态、重试、计量                                                                                                                                           | `ModelProvider`                                                                                                                      |
-| `Agent Loop`               | turn/step 驱动、工具调度、并发控制、取消、预算预留与验收                                                                                                                                   | `ToolRegistry`、`SessionStore`、`LLMPort`、`ApprovalPort`、`TaskExecutionPort`                                                       |
-| `Guest execution`          | Opt-in personal-session Sandbox and skill RPC via authenticated Node Agent and generation-bound Firecracker vsock; guest owns subprocesses/LSP, never PG/model credentials                 | `GuestRequestPort`, `GuestRelayPort`, `SandboxPort`, `SkillCatalogPort`                                                              |
-| `Tool Runtime`             | 工具注册、参数校验、adapter-owned bounded action assessment、执行管线（pre/execute/post）；有界 browser reading；上线边界见 §8.2                                                           | `SandboxPort`、`BrowserAccessPort`、`BlobStore`、`SessionStore`                                                                      |
-| `Web Research`             | One `browser` tool routes public search/fetch to the configured DeepSeek adapter or authorized Browser; saved discovery/page evidence, bounded delivery and durable request-cost admission | `WebResearchProviderPort`, `WebResearchBindingStore`, `WebResearchRateLimiterPort`, `TaskExecutionPort`, `BlobStore`, `SessionStore` |
-| `Browser Driver / Runtime` | Typed drivers and authenticated managed Zendriver; owner-shared browser/control scope with per-origin command journals and evidence                                                        | `BrowserDriverPort`, `BrowserRuntimePort`, `BrowserRuntimeStore`, `BrowserSessionScope`, `SandboxPort`                               |
-| `Session Core`             | 事件溯源日志、消息投影、压缩（compaction）、fork                                                                                                                                           | `EventBus`                                                                                                                           |
-| `Personal Assistant`       | Immutable Chat/Work identity, ongoing Main chat, versioned explicit memory and topic/source indexing                                                                                       | `MemoryStorePort`, `ConversationIndexPort`, `SessionStore`, `SessionMetaStore`                                                       |
-| `Context Manager`          | 上下文压力检测、压缩、溢出文件化（spill）                                                                                                                                                  | `LLMPort`、`SessionStore`                                                                                                            |
-| `Skill Runtime`            | SKILL.md 发现、渐进加载、显式调用、资源读取与指令快照回放（core/skills）                                                                                                                   | `SkillCatalogPort`、`SkillRuntimePort`、`SessionStore`                                                                               |
-| `LSP Service`              | 语言服务接入：诊断、符号、跳转、格式化                                                                                                                                                     | （对 Loop 暴露为工具）                                                                                                               |
-| `Permission & Approval`    | 工具审批、策略判定、审批持久化                                                                                                                                                             | `EventBus`                                                                                                                           |
-| `Audit`                    | 全链路审计事件采集与查询                                                                                                                                                                   | `EventBus`                                                                                                                           |
-| `Multimodal`               | 图片/文档解析、附件存储、内容分块                                                                                                                                                          | `BlobStore`, `AttachmentCatalog`, `AttachmentReader`                                                                                 |
-| `Sandbox`                  | 命令执行与文件系统隔离（先容器内，预留 gVisor/Firecracker）                                                                                                                                | —                                                                                                                                    |
-| `Observability`            | OTel 埋点（api 全局）+ SDK 引导（OTLP/Prometheus 导出）                                                                                                                                    | `@opentelemetry/api`                                                                                                                 |
-| `Identity & Tenant`        | 用户、租户、RBAC、配额                                                                                                                                                                     | PostgreSQL                                                                                                                           |
-| `Event Bus`                | Redis Stream 封装：发布、消费组、重放                                                                                                                                                      | Redis                                                                                                                                |
-| `API Server`               | REST/SSE 网关、`/acp` HTTP binding、会话控制、配置                                                                                                                                         | 以上全部（通过 DI）                                                                                                                  |
-| `ACP Adapter`              | ACP 协议 ↔ 内部服务的翻译层                                                                                                                                                                | `API Server`（内部 SDK）                                                                                                             |
-| `Browser Preview`          | 个人 owner 的临时只读画面；不产生模型证据或输入能力                                                                                                                                        | `BrowserPreviewPort`、既有 browser access / driver / runtime                                                                         |
-| `Browser Interaction`      | Authenticated user-only browser frames and bounded pointer/keyboard/navigation commands; durable controller epochs, leases and at-most-once input dispatch                                 | `BrowserInteractionPort`, `BrowserInteractionStore`, existing managed runtime/driver/session ports                                   |
-| `Workflow Scheduling`      | Opt-in PG once/daily occurrence、Work prompt outbox、Inbox outcome reconciliation                                                                                                          | `ScheduleStore`、既有 session / queue ports                                                                                          |
-| `Personal Calendar`        | Owner-scoped commitments, Chinese lunar recurrence, reminders and authorized linked Work schedules                                                                                         | `CalendarStore`, `ScheduleStore`, existing session and notification ports                                                            |
-| `Environment Control`      | 实验性用户 VM 容量 / 电源管理；opt-in guest Sandbox / browser routing                                                                                                                      | `EnvironmentPort`、`EnvironmentStore`、`NodeRuntimePort`                                                                             |
-| `Memory Evolution`         | 默认关闭的独立模块：混合召回、分层事实、来源候选与用户裁决；源码机制已实现，语义与部署门槛见 [memory evolution plan](memory-evolution-plan.md)                                             | `EmbeddingPort`、`SemanticRecallPort`、`FactStorePort`、`MemoryCandidatePort`、`PlaybookStorePort`                                   |
+| 模块                         | 职责                                                                                                                                                                                       | 关键依赖（仅 contracts）                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `LLM Gateway`                | 统一模型访问：流式、工具调用、多模态、重试、计量                                                                                                                                           | `ModelProvider`                                                                                                                      |
+| `Agent Loop`                 | turn/step 驱动、工具调度、并发控制、取消、预算预留与验收                                                                                                                                   | `ToolRegistry`、`SessionStore`、`LLMPort`、`ApprovalPort`、`TaskExecutionPort`                                                       |
+| `Guest execution`            | Opt-in personal-session Sandbox and skill RPC via authenticated Node Agent and generation-bound Firecracker vsock; guest owns subprocesses/LSP, never PG/model credentials                 | `GuestRequestPort`, `GuestRelayPort`, `SandboxPort`, `SkillCatalogPort`                                                              |
+| `Tool Runtime`               | 工具注册、参数校验、adapter-owned bounded action assessment、执行管线（pre/execute/post）；有界 browser reading；上线边界见 §8.2                                                           | `SandboxPort`、`BrowserAccessPort`、`BlobStore`、`SessionStore`                                                                      |
+| `Web Research`               | One `browser` tool routes public search/fetch to the configured DeepSeek adapter or authorized Browser; saved discovery/page evidence, bounded delivery and durable request-cost admission | `WebResearchProviderPort`, `WebResearchBindingStore`, `WebResearchRateLimiterPort`, `TaskExecutionPort`, `BlobStore`, `SessionStore` |
+| `Browser Driver / Runtime`   | Typed drivers and authenticated managed Zendriver; owner-shared browser/control scope with per-origin command journals and evidence                                                        | `BrowserDriverPort`, `BrowserRuntimePort`, `BrowserRuntimeStore`, `BrowserSessionScope`, `SandboxPort`                               |
+| `Session Core`               | 事件溯源日志、消息投影、压缩（compaction）、fork                                                                                                                                           | `EventBus`                                                                                                                           |
+| `Personal Assistant`         | Immutable Chat/Work identity, ongoing Main chat, versioned explicit memory and topic/source indexing                                                                                       | `MemoryStorePort`, `ConversationIndexPort`, `SessionStore`, `SessionMetaStore`                                                       |
+| `Context Manager`            | 上下文压力检测、压缩、溢出文件化（spill）                                                                                                                                                  | `LLMPort`、`SessionStore`                                                                                                            |
+| `Skill Runtime`              | SKILL.md 发现、渐进加载、显式调用、资源读取与指令快照回放（core/skills）                                                                                                                   | `SkillCatalogPort`、`SkillRuntimePort`、`SessionStore`                                                                               |
+| `LSP Service`                | 语言服务接入：诊断、符号、跳转、格式化                                                                                                                                                     | （对 Loop 暴露为工具）                                                                                                               |
+| `Permission & Approval`      | 工具审批、策略判定、审批持久化                                                                                                                                                             | `EventBus`                                                                                                                           |
+| `Audit`                      | 全链路审计事件采集与查询                                                                                                                                                                   | `EventBus`                                                                                                                           |
+| `Multimodal`                 | 图片/文档解析、附件存储、内容分块                                                                                                                                                          | `BlobStore`, `AttachmentCatalog`, `AttachmentReader`                                                                                 |
+| `Sandbox`                    | 命令执行与文件系统隔离（先容器内，预留 gVisor/Firecracker）                                                                                                                                | —                                                                                                                                    |
+| `Observability`              | OTel 埋点（api 全局）+ SDK 引导（OTLP/Prometheus 导出）                                                                                                                                    | `@opentelemetry/api`                                                                                                                 |
+| `Identity & Tenant`          | 用户、租户、RBAC、配额                                                                                                                                                                     | PostgreSQL                                                                                                                           |
+| `Event Bus`                  | Redis Stream 封装：发布、消费组、重放                                                                                                                                                      | Redis                                                                                                                                |
+| `API Server`                 | REST/SSE 网关、`/acp` HTTP binding、会话控制、配置                                                                                                                                         | 以上全部（通过 DI）                                                                                                                  |
+| `ACP Adapter`                | ACP 协议 ↔ 内部服务的翻译层                                                                                                                                                                | `API Server`（内部 SDK）                                                                                                             |
+| `Browser Preview`            | 个人 owner 的临时只读画面；不产生模型证据或输入能力                                                                                                                                        | `BrowserPreviewPort`、既有 browser access / driver / runtime                                                                         |
+| `Browser Interaction`        | Authenticated user-only browser frames and bounded pointer/keyboard/navigation commands; durable controller epochs, leases and at-most-once input dispatch                                 | `BrowserInteractionPort`, `BrowserInteractionStore`, existing managed runtime/driver/session ports                                   |
+| `Workflow Scheduling`        | Opt-in PG once/daily occurrence、Work prompt outbox、Inbox outcome reconciliation                                                                                                          | `ScheduleStore`、既有 session / queue ports                                                                                          |
+| `Personal Calendar`          | Owner-scoped commitments, Chinese lunar recurrence, reminders and authorized linked Work schedules                                                                                         | `CalendarStore`, `ScheduleStore`, existing session and notification ports                                                            |
+| `Environment Control`        | 实验性用户 VM 容量 / 电源管理；opt-in guest Sandbox / browser routing                                                                                                                      | `EnvironmentPort`、`EnvironmentStore`、`NodeRuntimePort`                                                                             |
+| `Memory Evolution`           | 默认关闭的独立模块：混合召回、分层事实、来源候选与用户裁决；源码机制已实现，语义与部署门槛见 [memory evolution plan](memory-evolution-plan.md)                                             | `EmbeddingPort`、`SemanticRecallPort`、`FactStorePort`、`MemoryCandidatePort`、`PlaybookStorePort`                                   |
+| `Telegram Enrollment`        | Owner-managed OAuth-free bot pairing, encrypted credential storage and delivery consent                                                                                                    | `TelegramIntegrationStore`                                                                                                           |
+| `Work Notification Delivery` | Project committed personal Work notices into a durable delivery journal; send through configured adapters                                                                                  | `WorkNotificationDeliveryPort`                                                                                                       |
 
 ### 5.1.1 个人 runtime 候选模块（提案）
 
@@ -756,8 +758,8 @@ Account → **Administration · User management** is a separate Admin popup besi
 
 ## 13. 审计（企业级一等公民）
 
-- **审计 = 事件日志的投影**。所有敏感面（登录、会话创建、prompt、工具调用与参数、审批请求/结果、策略变更、配置变更、数据导出）都以 `audit/*` 事件进入同一事件溯源体系，哈希链保证不可篡改（§7）。
-- **独立审计消费者**：一个单独的 K8s Deployment 以 Redis Stream consumer-group 消费 `audit` 流，写入 `audit_log` 表（列式友好字段：who/tenant/what/when/result/ip/session），支持企业 SIEM 外发（Webhook/Kafka，预留）。
+- Successful account access changes, LLM configuration publications and authenticated session policy writes commit their audit record with the PostgreSQL mutation. Approval decisions are persisted before the worker is notified and session execution events have their own append-only log.
+- The independent audit consumer persists operational events from Redis in `audit_log` with idempotent inserts. Redis publication failure or retention can lose records in this path, including authentication activity, team changes and operational tool telemetry. A complete audit guarantee requires additional transaction boundaries for those categories.
 - **留存与合规**：可配置留存策略（热 PG + 冷对象存储），支持按租户导出、WORM 模式预留。
 - **查询**：前端 antd 表格 + 过滤器（时间/用户/会话/工具/结果），管理员角色可见。
 
@@ -781,7 +783,7 @@ Account → **Administration · User management** is a separate Admin popup besi
 
 1. 修改 `packages/db/src/schema.ts`（Drizzle 表定义）；
 2. `pnpm db:generate`（即 `drizzle-kit generate`）生成 SQL 迁移到 `packages/db/migrations/` 并入库审查；
-3. `pnpm db:migrate`（即 `drizzle-kit migrate`）应用迁移——本地、CI（services postgres:16）、生产共用同一入口；
+3. `pnpm db:migrate`（即 `drizzle-kit migrate`）应用迁移——本地、CI（PostgreSQL 18 + pgvector）、生产共用同一入口；
 4. 自定义 SQL（触发器、约束、索引调优）允许追加进迁移文件（如 `session_events` 的 append-only 触发器），但表结构本身必须可复现于 schema.ts；
 5. 禁止 `drizzle-kit push` 进入 CI/生产流程（仅本地试错可用），禁止运行时改表。
 
@@ -996,7 +998,9 @@ Model-facing tool schemas omit tools explicitly denied by the authenticated sess
 
 Guest RPC supports an additive `operationError` value for bounded read/readBytes filesystem failures (`FILE_NOT_FOUND`, `ACCESS_DENIED`, `NOT_A_DIRECTORY`, `IS_A_DIRECTORY`), with the exact operation and `effect: none`. The guest classifies only these read operations after generation checks and sandbox selection; all other exceptions remain unavailable/unknown. The Node Agent retains pre/post authorization and binding validation, and the router accepts a typed failure only for the matching requested operation and throws a safe coded error outside the transport-failure catch. Raw paths, syscall messages and contents never cross this error boundary. Deploy compatible control-plane readers before rebuilding/deploying the guest writer; old guests still return generic failures until replaced. Missing, malformed, stale, mismatched or interrupted responses retain unknown-effect handling and are never retried.
 
-Session distribution batches use one atomic Redis script per append instead of one network round trip per event. Replayed/late IDs are skipped without suppressing the new suffix of a batch; Redis type, connection and other failures still surface to the best-effort publisher. PG remains authoritative. The server injects its `SessionStore` into the Redis reader, which fills internal sequence gaps from PG in pages of at most 128 events before delivering a newer event. This covers publish reordering and retained-window truncation during a live subscription; it does not provide an outbox or immediate recovery of a lost tail without a later event/reconnect.
+Session distribution batches use one atomic Redis script per append instead of one network round trip per event. Replayed/late IDs are skipped without suppressing the new suffix of a batch; Redis type, connection and other failures still surface to the best-effort publisher. PG remains authoritative. The server injects its `SessionStore` into the Redis reader, which fills internal sequence gaps from PG in pages of at most 128 events before delivering a newer event. On an idle Redis read timeout (30 seconds by default), each active stream asks PostgreSQL for the next page of at most 128 committed events. This recovers a lost final publication and advances the cursor past late Redis copies. An unrecoverable reader failure closes the stream so the client can reconnect with its delivered cursor. Blocking readers still use one dedicated Redis connection each. Measure PostgreSQL reads and Redis connection counts under representative fan-out.
+
+Helm uses `/api/health` for process liveness and `/api/ready` for traffic readiness. Readiness checks configured PostgreSQL and Redis connectivity with a shared in-flight probe and a 750 ms HTTP deadline. Provider and guest failures are operation-specific. Readiness does not certify migrations, worker availability or cross-pod workspace access.
 
 Node Agent assignment and session reads run concurrently at each authorization boundary, followed by the dependent user lookup. Checks still run before and after every guest operation, without authorization caching or effect retries. Core records `trinity.guest.rpc.duration_ms` by operation and phase (`metadata`, `environment`, `transport`, `total`); transport includes Node Agent authorization, vsock, guest execution and bounded response decoding. Idle `processRead` long polling can intentionally take 25 seconds and must not be treated as the latency of a browser command.
 
@@ -1340,6 +1344,18 @@ A completed model turn can leave a Work task waiting for the owner's answer. The
 
 Personal Work commits its latest actionable notice in the same PostgreSQL transaction as the event. Updates links to the original session. A new prompt or approval resolution clears the old notice, and closing the Work hides it. Scheduled terminal outcomes use their occurrence row. Approvals awaiting a person can appear for either kind of Work. Only currently owned personal Work is eligible. A separate opt-in in Calendar preferences delivers these notices over the enrolled Web Push subscription. Each delivery row carries a due time and attempt count. Reconciliation enqueues delivery with the terminal status in one database update. The control worker checks current ownership, role, consent, subscription, read status and quiet hours before dispatch. The service worker displays generic text and opens Updates. The notification tag groups retries for one occurrence. Provider acceptance and physical device display are distinct.
 
+An explicitly enrolled WeChat binding can also answer a current Work clarification. The control worker polls the bot's private iLink inbox using a PostgreSQL cursor and accepts only an explicit reply to an accepted notice for the exact private peer. The question remains in authenticated Updates. The admission transaction checks the current owner, role, Work policy, matching destination and 24-hour expiry under the session append lock. It commits a deduplication receipt, a `prompt/queued` event with the original notice reference and consumption of the question. The provider cursor advances once every candidate in the page has been processed. A crash before cursor advancement replays the page without creating a second prompt. System and group messages, general chat input and approval decisions fall outside this contract. Migration 0037 is required.
+
+Telegram uses the same clarification admission and a single durable cursor per bot. The poller verifies both Telegram's private chat ID and sender ID, ignores forwarded or unrelated messages and advances its offset after the database transaction for each admitted reply.
+
+Personal Work exposes `send_message` for short plain text to the owner's opted-in private destination. The tool preflights the channel, then uses existing authenticated approval with the exact text. The database validates the committed prompt, tool call and matching owner decision before queuing the intent with a stable call key. Only the control worker holds channel credentials. It rechecks session access, current policy, source removal or cancellation, quiet hours and configured destination before dispatch. Confirmed provider acceptance is separate from device delivery. Unknown effects are terminal and never repeated. Migration 0038 adds the outbox and expiring capability advertisements. An explicit follow-up message may include an approved UTC send time within 23 hours. The outbox will not dispatch early. This schedules delivery of specific text and grants no additional authority to run the agent.
+
+A one-time Work continuation is authorized through Scheduled Tasks or the existing schedule creation endpoint. It records the finished turn's event sequence and current session policy at creation. The due occurrence and queued prompt commit together under the original session's append lock. New input or a changed policy supersedes the schedule. At execution, the worker checks the exact occurrence, policy, owner and whether another prompt arrived. The occurrence links to the original Work and its result remains in that timeline. Ordinary recurring schedules keep their separate run sessions.
+
+Deferred approval is supported for the prepared private-message effect. The tool records the exact outbox intent and approval request together and completes its tool result with `awaiting_approval`. The agent can finish the turn and release the worker. The authenticated approval route checks the current owner, policy, destination and time limit. The decision, approval event and outbox transition commit together. Expiry or revocation cannot release a send. Deferred file changes use the durable turn path below. Adapters without deferred evidence keep the interactive approval path. The private-message dispatcher applies its ordinary dispatch-time fences after approval.
+
+In distributed personal Work, eligible single-call file overwrites and edits can release their worker and session lock while waiting. The approval ticket binds the original prompt, committed tool call, policy and bounded file fingerprint. The decision and queue wake commit with the audit event. The resumed turn uses the original budget and rechecks current authorization and the target evidence. A durable claim precedes Sandbox dispatch. Recovery after a claim without a result records an unknown effect and stops that turn. Other adapters can opt in by supplying bounded evidence that can be revalidated before dispatch. Browser input, shell commands, sensitive files and multi-call waves keep their existing approval flow. Apply migration 0039 and deploy matching scheduling components and readers before writing these tickets.
+
 Personal context selection reuses one session log snapshot for dialogue, segments and unresolved objectives. Authority is revalidated before dispatch and effects. Automatic archival-fact selection ranks whole word matches after the owner's bounded database lookup. Tool schemas derive from Zod inputs and are cached by schema identity with independent copies for consumers. Compaction budgets space for the prior checkpoint in each subsequent excerpt. Successful HTML and Markdown exports carry distinct, validated bundle paths for dependency-aware verification.
 
 ### Owner tool preferences and stable request assembly (2026-11-29)
@@ -1379,3 +1395,84 @@ elapsed and finalization time. The request-cost panel exposes measured model pha
 and per-request input/cache-read tokens; missing historical values remain unknown.
 These measurements distinguish harness and stream time without asserting provider
 compute time or a guaranteed cache hit. Deploy compatible readers before writers.
+
+### 21.12 Work notification delivery pilot
+
+The Work notification module uses the `WorkNotificationDeliveryPort` contract
+and a PostgreSQL dispatch journal. The control-worker composition runs a bounded
+reconciler independently of schedule/calendar ticks. It projects eligible
+personal Work notices into destination-scoped delivery rows, commits a claim
+before dispatch, and records acceptance or uncertainty. Telegram and personal
+WeChat (ClawBot/iLink) render only a status and authenticated Updates link, using
+operator-verified private-chat enrollments. WeChat requires the matching inbound
+context token, and its explicit acceptance can lack a provider receipt.
+Channel state and credentials remain outside agent
+contexts and ACP. The [multi-channel proposal](always-on-channel-architecture-2026-12-05.md)
+describes subsequent inbound and tool-driven messaging.
+
+### 21.13 Account Telegram integration
+
+Account menu → Integrations pairs a dedicated bot with a private chat. The
+authenticated server verifies bot identity at Telegram and persists an expiring
+pairing hash. The control worker consumes it once from a private Telegram
+update. PostgreSQL holds the tenant and owner binding plus the encrypted bot
+token. The token is scoped to the account and credential ID through the existing
+infrastructure key ring. The browser receives public bot metadata and a
+short-lived pairing link.
+
+The worker reloads connections from PostgreSQL and locks each connection through
+a bounded dispatch or poll. Disconnect removes the credential and opt-in
+state. Turning agent messages off retires the approved destination, so turning
+them back on requires fresh approvals. Clarification admission and external
+effects retain the existing Work authorization and journaling. The channel
+runs independently of the Firecracker guest.
+
+#### Telegram conversation routing
+
+The first ordinary message from a paired Telegram user creates a dedicated
+**Telegram** Chat if the account has never had one. All subsequent messages use
+that same Chat, including after bot rotation or reconnecting. When an account
+already has multiple Telegram chats from earlier versions, use the most recently
+created one. Its older transcripts remain available. Closing the canonical Chat
+stops new Telegram chat prompts without creating a replacement. Pairing confirms
+the recipient and does not reset conversation history.
+
+Keep this conversation separate from Main. A reply can use the prior
+conversation as context, so sharing Main would let ordinary Telegram requests
+draw on the user's Web conversation and return its context to Telegram. OpenClaw
+defaults to a shared Main session for private messages and supports separate
+sessions by sender and channel. It also separates external DM tool policy from
+shared conversation history. Trinity uses a stable, owner-scoped Telegram
+conversation with tools off by default on Telegram turns.
+[OpenClaw session routing](https://docs.openclaw.ai/concepts/provider-routing)
+
+Migration 0041 persists the update receipt and queued prompt in one transaction.
+The owner lock serializes initial Chat creation across connections. Update
+deduplication and outbound delivery remain scoped to the pairing that accepted
+the message. The control worker sends only the matching prompt's final text to
+the original Telegram message. It commits the outbound claim before I/O,
+retries confirmed rate limits and leaves interrupted sends uncertain. Work
+clarification commands resume the Work task that asked the question.
+
+Telegram chat delivery converts supported Markdown into Telegram message
+entities. The committed assistant answer remains in its original format.
+
+The Telegram integration settings let each paired owner opt in to public
+web research. Migration 0042 persists the opt-in, and admission snapshots it
+into the prompt policy. The worker enforces the current preference again. With only public search
+enabled it offers API search, fetch and saved research reads. The configured
+Web Research API retains its provider authorization and accounting. Migration 0043 adds an explicit per-channel allowlist for the same tools
+listed in Account Tool settings. Public research and access to the configured
+browser are separate grants. A Telegram prompt receives live Browser access
+only when both its committed policy and the current pairing allow it. Existing
+account and custom session restrictions remain authoritative. Telegram uses
+ordinary tool approval in Web and cannot use the Work-only proactive
+messaging tool. This setting applies independently of Work delivery.
+
+The account Integrations screen lists supported channels and opens a separate
+settings panel for each. Telegram groups channel tool permissions separately
+from Work delivery preferences. New channel panels must describe their actual
+capabilities and configuration path. WeChat exposes its administrator setup
+status until an account connection flow exists. Disconnect is a connection
+action with explicit confirmation, and removes the pairing without deleting
+conversation history.

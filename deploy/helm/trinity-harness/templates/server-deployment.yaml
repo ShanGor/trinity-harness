@@ -30,7 +30,7 @@ spec:
             - name: http
               containerPort: {{ .Values.server.service.port }}
           readinessProbe:
-            httpGet: { path: /api/health, port: http }
+            httpGet: { path: /api/ready, port: http }
             periodSeconds: 5
           livenessProbe:
             httpGet: { path: /api/health, port: http }
@@ -46,9 +46,5 @@ spec:
         - name: tmp
           emptyDir: {}
         - name: workspace
-          {{- if .Values.workspace.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ include "trinity-harness.fullname" . }}-workspace
-          {{- else }}
-          emptyDir: {}
-          {{- end }}

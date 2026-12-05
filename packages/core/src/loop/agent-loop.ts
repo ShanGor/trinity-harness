@@ -1,3 +1,5 @@
+import type { DeferredToolApprovalPort } from '@trinity-harness/contracts';
+import { isDeepStrictEqual } from 'node:util';
 import { independentFallbackFailure, providerFailureStatus } from './model-retry.js';
 import { pendingSteering, type SessionEvent } from '@trinity-harness/contracts';
 import { createHash } from 'node:crypto';
@@ -128,6 +130,7 @@ function expiredWorkApproval(
 }
 
 export interface AgentLoopOptions {
+  deferredTools?: DeferredToolApprovalPort;
   personalContext?: PersonalContextPort | undefined;
   /** Opt-in stable dialogue segments; legacy selection remains the rollout fallback. */
   stableContextSegments?: boolean | undefined;
@@ -1000,12 +1003,16 @@ export class CoreAgentLoop implements AgentLoop {
               event.promptId === promptId),
         );
       if (await checkCancellation()) reason = 'aborted';
+      const deferred = await this.opts.deferredTools?.current(sessionId, promptId);
+      if (deferred?.state === 'pending' && reason === 'completed')
+        return { reason: 'completed', steps, waitingForApproval: true };
 
       // Prompt gate (docs/design.md §12): the user message is treated like a
       // tool call. Denied ⇒ the row is removed again (never-ran prompts leave
       // no trace, see SessionStore.remove) and the turn ends immediately.
       if (
         reason === 'completed' &&
+        !deferred &&
         gate &&
         gate.decide({ id: `prompt-${promptSeq}`, name: 'prompt', args: promptPreview }) !==
           'allowed'
@@ -1065,6 +1072,109 @@ export class CoreAgentLoop implements AgentLoop {
               (event) => event.type === 'task/step' && event.promptId === promptId,
             ).length;
           }
+        }
+        if (deferred) {
+          const { ticket, state } = deferred;
+          const history = await store.load(sessionId);
+          const savedCall = history[ticket.callSeq - 1];
+          if (
+            savedCall?.type !== 'tool/call' ||
+            savedCall.callId !== ticket.callId ||
+            savedCall.name !== ticket.toolName
+          )
+            throw new Error('Deferred tool call no longer matches its receipt');
+          const hasResult = history
+            .slice(ticket.callSeq)
+            .some((event) => event.type === 'tool/result' && event.callId === ticket.callId);
+          if (!hasResult) {
+            const call = { id: savedCall.callId, name: savedCall.name, args: savedCall.args };
+            let result: ToolResult = {
+              isError: true,
+              value:
+                state === 'dispatching'
+                  ? {
+                      code: 'DEFERRED_EFFECT_UNKNOWN',
+                      effect: 'unknown',
+                      message:
+                        'The previous worker may have started this operation. Inspect current state before taking any further action.',
+                    }
+                  : {
+                      code: 'DEFERRED_EFFECT_NOT_EXECUTED',
+                      effect: 'none',
+                      message:
+                        'The approval was rejected, expired, or the tool evidence or authority changed. Obtain fresh authorization before retrying.',
+                    },
+            };
+            let claimed = false;
+            try {
+              if (
+                reason === 'completed' &&
+                state === 'allowed' &&
+                gate.decide(call) !== 'denied' &&
+                isDeepStrictEqual(ticket.policy, runOpts?.policy) &&
+                isDeepStrictEqual(ticket.effectivePolicy, effectivePolicy)
+              ) {
+                throwIfAborted();
+                await ctx.contextGuard?.();
+                const preparation = await tools.prepare?.(call, ctx);
+                const assessment = await tools.assess?.(call, { ...ctx, preparation });
+                const evidence = await this.deferredEvidence(call, ctx, tools);
+                const summary = preview(assessment?.summary || preview(call.args), 1999);
+                if (
+                  assessment?.decision !== 'unavailable' &&
+                  summary === ticket.argsPreview &&
+                  evidence === ticket.evidence &&
+                  isDeepStrictEqual(preparation?.effect, savedCall.effect) &&
+                  (await this.opts.deferredTools?.claim(
+                    ticket.id,
+                    new Date((this.opts.now ?? Date.now)()),
+                  ))
+                ) {
+                  claimed = true;
+                  result = await this.executeTool(
+                    call,
+                    { ...ctx, preparation, permissionGranted: true },
+                    tools,
+                  );
+                }
+              }
+            } catch (error) {
+              if (claimed) {
+                result = {
+                  isError: true,
+                  value: { code: 'DEFERRED_EFFECT_UNKNOWN', effect: 'unknown' },
+                };
+              }
+              reason = signal?.aborted || isAbortError(error) ? 'aborted' : 'error';
+              if (reason === 'error') detail = 'The deferred action could not safely resume.';
+            }
+            const stored = await this.spillIfLarge(sessionId, call, result);
+            await store.append(
+              sessionId,
+              [
+                {
+                  ...meta(),
+                  type: 'tool/result',
+                  callId: call.id,
+                  value: stored.value,
+                  isError: stored.isError,
+                  effect: savedCall.effect,
+                },
+              ],
+              appendOpts,
+            );
+            sink.emit({ type: 'tool/result', callId: call.id, name: call.name, result: stored });
+            if (state === 'dispatching' || (claimed && result.isError)) {
+              reason = 'error';
+              detail =
+                'The worker stopped after the approved action may have started. Inspect current state before retrying.';
+            } else if (!claimed && result.isError && reason === 'completed') {
+              reason = 'error';
+              detail =
+                'The deferred action was not executed. A new attempt requires current evidence and authorization.';
+            }
+          }
+          if (state !== 'pending') await this.opts.deferredTools?.finish(ticket.id);
         }
         // `promptGated` ⇒ skip the model loop entirely; turn/end still lands.
         while (reason === 'completed') {
@@ -1919,7 +2029,7 @@ export class CoreAgentLoop implements AgentLoop {
                 ? [{ ...meta(), type: 'web/usage' as const, usage: reservation }]
                 : [];
             });
-            await store.append(
+            const recordedCalls = await store.append(
               sessionId,
               [
                 ...wave.map((call) => {
@@ -1931,6 +2041,9 @@ export class CoreAgentLoop implements AgentLoop {
                     name: call.name,
                     args: call.args,
                     effect: preparation.effect,
+                    ...(preparation.privateMessageDestination
+                      ? { privateMessageDestination: preparation.privateMessageDestination }
+                      : {}),
                     ...(preparation.webResearch?.route
                       ? { webResearchRoute: preparation.webResearch.route }
                       : {}),
@@ -1948,6 +2061,7 @@ export class CoreAgentLoop implements AgentLoop {
             // 'ask' calls are resolved inline (isError results, model order
             // preserved); only allowed calls reach the execution pool.
             const presolved = new Map<string, ToolResult>();
+            const blockedByTaskGate = new Set<string>();
             const executable: ToolCall[] = [];
             for (const call of wave) {
               if (preparationFailed.has(call.id)) {
@@ -1974,6 +2088,7 @@ export class CoreAgentLoop implements AgentLoop {
                 continue;
               }
               if (!toolBudgetAllowed) {
+                blockedByTaskGate.add(call.id);
                 presolved.set(call.id, {
                   isError: true,
                   value: {
@@ -2039,7 +2154,7 @@ export class CoreAgentLoop implements AgentLoop {
               const assessment =
                 decision === 'denied' || commandGranted
                   ? undefined
-                  : await tools.assess?.(call, ctx);
+                  : await tools.assess?.(call, { ...ctx, preparation: preparations.get(call.id) });
               if (assessment?.decision === 'unavailable') {
                 presolved.set(call.id, {
                   isError: true,
@@ -2052,6 +2167,13 @@ export class CoreAgentLoop implements AgentLoop {
                 continue;
               }
               if (assessment?.decision === 'ask') decision = 'ask';
+              // This path records a pending intent only. The dispatcher needs a later durable owner decision.
+              if (
+                assessment?.decision === 'ask' &&
+                assessment.deferredApproval &&
+                call.name === 'send_message'
+              )
+                decision = 'allowed';
               if (
                 assessment?.decision === 'allowed' &&
                 assessment.authorized &&
@@ -2084,6 +2206,7 @@ export class CoreAgentLoop implements AgentLoop {
                       ),
                 )
               ) {
+                blockedByTaskGate.add(call.id);
                 presolved.set(call.id, {
                   isError: true,
                   value: {
@@ -2102,6 +2225,58 @@ export class CoreAgentLoop implements AgentLoop {
                   isError: true,
                 });
               } else if (decision === 'ask') {
+                if (
+                  this.opts.deferredTools &&
+                  creation?.type === 'session/created' &&
+                  creation.kind === 'work' &&
+                  toolCalls.length === 1 &&
+                  !runOpts?.taskBudget &&
+                  taskBudget &&
+                  effectivePolicy &&
+                  runOpts?.policy &&
+                  actor &&
+                  tenantId &&
+                  ctx.authenticatedActor === actor &&
+                  !preparations.get(call.id)?.webResearch
+                ) {
+                  const evidence = await this.deferredEvidence(call, ctx, tools);
+                  if (evidence) {
+                    const now = (this.opts.now ?? Date.now)();
+                    const budget = (await store.load(sessionId)).find(
+                      (event) => event.type === 'task/budget' && event.promptId === promptId,
+                    );
+                    const duration =
+                      budget?.type === 'task/budget' ? budget.limits.maxDurationMs : undefined;
+                    const expiresAt = Math.min(
+                      now + 15 * 60_000,
+                      duration === undefined || !budget
+                        ? Infinity
+                        : Date.parse(budget.at) + duration,
+                    );
+                    if (expiresAt <= now)
+                      throw new DOMException('Task deadline reached', 'AbortError');
+                    const suspended = await this.opts.deferredTools.suspend({
+                      id: newId(),
+                      sessionId,
+                      tenantId,
+                      actor,
+                      promptId,
+                      promptSeq,
+                      cancellationSeq: runOpts.cancellationSeq ?? promptSeq,
+                      callSeq: recordedCalls.from,
+                      callId: call.id,
+                      toolName: call.name,
+                      policy: runOpts.policy,
+                      effectivePolicy,
+                      evidence,
+                      argsPreview: preview(assessment?.summary || preview(call.args), 1999),
+                      at: new Date(now).toISOString(),
+                      expiresAt: new Date(expiresAt).toISOString(),
+                    });
+                    if (suspended) return { reason: 'completed', steps, waitingForApproval: true };
+                  }
+                }
+
                 const outcome = await this.gateCall(
                   sessionId,
                   call,
@@ -2229,11 +2404,17 @@ export class CoreAgentLoop implements AgentLoop {
                     callId: call.id,
                     value: result.value,
                     isError: result.isError,
-                    effect: preparation?.effect ??
-                      tools.effectOf?.(call) ?? {
-                        kind: 'unknown' as const,
-                        scope: 'unknown' as const,
-                      },
+                    effect: blockedByTaskGate.has(call.id)
+                      ? {
+                          kind: 'read' as const,
+                          scope: 'control' as const,
+                          evidence: 'none' as const,
+                        }
+                      : (preparation?.effect ??
+                        tools.effectOf?.(call) ?? {
+                          kind: 'unknown' as const,
+                          scope: 'unknown' as const,
+                        }),
                     ...(preparation?.webResearch?.route
                       ? { webResearchRoute: preparation.webResearch.route }
                       : {}),
@@ -2650,6 +2831,19 @@ export class CoreAgentLoop implements AgentLoop {
    * (docs/design.md §17: 工具成功率). Errors stay ToolResults (isError) at
    * the registry layer; here we only observe.
    */
+  private async deferredEvidence(
+    call: ToolCall,
+    ctx: ToolContextInput,
+    tools: ToolRegistry,
+  ): Promise<string | null> {
+    try {
+      return (await tools.deferredEvidence?.(call, ctx)) ?? null;
+    } catch (error) {
+      if (ctx.signal?.aborted) throw error;
+      return null;
+    }
+  }
+
   private async executeTool(
     call: ToolCall,
     ctx: ToolContextInput,

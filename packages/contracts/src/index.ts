@@ -41,3 +41,11 @@ export * from './llm-configuration.js';
 export * from './calendar.js';
 export * from './calendar-time.js';
 export * from './memory-evolution.js';
+
+export * from './work-notifications.js';
+
+export * from './channel-messages.js';
+
+export * from './deferred-tool-approval.js';
+
+export * from './telegram-integration.js';

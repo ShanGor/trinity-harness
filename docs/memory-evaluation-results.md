@@ -39,7 +39,7 @@ explicit schedule-owner delegation. Candidates and playbooks never activate auto
 - SDK transport tests verify quota failure, final source validation, secret-free
   usage and no environment fallback after database configuration activation.
 
-Run mechanisms against a **disposable** migrated PostgreSQL 16 + pgvector database:
+Run mechanisms against a **disposable** migrated PostgreSQL 18 + pgvector database:
 
 ```sh
 DATABASE_URL="$TRINITY_MEMORY_TEST_DATABASE_URL" pnpm db:migrate

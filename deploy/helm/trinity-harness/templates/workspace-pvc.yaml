@@ -1,7 +1,7 @@
-{{- if .Values.workspace.persistence.enabled }}
-# Shared agent workspace (docs/design.md §10/§16). REQUIRED when server or
-# agent-worker run more than one replica each (local-disk BlobStore needs a
-# common filesystem; the S3 adapter is the drop-in replacement).
+{{- if not .Values.workspace.persistence.enabled }}
+{{- fail "The distributed chart requires workspace.persistence.enabled=true and an RWX storage class shared by the server and worker pods" }}
+{{- end }}
+# Shared workspace and blob store used by the server and agent worker.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -10,8 +10,9 @@ metadata:
     {{- include "trinity-harness.labels" . | nindent 4 }}
 spec:
   accessModes: ["ReadWriteMany"]
+  {{- if ne .Values.workspace.persistence.storageClass nil }}
   storageClassName: {{ .Values.workspace.persistence.storageClass | quote }}
+  {{- end }}
   resources:
     requests:
       storage: {{ .Values.workspace.persistence.size | quote }}
-{{- end }}

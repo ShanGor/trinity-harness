@@ -7,6 +7,10 @@ metadata:
     {{- include "trinity-harness.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.controlWorker.replicas }}
+  {{- if or .Values.controlWorker.telegramWorkSecret .Values.controlWorker.wechatWorkSecret }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: control-worker
@@ -26,6 +30,31 @@ spec:
           image: {{ include "trinity-harness.image" (dict "image" .Values.controlWorker.image "global" .Values.global) | quote }}
           imagePullPolicy: IfNotPresent
           {{- include "trinity-harness.envFrom" . | nindent 10 }}
+          {{- if or .Values.controlWorker.telegramWorkSecret .Values.controlWorker.wechatWorkSecret .Values.controlWorker.telegramIntegrationsPublicOrigin }}
+          env:
+            {{- with .Values.controlWorker.telegramIntegrationsPublicOrigin }}
+            - name: TELEGRAM_INTEGRATIONS_PUBLIC_ORIGIN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.controlWorker.telegramWorkSecret }}
+            {{- range $key := list "TELEGRAM_WORK_BOT_TOKEN" "TELEGRAM_WORK_TARGETS" "TELEGRAM_WORK_PUBLIC_ORIGIN" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.controlWorker.telegramWorkSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.controlWorker.wechatWorkSecret }}
+            {{- range $key := list "WECHAT_WORK_TARGETS" "WECHAT_WORK_PUBLIC_ORIGIN" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.controlWorker.wechatWorkSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
           ports:
             - { name: health, containerPort: 3000 }
           readinessProbe:

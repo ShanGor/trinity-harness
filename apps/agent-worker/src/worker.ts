@@ -31,7 +31,11 @@ export interface TurnHandlerDeps {
    * Builds the Loop for a turn, sandboxed to the session's workspace root
    * (`meta.workspaceUri`; legacy Chat is bound durably before execution).
    */
-  createLoop: (sessionId: string, workspaceRoot: string) => AgentLoop;
+  createLoop: (
+    sessionId: string,
+    workspaceRoot: string,
+    admittedPolicy?: TurnTask['policy'],
+  ) => AgentLoop | Promise<AgentLoop>;
   /** Fallback workspace root when the session has no meta row. */
   defaultWorkspaceRoot: string;
   live: LiveEventPublisher;
@@ -112,7 +116,9 @@ export function createTurnHandler(
             action: 'tool/call',
             target: loopEvent.call.name,
             result: 'ok',
-            detail: { argsPreview: JSON.stringify(loopEvent.call.args).slice(0, 500) },
+            ...(loopEvent.call.name === 'send_message'
+              ? {}
+              : { detail: { argsPreview: JSON.stringify(loopEvent.call.args).slice(0, 500) } }),
           });
         } else if (loopEvent.type === 'tool/result') {
           deps.audit.emit({
@@ -128,7 +134,11 @@ export function createTurnHandler(
 
     const execute = async (ordered: TurnTask): Promise<void> => {
       const contextGuard = async (): Promise<void> => {
-        await deps.schedules?.assertRunAuthorized(ordered.sessionId, ordered.actor);
+        await deps.schedules?.assertRunAuthorized(
+          ordered.sessionId,
+          ordered.actor,
+          ordered.promptSeq,
+        );
         const current = await deps.metas.get(ordered.sessionId);
         if (
           current?.closedAt ||
@@ -151,24 +161,24 @@ export function createTurnHandler(
             throw new Error('Execution access revoked');
         }
       };
-      await deps
-        .createLoop(
-          ordered.sessionId,
-          await sessionWorkspaceRoot(meta, deps.defaultWorkspaceRoot, deps.metas),
-        )
-        .run(ordered.sessionId, ordered.prompt, sink, {
-          contextGuard,
-          actor: ordered.actor,
-          tenantId: ordered.tenantId,
-          signal,
-          // M3: permission policy + prompt seq travel with the task (fail-closed
-          // snapshot taken by the server when the prompt was accepted).
-          policy: ordered.policy,
-          promptSeq: ordered.promptSeq,
-          cancellationSeq: ordered.cancellationSeq,
-          // M4 multimodal: attachment content blocks ride with the ordered.
-          ...(ordered.content !== undefined ? { content: ordered.content } : {}),
-        });
+      const loop = await deps.createLoop(
+        ordered.sessionId,
+        await sessionWorkspaceRoot(meta, deps.defaultWorkspaceRoot, deps.metas),
+        ordered.policy,
+      );
+      await loop.run(ordered.sessionId, ordered.prompt, sink, {
+        contextGuard,
+        actor: ordered.actor,
+        tenantId: ordered.tenantId,
+        signal,
+        // M3: permission policy + prompt seq travel with the task (fail-closed
+        // snapshot taken by the server when the prompt was accepted).
+        policy: ordered.policy,
+        promptSeq: ordered.promptSeq,
+        cancellationSeq: ordered.cancellationSeq,
+        // M4 multimodal: attachment content blocks ride with the ordered.
+        ...(ordered.content !== undefined ? { content: ordered.content } : {}),
+      });
     };
     if (deps.sessionRuns)
       await runOrderedPrompts(deps.sessionRuns, deps.store, task, execute, signal);

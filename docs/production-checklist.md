@@ -168,6 +168,9 @@ The [browser tool design](browser-tool-design.md) is implemented in the checkout
 
 ## 1. Data & migrations
 
+- [ ] Verify the target uses PostgreSQL 18 with pgvector available and test the
+      major-version upgrade or restore if replacing an older instance.
+
 - [ ] Apply attachment catalog migration 0018 before matching server/worker readers and writers. Verify cross-tenant pooling, scoped aliases, guest workspace materialization and lost-response recovery in the target deployment. Do not expose raw attachment-pool keys.
 - [ ] Record pooled-original/ingestion retention and storage quota policy. Current code retains them conservatively; automatic collection and abandoned staging cleanup are not enabled. Confirm pool boundaries match encryption/residency requirements.
 
@@ -217,6 +220,10 @@ The [browser tool design](browser-tool-design.md) is implemented in the checkout
       detail match `quota exceeded`).
 
 ## 5. Kubernetes
+
+- [ ] Verify server and agent-worker mount the same RWX workspace, including with
+      one replica each. Test API upload, worker read, artifact download through a
+      different API replica, and reads after a pod restart.
 
 - [ ] `helm lint deploy/helm/trinity-harness` clean; `helm template` reviewed
       for the release values; `helm upgrade --install` succeeds.
@@ -435,3 +442,76 @@ See the [Steering specification](in-flight-steering-gap-analysis.md#9-implementa
       outputs: the last syllable must finish before manual Play ends or phone
       listening resumes. Chromium device-clock and deterministic tests passed;
       local TTS WAV/stream sample counts matched. These do not replace listening.
+
+## Telegram Work notification pilot
+
+- [ ] Apply migration 0036 and deploy the matching control worker with verified
+      owner-only private-chat enrollment and approved Telegram egress.
+- [ ] Start personal Work over ACP, disconnect the client, and verify the generic
+      status and authenticated Updates link on a real Telegram device. Confirm a
+      revoked enrollment, acknowledged notice, and failed or uncertain request
+      cannot cause a duplicate delivery.
+
+## Personal WeChat Work notification pilot
+
+- [ ] Deploy the matching control worker and migration 0036. Configure a
+      verified, opted-in personal WeChat binding with its matching context token
+      and confirm credentials are scoped to the control worker.
+- [ ] Complete a personal Work over ACP, disconnect the browser and check actual
+      phone delivery. Repeat after several hours of inactivity. Validate context
+      refresh, revocation, and a worker restart without duplicate delivery. Record
+      iLink acceptance separately from phone display.
+
+## WeChat Work clarification rollout
+
+- [ ] Apply migration 0037 and deploy matching readers before enabling
+      `receiveReplies` on a verified private binding. Confirm one poller owns
+      the dedicated bot.
+- [ ] In an enrolled pilot, start personal Work in ACP, disconnect, answer the
+      notice in WeChat and reconnect to the original Work. Record a restart
+      between reply admission and cursor advancement and verify one resumed turn.
+      Live acceptance is currently deferred.
+
+## Private message outbox rollout
+
+- [ ] Apply migration 0038 and deploy matching server, agent worker and control
+      worker revisions. Verify explicit target enrollment and the on-screen
+      approval for both immediate and scheduled text.
+- [ ] In an enrolled pilot, confirm quiet-hour deferral, revocation before
+      dispatch, and provider acceptance separately from display on the phone.
+      Live acceptance is currently deferred.
+
+## Work continuation and deferred private approval rollout
+
+- [ ] On matching server, control worker, agent worker and Web builds, schedule
+      a continuation of an idle owned Work. Confirm the same session resumes
+      after worker restart. A newer request, closure or policy change must
+      prevent the scheduled effect.
+- [ ] Prepare a private message for later approval, disconnect and confirm the
+      agent worker is free. Reopen Work, decide once, and verify expiry and
+      revocation prevent delivery. Repeat a decision and verify no second send.
+
+## Durable tool approval rollout
+
+- [x] Local Podman/Firecracker rollout on 2026-12-05: backed up
+      `trinity_harness`, applied migrations 0036–0039 (including 0039), and
+      deployed matching server, agent-worker, control-worker, Browser Runtime,
+      audit-consumer and gateway images. PostgreSQL 18.6, gateway health and
+      readiness, control-worker health, and all six container states passed.
+      No active turns or queued prompts were present before replacement.
+- [ ] Exercise an eligible file approval end to end: verify that the worker is
+      released while waiting and that the original task resumes after a worker
+      restart.
+- [ ] Verify expiry, policy revocation, changed file evidence and concurrent
+      decisions. Interrupt the worker after its dispatch claim and confirm
+      recovery records an unknown result without repeating the operation.
+
+## Architecture review release evidence
+
+| Topology                       | Required revision and components                                                                                                                                 | Evidence still required                                                                                                                                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kubernetes                     | Record the deployed image revision, migration level (at least 0036 for channel pilots), control worker, shared RWX claim and any enabled guest/browser versions. | Verify dependency loss and recovery through the Service. Upload through one replica, produce an artifact in a worker, download through another replica and repeat after restart. Record a backup and restore drill. |
+| Single-host Podman/Firecracker | Record the application revision, migration level, Node Agent version, Browser Runtime binary and guest image generation.                                         | Re-run the authenticated export and strict jailer checks on matching components. Record a backup and restore drill.                                                                                                 |
+| Local integration              | Disposable PostgreSQL 18 with pgvector and Redis. No deployment revision.                                                                                        | Measure idle SSE reconciliation query volume and Redis connections at representative fan-out.                                                                                                                       |
+
+Record the operator, date, revision and outcome alongside each deployment's evidence. Close the channel gates with a verified enrollment and a physical device.

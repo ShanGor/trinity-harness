@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -174,28 +175,41 @@ describe('SkillRuntime and model projection', () => {
       );
       const llm = new FakeLLM(
         (request) => {
-          expect(request.tools?.find((tool) => tool.name === 'browser')?.parameters).toMatchObject({
-            properties: {
-              operation: {
-                enum: live
-                  ? expect.arrayContaining([
-                      'navigate',
-                      'get_page_text',
-                      'read_page',
-                      'read_observation',
-                    ])
-                  : [
-                      'read_observation',
-                      'search_observation',
-                      'export_markdown',
-                      'extract_capture',
-                      'read_capture',
-                      'search_capture',
-                      'export_capture',
-                    ],
-              },
-            },
-          });
+          const parameters = request.tools?.find((tool) => tool.name === 'browser')?.parameters;
+          const schema = z
+            .object({
+              type: z.literal('object'),
+              oneOf: z.array(
+                z.object({
+                  properties: z.object({ operation: z.object({ const: z.string() }) }),
+                }),
+              ),
+            })
+            .parse(parameters);
+          const operations = schema.oneOf.map((branch) => branch.properties.operation.const);
+          if (live)
+            expect(operations).toEqual(
+              expect.arrayContaining([
+                'navigate',
+                'get_page_text',
+                'read_page',
+                'read_observation',
+                'web_search',
+                'web_fetch',
+              ]),
+            );
+          else
+            expect(new Set(operations)).toEqual(
+              new Set([
+                'read_observation',
+                'search_observation',
+                'export_markdown',
+                'extract_capture',
+                'read_capture',
+                'search_capture',
+                'export_capture',
+              ]),
+            );
           expect(request.tools?.some((tool) => tool.name === 'bash')).toBe(true);
           expect(JSON.stringify(request.messages)).not.toContain('--cdp');
           return toolCallThenFinish('load', 'skill', { name: 'agent-browser' });

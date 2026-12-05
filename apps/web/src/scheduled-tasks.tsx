@@ -49,7 +49,10 @@ export function ScheduledTasks({
     minute: number;
     timezone: string;
     mergeAcceptedFacts?: boolean;
+    followUp?: boolean;
+    followUpAt?: string;
   }>();
+  const followUp = !!Form.useWatch('followUp', form) && !consolidation && !replacement;
   const hour = Form.useWatch('hour', form),
     minute = Form.useWatch('minute', form),
     timezone = Form.useWatch('timezone', form);
@@ -351,7 +354,7 @@ export function ScheduledTasks({
             ? 'Enable nightly memory consolidation'
             : consolidation
               ? 'Enable nightly memory review'
-              : 'Create daily schedule'
+              : 'Create schedule'
         }
         open={creating}
         confirmLoading={saving}
@@ -380,15 +383,19 @@ export function ScheduledTasks({
                 sourceSessionId: values.sourceSessionId,
                 timezone: values.timezone,
                 operationId: operation.current,
-                timing: {
-                  kind: 'daily',
-                  hour: values.hour,
-                  minute: values.minute,
-                  weekdays:
-                    replacement?.timing.kind === 'daily'
-                      ? replacement.timing.weekdays
-                      : [0, 1, 2, 3, 4, 5, 6],
-                },
+                ...(followUp ? { continueWork: true as const } : {}),
+                timing:
+                  followUp && values.followUpAt
+                    ? { kind: 'once', at: new Date(values.followUpAt).toISOString() }
+                    : {
+                        kind: 'daily',
+                        hour: values.hour,
+                        minute: values.minute,
+                        weekdays:
+                          replacement?.timing.kind === 'daily'
+                            ? replacement.timing.weekdays
+                            : [0, 1, 2, 3, 4, 5, 6],
+                      },
               });
               setCreating(false);
               form.resetFields();
@@ -447,24 +454,41 @@ export function ScheduledTasks({
                 .map((s) => ({ value: s.sessionId, label: s.title }))}
             />
           </Form.Item>
-          <Form.Item name="hour" label="Hour (0–23)" rules={[{ required: true }]}>
-            <InputNumber min={0} max={23} />
-          </Form.Item>
-          <Form.Item name="minute" label="Minute" rules={[{ required: true }]}>
-            <InputNumber min={0} max={59} />
-          </Form.Item>
+          {!consolidation && !replacement && (
+            <Form.Item name="followUp" valuePropName="checked">
+              <Checkbox>Continue the selected Work once</Checkbox>
+            </Form.Item>
+          )}
+          {followUp ? (
+            <Form.Item
+              name="followUpAt"
+              label="Run once (device local time)"
+              rules={[{ required: true }]}
+            >
+              <Input type="datetime-local" />
+            </Form.Item>
+          ) : (
+            <>
+              <Form.Item name="hour" label="Hour (0–23)" rules={[{ required: true }]}>
+                <InputNumber min={0} max={23} />
+              </Form.Item>
+              <Form.Item name="minute" label="Minute" rules={[{ required: true }]}>
+                <InputNumber min={0} max={59} />
+              </Form.Item>
+            </>
+          )}
           <Form.Item name="timezone" label="Timezone" rules={[{ required: true }]}>
             <Input />
           </Form.Item>
-          {nextRun && (
+          {!followUp && nextRun && (
             <Typography.Paragraph>
               Next run: {nextRun.toLocaleString(undefined, { timeZone: timezone })} ({timezone})
             </Typography.Paragraph>
           )}
           <Typography.Paragraph type="secondary">
-            Enabling authorizes this request to run daily at the selected local time. Each run
-            appears as a separate task. Pausing prevents future runs; use Stop inside a task to
-            cancel an active run.
+            {followUp
+              ? 'The request resumes this Work at the chosen time if its conversation and permissions are unchanged.'
+              : 'The request runs daily in a separate task. Pausing prevents future runs. Use Stop inside the task to cancel an active run.'}
           </Typography.Paragraph>
         </Form>
       </Modal>

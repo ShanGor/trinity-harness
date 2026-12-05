@@ -156,6 +156,36 @@ describe.skipIf(!reachable)('Redis adapters (integration)', () => {
     }
   });
 
+  it('delivers a durable tail without a Redis publication and skips a late publish', async () => {
+    const sessionId = crypto.randomUUID();
+    const key = sessionStreamKey(sessionId);
+    const entries = [{ seq: 1, event: userMsg('first') }];
+    const publisher = new RedisSessionEventPublisher(redis);
+    await publisher.publish(sessionId, entries);
+    const got: number[] = [];
+    const reader = new RedisSessionEventReader(redis, {
+      blockMs: 50,
+      store: {
+        loadRange: async (_id, { afterSeq, toSeq }) => entries.slice(afterSeq, toSeq),
+      },
+    });
+    const handle = reader.open(sessionId, 1, ({ seq }) => got.push(seq));
+    try {
+      await handle.started;
+      const tail = { seq: 2, event: userMsg('durable only') };
+      entries.push(tail);
+      await expect.poll(() => got.length, { timeout: 5000 }).toBe(1);
+      const next = { seq: 3, event: userMsg('later') };
+      entries.push(next);
+      await publisher.publish(sessionId, [tail, next]);
+      await expect.poll(() => got.length, { timeout: 5000 }).toBe(2);
+      expect(got).toEqual([2, 3]);
+    } finally {
+      handle.dispose();
+      await redis.del(key);
+    }
+  });
+
   it('PublishingSessionStore publishes committed events with their PG seqs', async () => {
     // Minimal in-test store fake (packages must not import each other's
     // implementations, AGENTS.md §3 — so no @trinity-harness/core here).

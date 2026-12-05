@@ -312,6 +312,96 @@ describe.skipIf(!reachable)('durable runtime control', () => {
     );
     await metas.setPolicy(source, 'read-only');
   });
+  it('queues a one-time follow-up in unchanged Work and skips a superseded conversation', async () => {
+    const future = '2026-10-24T00:07:00.000Z';
+    const makeWork = async (): Promise<string> => {
+      const id = randomUUID();
+      await metas.create({
+        id,
+        userId: owner.userId,
+        tenantId: owner.tenantId,
+        title: 'Follow-up source',
+        workspaceUri: '/workspace',
+        scope: 'personal',
+        kind: 'work',
+        sessionRole: 'task',
+      });
+      await events.append(id, [
+        {
+          type: 'turn/end',
+          eventId: randomUUID(),
+          at: at.toISOString(),
+          reason: 'completed',
+        },
+      ]);
+      return id;
+    };
+    const original = await makeWork();
+    const changed = await makeWork();
+    const input = {
+      ...definition(),
+      sourceSessionId: original,
+      continueWork: true as const,
+      timing: { kind: 'once' as const, at: future },
+    };
+    const schedule = await schedules.create(owner, input, at);
+    expect((await schedules.create(owner, input, at)).id).toBe(schedule.id);
+    const stale = await schedules.create(
+      owner,
+      { ...input, sourceSessionId: changed, operationId: randomUUID() },
+      at,
+    );
+    await events.append(changed, [
+      {
+        type: 'message/user',
+        eventId: randomUUID(),
+        at: at.toISOString(),
+        surfaceOp: 'append',
+        content: [{ kind: 'text', text: 'Newer user request' }],
+      },
+    ]);
+    await Promise.all([
+      schedules.tick(new Date(future)),
+      new PgScheduleStore(db).tick(new Date(future)),
+    ]);
+    const log = await events.loadRange(original, { afterSeq: 1 });
+    expect(log).toHaveLength(1);
+    expect(log[0]?.event).toMatchObject({
+      type: 'prompt/queued',
+      trigger: { continueWork: true, scheduleId: schedule.id },
+    });
+    expect(
+      (await schedules.inbox(owner)).find((item) => item.scheduleId === schedule.id),
+    ).toMatchObject({ sessionId: original, status: 'queued' });
+    expect(
+      (await schedules.inbox(owner)).find((item) => item.scheduleId === stale.id),
+    ).toMatchObject({ sessionId: null, status: 'skipped' });
+    expect(
+      (await metas.listForIdentity(owner)).find(({ id }) => id === original)?.scheduledRun,
+    ).toBe(false);
+    const queued = log[0]?.event;
+    if (queued?.type !== 'prompt/queued') throw new Error('Missing Work continuation');
+    const promoted = await events.append(
+      original,
+      [
+        {
+          type: 'message/user',
+          eventId: queued.promptId,
+          at: queued.at,
+          surfaceOp: 'append',
+          content: queued.content,
+          trigger: queued.trigger,
+        },
+      ],
+      { actor: owner.userId },
+    );
+    await schedules.assertRunAuthorized(original, owner.userId, promoted.to);
+    await metas.setPolicy(original, 'read-only');
+    await expect(
+      schedules.assertRunAuthorized(original, owner.userId, promoted.to),
+    ).rejects.toThrow('authorization changed');
+  });
+
   it('records missed occurrences without enqueuing a backlog and rejects another owner', async () => {
     const schedule = await schedules.create(owner, definition(), at);
     await schedules.tick(new Date('2026-10-24T02:00:00Z'));

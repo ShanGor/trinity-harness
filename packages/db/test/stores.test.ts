@@ -278,8 +278,14 @@ describe.skipIf(!reachable)('M2 stores (integration)', () => {
 
     // M3: default policy is materialized and can be updated.
     expect((await metas.get(id))!.policy).toBe('workspace-write');
-    await metas.setPolicy(id, 'read-only');
+    await expect(
+      metas.setPolicy(id, 'full-access', { ...ownerIdentity, tenantId: otherTenantId }),
+    ).rejects.toThrow('Session no longer available');
+    expect((await metas.get(id))!.policy).toBe('workspace-write');
+    await metas.setPolicy(id, 'read-only', ownerIdentity);
     expect((await metas.get(id))!.policy).toBe('read-only');
+    const page = await audit.query({ tenantId, sessionId: id, action: 'session/policy' });
+    expect(page.records).toMatchObject([{ userId: owner.id, sessionId: id, result: 'ok' }]);
   });
 
   it('derives scheduled-run identity from historical triggers after subsequent turns', async () => {

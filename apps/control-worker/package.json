@@ -10,12 +10,13 @@
   },
   "dependencies": {
     "@trinity-harness/contracts": "*",
+    "@trinity-harness/core": "*",
     "@trinity-harness/db": "*",
+    "@trinity-harness/memory": "*",
     "dotenv": "^18.0.4",
     "fastify": "^5.12.5",
+    "mdast-util-from-markdown": "2.0.3",
     "tsx": "^4.23.15",
-    "zod": "^4.6.5",
-    "@trinity-harness/core": "*",
-    "@trinity-harness/memory": "*"
+    "zod": "^4.6.5"
   }
 }

@@ -9,27 +9,7 @@ import {
 } from '@trinity-harness/shared';
 import { WebResearchPreferenceOptions } from './web-research-settings';
 
-const labels: Record<(typeof configurableToolSchema.options)[number], string> = {
-  browser: 'Browser',
-  research: 'Research notes',
-  calendar: 'Calendar',
-  persona: 'Update personal profile',
-  recall: 'Recall conversations and memory',
-  memory_propose: 'Propose archival memories',
-  memory_merge: 'Merge archival memories',
-  read_file: 'Read workspace files',
-  read_blob: 'Read attachments',
-  glob: 'Find files',
-  write_file: 'Write files',
-  edit_file: 'Edit files',
-  bash: 'Run commands',
-  skill: 'Load skills',
-  subagent: 'Delegate tasks',
-  lsp_hover: 'Code information',
-  lsp_symbols: 'Code symbols',
-  lsp_diagnostics: 'Code diagnostics',
-  lsp_rename: 'Rename code symbols',
-};
+import { toolLabels } from './tool-labels';
 
 export function ToolSettingsModal({
   client,
@@ -187,12 +167,12 @@ export function ToolSettingsModal({
               htmlFor={`tool-${name}`}
               style={{ display: 'flex', alignItems: 'center', minHeight: 44, flex: 1 }}
             >
-              {labels[name]}
+              {toolLabels[name]}
               {accountDenied ? ' · disabled in account' : ''}
             </label>
             <Switch
               id={`tool-${name}`}
-              aria-label={labels[name]}
+              aria-label={toolLabels[name]}
               checked={!accountDenied && !preferences.disabledTools.includes(name)}
               disabled={!loaded || saving || !editable || accountDenied}
               onChange={(enabled) =>

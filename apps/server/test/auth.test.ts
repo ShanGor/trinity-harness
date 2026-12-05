@@ -144,6 +144,7 @@ class FakeUserStore implements UserStore {
 }
 
 class FakeMetaStore implements SessionMetaStore {
+  constructor(private readonly audit: FakeAudit) {}
   private readonly metas = new Map<string, SessionMeta>();
   async create(meta: Omit<SessionMeta, 'createdAt'>): Promise<void> {
     this.metas.set(meta.id, { ...meta, createdAt: new Date().toISOString() });
@@ -156,9 +157,23 @@ class FakeMetaStore implements SessionMetaStore {
       (m) => !m.closedAt && m.tenantId === identity.tenantId && m.userId === identity.userId,
     );
   }
-  async setPolicy(sessionId: string, policy: string): Promise<void> {
+  async setPolicy(
+    sessionId: string,
+    policy: string,
+    actor?: Pick<Identity, 'userId' | 'tenantId'>,
+  ): Promise<void> {
     const meta = this.metas.get(sessionId);
     if (meta) this.metas.set(sessionId, { ...meta, policy });
+    if (actor) {
+      this.audit.emit({
+        ...actor,
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        sessionId,
+        action: 'session/policy',
+        result: 'ok',
+      });
+    }
   }
   async setTitleIfEmpty(sessionId: string, title: string): Promise<void> {
     const meta = this.metas.get(sessionId);
@@ -182,8 +197,8 @@ async function makeApp() {
   const store = new MemorySessionStore();
   const hasher = new FakeHasher();
   const users = new FakeUserStore(hasher);
-  const metas = new FakeMetaStore();
   const audit = new FakeAudit();
+  const metas = new FakeMetaStore(audit);
   const sandbox = new FakeSandbox();
   const app = await buildServer(
     {

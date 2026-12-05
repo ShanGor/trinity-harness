@@ -5,7 +5,14 @@ export const ACTIONS = Object.freeze([
   { name: 'nod', label: '点头同意', category: '日常', duration: 1.8, key: 'n' },
   { name: 'shakeHead', label: '摇头拒绝', category: '日常', duration: 2, key: 'x' },
   { name: 'bow', label: '谢谢鞠躬', category: '日常', duration: 2.4, key: 'b' },
-  { name: 'thinking', label: '认真思考', category: '助手状态', duration: 3.5, loop: true, key: 'y' },
+  {
+    name: 'thinking',
+    label: '认真思考',
+    category: '助手状态',
+    duration: 3.5,
+    loop: true,
+    key: 'y',
+  },
   { name: 'listening', label: '竖起耳朵', category: '助手状态', duration: 3, loop: true, key: 'l' },
   { name: 'speaking', label: '开口说话', category: '助手状态', duration: 2, loop: true, key: 'v' },
   { name: 'confused', label: '有点困惑', category: '助手状态', duration: 2.6, key: 'q' },
@@ -15,7 +22,14 @@ export const ACTIONS = Object.freeze([
   { name: 'dance', label: '摇摆舞', category: '开心表演', duration: 4, loop: true, key: 'd' },
   { name: 'spin', label: '转个圈圈', category: '开心表演', duration: 2.2, key: 's' },
   { name: 'robotDance', label: '机械舞', category: '开心表演', duration: 4, loop: true, key: 'r' },
-  { name: 'walkInPlace', label: '原地踏步', category: '开心表演', duration: 2, loop: true, key: '8' },
+  {
+    name: 'walkInPlace',
+    label: '原地踏步',
+    category: '开心表演',
+    duration: 2,
+    loop: true,
+    key: '8',
+  },
   { name: 'workout', label: '一起锻炼', category: '开心表演', duration: 4, loop: true, key: '9' },
   { name: 'celebrate', label: '庆祝时刻', category: '开心表演', duration: 3.2, key: '0' },
   { name: 'peekaboo', label: '躲猫猫', category: '儿童游戏', duration: 3.2, key: 'p' },
@@ -35,7 +49,19 @@ export const ACTIONS = Object.freeze([
   { name: 'scared', label: '害怕躲闪', category: '情绪表情', duration: 2, key: '5' },
   { name: 'dizzy', label: '晕头转向', category: '情绪表情', duration: 3, loop: true, key: '6' },
   { name: 'sneeze', label: '阿嚏一下', category: '情绪表情', duration: 2.4, key: '7' },
-])
+]);
 
-export const ACTION_MAP = new Map(ACTIONS.map((action) => [action.name, action]))
-export const EMOTIONS = Object.freeze(['neutral', 'happy', 'excited', 'thinking', 'sad', 'angry', 'sleepy', 'surprised', 'confused', 'love', 'dizzy'])
+export const ACTION_MAP = new Map(ACTIONS.map((action) => [action.name, action]));
+export const EMOTIONS = Object.freeze([
+  'neutral',
+  'happy',
+  'excited',
+  'thinking',
+  'sad',
+  'angry',
+  'sleepy',
+  'surprised',
+  'confused',
+  'love',
+  'dizzy',
+]);

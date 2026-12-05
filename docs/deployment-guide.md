@@ -138,6 +138,10 @@ ZENDRIVER_INTEGRATION=1 ZENDRIVER_BINARY=/absolute/path/to/zendriver-mcp pnpm ex
 
 It checks Unicode evidence, input replacement, key/click behavior, PNG capture, successful receipts and offline screenshot replay. Ordinary deterministic tests fake MCP/runtime peers. Public-site bot-defense improvements have not been measured; compare user-identified failing sites separately before changing the default driver.
 
+## Server readiness
+
+Helm routes traffic only after `GET /api/ready` can reach the configured PostgreSQL and Redis instances. It returns HTTP 503 on probe failure and HTTP 200 on recovery. `GET /api/health` stays available for process liveness. Verify migration state, worker availability, shared workspace access, guest runtime and provider capacity through their own release checks.
+
 ## Runtime latency diagnostics
 
 On one development machine, give each process a different Prometheus port. Restart the existing process with its port setting rather than starting a second queue consumer or binding the same API port twice. For example, run these in separate terminals in place of the usual server/worker commands:
@@ -421,3 +425,192 @@ emptiness before migration, then rechecks before seeding.
 ### Personal Work outcomes and notifications
 
 Apply migrations 0029 and 0030 and roll compatible Web, API, agent-worker and control-worker images together. Deploy compatible readers before new writers. Older clients reject the additional task states and nullable schedule IDs, and older event readers may reject the empty-answer recovery kind. Before enabling closed-app delivery, configure the four WEB_PUSH values documented in .env.example on the API and workers. The owner enrolls the device and explicitly opts into personal Work and scheduled task notifications in Calendar preferences. Updates retains the execution and opens its original session. A missing push configuration leaves in-app access available. Validate the device with the browser closed and with quiet hours active.
+
+## PostgreSQL 18 and shared deployment storage
+
+Provision PostgreSQL 18 with pgvector before applying the full migration chain.
+Install the extension files on the database server even if Memory Evolution is
+disabled. Migration 0028 enables `vector`. Where the application migration role
+cannot create the extension, have the database administrator enable it first
+in the target database. An existing PostgreSQL 16 or 17 installation needs the
+operator's PostgreSQL major-version upgrade or a tested dump/restore into 18.
+Application migrations run after the database upgrade.
+
+In Kubernetes, the API and agent worker mount the same ReadWriteMany claim at
+`workspace.mountPath`. The claim is enabled by default. Choose an RWX-capable
+`workspace.persistence.storageClass`, or leave it null when the cluster default
+supports RWX. Keep an explicit empty string for a pre-provisioned classless PV.
+Preserve the existing claim/class when updating a working release. Confirm an
+attachment uploaded to the API can be opened by a worker, and a worker artifact
+can be downloaded through another API replica after a restart.
+
+## Telegram account setup
+
+Apply migrations 0040–0043 and deploy matching Web, API, agent-worker and control-worker code.
+Scheduling and the existing credential encryption key ring must be configured.
+Allow the API and control worker to reach `api.telegram.org` through their
+deployment egress policy. If that route uses an HTTP or HTTPS CONNECT proxy, set
+`TELEGRAM_HTTPS_PROXY` in the API and control worker environments. The Podman
+deployment reads it from `.env`. This proxy applies only to Telegram Bot API calls.
+
+Open the account menu and select **Integrations → Telegram**. Enter the token for a
+dedicated bot created with BotFather. Open the pairing link in Telegram, press
+**Start** in the private chat, then check pairing status in Trinity. Turn on
+Work notifications, clarification replies, or agent messages as needed.
+Agent messages still require Work approval.
+
+After pairing, ordinary private text messages use one dedicated **Telegram**
+conversation for your account. Reconnecting or changing bots keeps that history.
+Keep the conversation open in the Web app to continue receiving answers.
+Trinity sends the final text as a reply to the original Telegram message.
+Under **Tools**, enable **Public web search** to use the configured Web
+Research API, or expand **Account tool permissions** to select individual
+tools for Telegram. Public search can work without live Browser access.
+Account and conversation restrictions still apply, and approval requests are
+handled in the Web app. The **Work delivery** section controls notifications,
+clarification replies and approved agent messages from Work. Work clarification commands resume the task that asked the
+question.
+
+To disconnect, open **Telegram connection actions**, select **Disconnect
+Telegram**, then confirm. This removes the pairing and stops Telegram delivery.
+The conversation history stays in Trinity.
+
+Select **Integrations → WeChat** for the admin setup status. Pairing and
+permissions for WeChat still use the [operator setup](#personal-wechat-work-notification-pilot).
+
+Optionally set `TELEGRAM_INTEGRATIONS_PUBLIC_ORIGIN` to the canonical HTTPS Web
+origin for notification links. Helm uses
+`controlWorker.telegramIntegrationsPublicOrigin`. Without an origin, open
+Updates directly in the app. Use a bot with no webhook or other poller. Remove
+any old operator enrollment for that account before pairing it in the UI.
+
+## Telegram personal Work notification pilot
+
+Apply migration 0036 and run the matching control worker with scheduling enabled.
+The pilot mirrors recent, unread personal Work outcomes already committed to
+Updates. It uses generic status text and a link to Updates that requires Trinity
+authentication. The Telegram path covers manually started Work. Scheduled-run
+outcomes and existing Web Push continue through their existing delivery path.
+
+Use a dedicated bot. Have each participant explicitly opt in and start a private
+chat with it. Verify ownership of both the Trinity account and the Telegram chat
+through the operator enrollment process before adding the recipient. Record the
+enrollment time in UTC. Configure these three values only on the control worker:
+
+- `TELEGRAM_WORK_BOT_TOKEN` contains the bot credential.
+- `TELEGRAM_WORK_TARGETS` is a JSON array of `tenantId`, `userId`, `chatId`
+  (positive private-chat ID as a string), and `enrolledAt` per verified binding.
+- `TELEGRAM_WORK_PUBLIC_ORIGIN` is the canonical HTTPS origin of the Web app.
+
+The Podman deploy script scopes these settings to the control-worker container.
+On Helm, reference an existing Secret with those three keys via
+`controlWorker.telegramWorkSecret`. Permit the control worker to reach
+`api.telegram.org` through the deployment's approved HTTPS egress. To withdraw a
+binding, stop all old sender instances before changing the enrollment settings
+and starting the updated control worker. Never roll old and new lists concurrently.
+
+Notices past 24 hours, already read, superseded, or attached to inaccessible Work
+are ineligible. The dispatcher honors account quiet hours. A confirmed rate-limit
+response can be retried with provider timing. An interrupted send has a durable
+unknown outcome and is not resent automatically. Telegram acceptance is recorded
+as a provider receipt. Device display, inbound replies, enrollment UI, and a
+model-callable `send_message` tool are separate acceptance or implementation steps.
+
+For Telegram clarification replies, apply migration 0037 and set
+`receiveReplies: true` on each enrolled target that opts in. Run a single
+control-worker poller for the bot. Disable any Telegram webhook or other
+client consuming that bot's updates before enabling polling. The owner reads
+the question in Updates and sends `/reply <notice-id> <answer>`. All Telegram
+bindings on the bot share a cursor. Replies only apply to the owner's current
+accepted clarification notice.
+
+## Approved private messages from Work
+
+Apply migration 0038 before deploying matching server, agent worker and control
+worker code. Set `allowAgentMessages: true` on an owner’s opted-in private
+Telegram or WeChat target. In personal Work, the owner can request that the
+agent send up to 1,000 characters of plain text to that channel. Trinity shows
+the exact text in the standard approval flow. Approval queues the message for
+the control worker. Queued means the intent was saved. Provider acceptance
+and device delivery are separate outcomes. An owner can approve a scheduled
+follow-up message by specifying a UTC send time within 23 hours. Quiet hours can delay dispatch
+and a message expires after 24 hours. Removing the opt-in and replacing the
+control worker stops sending to that target.
+
+If the owner requests approval later, the agent can prepare the private
+message as a pending approval and finish the current turn. Return to the
+original Work to decide it. The decision must arrive within 24 hours and
+before any approved scheduled send time. The worker still checks the
+destination, current policy and quiet hours at dispatch.
+
+## Schedule a one-time Work continuation
+
+Open Scheduled Tasks and select **Continue the selected Work once**. Choose a
+finished, owned personal Work and enter the next request and local run time.
+The API equivalent is `continueWork: true` with an absolute UTC `once` schedule.
+The run resumes the original conversation if its committed history and
+permissions still match. A newer prompt or changed permissions skips the
+occurrence. Pause before the due time to revoke the schedule. Use Stop in
+Work after admission. As with other ordinary schedules, a delay of more than
+one minute past the due time records a missed occurrence.
+
+## Deferred file approval in Work
+
+Apply migration 0039 and deploy matching server, agent worker and control
+worker with scheduling enabled. A bounded file overwrite or edit that requires
+approval can now wait without holding a worker. Use the usual Work approval
+controls within 15 minutes or before the existing task deadline. The original
+turn resumes only if the policy, prompt and file evidence still match.
+
+## Personal WeChat Work notification pilot
+
+The control worker can deliver the same recent, unread personal Work notices to
+an enrolled WeChat ClawBot private chat. It sends a short Chinese status and a
+link to authenticated Updates. Deploy the matching control worker on a database
+with migration 0036 applied. Enable its approved HTTPS egress to
+`ilinkai.weixin.qq.com`. The adapter uses the default iLink API origin.
+
+1. Pair a dedicated ClawBot using Tencent's supported enrollment. Verify that
+   the opted-in Trinity account and WeChat private chat belong to the same
+   person. Have that person send a message in the paired chat to obtain its
+   context token. Use enrollment data you control and do not paste credentials
+   into terminal output, model inputs or logs.
+2. Set `WECHAT_WORK_PUBLIC_ORIGIN` to the canonical HTTPS origin of the Trinity
+   Web app. Set `WECHAT_WORK_TARGETS` to a JSON array of at most five verified
+   bindings. Populate `tenantId`, `userId` and the UTC `enrolledAt` from
+   the Trinity enrollment. Populate `botId` with the raw `ilink_bot_id`,
+   `botToken` with the credential from that same bot, `peerId` with the exact
+   private `ilink_user_id`, and `contextToken` with the `context_token` from
+   its matching inbound message. Tencent's client keeps per-account
+   credentials and a context-token file under its configured state directory.
+   Use the matching account entries as private enrollment input. Enter the
+   three numeric components of the pairing client's iLink-compatible version
+   as `channelVersion`.
+3. Pass those two environment values only to the control worker. Podman scopes
+   them automatically. On Helm, store them in a dedicated existing Secret and
+   point `controlWorker.wechatWorkSecret` to it. Stop the old sender instances
+   before replacing or revoking a binding. During a token refresh for the same
+   pairing, retain the original `enrolledAt` so previously sent notices stay
+   deduplicated.
+
+iLink can acknowledge a request without returning a provider message ID. The
+journal records this as acceptance with no receipt. An unknown result is not
+retried. Provisioning and context-token refresh are operator-managed for this
+pilot. Confirm actual phone delivery after a fresh message and after several
+hours of inactivity. Test expired bindings, revocation, and worker restart
+against the same private peer.
+
+To enable inbound Work clarification for an owner who opted in, apply migration
+0037 and deploy compatible server and agent worker readers before starting the
+updated control worker. Set `receiveReplies: true` on that owner's existing
+WeChat target. Run one polling process per bot and stop any other client polling
+that bot before enabling this mode. A new clarification notice includes a
+`/reply <notice-id> <answer>` instruction. The user can read the question in
+Updates and send the command in the enrolled private chat within 24 hours.
+Accepted replies resume the original Work through the durable prompt queue.
+Remove `receiveReplies` and replace the control worker to stop polling for that
+binding. The bot credential and context token stay in the control worker.
+
+[Tencent pairing instructions](https://github.com/Tencent/openclaw-weixin/blob/main/README.zh_CN.md)
+· [Tencent account storage](https://github.com/Tencent/openclaw-weixin/blob/main/src/auth/accounts.ts)
+· [Tencent iLink protocol](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)

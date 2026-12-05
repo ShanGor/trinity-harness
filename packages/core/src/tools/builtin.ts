@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
+import type { ToolContext } from '@trinity-harness/contracts';
 import type { ToolResult } from '@trinity-harness/contracts';
-import { readFileOptionsSchema } from '@trinity-harness/contracts';
+import { effectResourcePathSchema, readFileOptionsSchema } from '@trinity-harness/contracts';
 import { z } from 'zod';
 import { workspaceCopy, workspaceCopyPaths } from './workspace-copy.js';
 import { isAbsolute, relative } from 'node:path';
@@ -7,7 +9,7 @@ import { prefixCommandArgv, literalCommandArgv, matchesCommandPrefix } from './c
 
 import { defineTool } from './define-tool.js';
 import { classifyBashCommand, isReadOnlyBashCommand } from './bash-classifier.js';
-import { bashReferencesSensitiveFile } from './sensitive-files.js';
+import { bashReferencesSensitiveFile, isSensitiveFilePath } from './sensitive-files.js';
 import { assessFileChange, assessTargetedEdit } from './file-assessment.js';
 
 export const readFileTool = defineTool({
@@ -16,7 +18,9 @@ export const readFileTool = defineTool({
     kind: 'read',
     scope: 'workspace',
     evidence: 'observation',
-    resourcePaths: [args.path],
+    ...(effectResourcePathSchema.safeParse(args.path).success
+      ? { resourcePaths: [args.path] }
+      : {}),
   }),
   description:
     'Inspect workspace UTF-8 text with bounded streaming reads. Prefer this over Bash for file inspection. Defaults: 64 KiB and 2000 lines; maxBytes may be raised to 1 MiB. offset selects a 1-based starting line. Continue by passing the returned continuation as cursor (omit offset); this seeks directly, supports long lines and rejects changed files. startsMidLine/endsMidLine mark partial lines. totalLines is available only at EOF. Sensitive paths may require approval.',
@@ -39,8 +43,23 @@ export const readFileTool = defineTool({
   },
 });
 
+async function deferredFileEvidence(path: string, ctx: ToolContext): Promise<string | null> {
+  if (
+    !effectResourcePathSchema.safeParse(path).success ||
+    isSensitiveFilePath(path) ||
+    path.startsWith('model-context/')
+  )
+    return null;
+  const result = await ctx.sandbox.readFile(path, { maxBytes: 100_000, signal: ctx.signal });
+  if (result.truncated || result.content.includes('\uFFFD')) return null;
+  return createHash('sha256')
+    .update(JSON.stringify([ctx.workspaceRoot, path, result.content]))
+    .digest('hex');
+}
+
 export const writeFileTool = defineTool({
   name: 'write_file',
+  deferredEvidence: (args, ctx) => deferredFileEvidence(args.path, ctx),
   assess: (args, ctx) => assessFileChange(args.path, ctx, false),
   effect: { kind: 'mutation', scope: 'workspace', evidence: 'none' },
   description:
@@ -57,6 +76,7 @@ export const writeFileTool = defineTool({
 
 export const editFileTool = defineTool({
   name: 'edit_file',
+  deferredEvidence: (args, ctx) => deferredFileEvidence(args.path, ctx),
   assess: (args, ctx) => assessTargetedEdit(args, ctx),
   effect: { kind: 'mutation', scope: 'workspace', evidence: 'none' },
   description:

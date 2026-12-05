@@ -141,7 +141,12 @@ describe('explicit trusted CDP attachment', () => {
       if (args[0] === '--version')
         return { stdout: 'agent-browser 0.38.2', stderr: '', exitCode: 0, outputOverflow: false };
       if (args.includes('cdp-url')) probes++;
-      return { stdout: '', stderr: 'spawn agent-browser ENOENT', exitCode: 1, outputOverflow: false };
+      return {
+        stdout: '',
+        stderr: 'spawn agent-browser ENOENT',
+        exitCode: 1,
+        outputOverflow: false,
+      };
     };
     await expect(access.authorize('s', 'get_page_text', undefined)).rejects.toMatchObject({
       code: 'CDP_PROBE_FAILED',

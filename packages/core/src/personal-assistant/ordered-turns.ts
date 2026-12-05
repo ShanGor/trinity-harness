@@ -15,6 +15,16 @@ export async function runOrderedPrompts(
       const entries = await store.loadRange(task.sessionId, { afterSeq: 0 });
       const target = entries.find((entry) => entry.seq === task.promptSeq)?.event;
       if (target?.type !== 'prompt/queued') {
+        if (
+          task.approvalResumeId &&
+          (target?.type !== 'message/user' ||
+            entries.some(
+              ({ event }) =>
+                (event.type === 'turn/end' || event.type === 'prompt/discarded') &&
+                event.promptId === target.eventId,
+            ))
+        )
+          return;
         await execute(task);
         return;
       }
@@ -70,6 +80,9 @@ export async function runOrderedPrompts(
                       at: event.at,
                       surfaceOp: 'append',
                       content: event.content,
+                      ...(event.clarificationNoticeId
+                        ? { clarificationNoticeId: event.clarificationNoticeId }
+                        : {}),
                       ...(event.delivery ? { delivery: event.delivery } : {}),
                       ...(event.trigger ? { trigger: event.trigger } : {}),
                       ...(event.revision ? { revision: event.revision } : {}),

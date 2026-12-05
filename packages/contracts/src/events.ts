@@ -127,6 +127,8 @@ export const userMessageEventSchema = z.object({
   content: z.array(contentBlockSchema),
   trigger: scheduleTriggerSchema.optional(),
   revision: messageRevisionProvenanceSchema.optional(),
+  // Server-bound Work question for authenticated channel continuations.
+  clarificationNoticeId: z.uuid().optional(),
   delivery: promptDeliverySchema.optional(),
 });
 
@@ -152,6 +154,10 @@ export const removedMessageEventSchema = z.object({
 export const toolCallEventSchema = z.object({
   ...baseFields,
   type: z.literal('tool/call'),
+  privateMessageDestination: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   effect: toolEffectSchema.optional(),
   /** Secret-free prepared route; replay must never infer it from current settings. */
   webResearchRoute: webResearchRouteSchema.optional(),
@@ -187,6 +193,8 @@ export const compactionSummaryEventSchema = z.object({
 export const approvalRequestedEventSchema = z.object({
   ...baseFields,
   type: z.literal('approval/requested'),
+  waitsForTool: z.literal(true).optional(),
+  deferred: z.literal(true).optional(),
   approvalId: z.uuid(),
   toolCallId: z.string().min(1),
   toolName: z.string().min(1),
@@ -196,6 +204,7 @@ export const approvalRequestedEventSchema = z.object({
 export const approvalResolvedEventSchema = z.object({
   ...baseFields,
   type: z.literal('approval/resolved'),
+  deferredToolCallId: z.string().optional(),
   approvalId: z.uuid(),
   outcome: z.enum(['allowed', 'rejected']),
   decidedBy: z.string().min(1),
@@ -256,6 +265,8 @@ export const queuedPromptEventSchema = z.object({
   policy: permissionPolicySchema,
   trigger: scheduleTriggerSchema.optional(),
   revision: messageRevisionProvenanceSchema.optional(),
+  // Server-bound Work question for authenticated channel continuations.
+  clarificationNoticeId: z.uuid().optional(),
   delivery: promptDeliverySchema.optional(),
 });
 export const discardedPromptEventSchema = z.object({

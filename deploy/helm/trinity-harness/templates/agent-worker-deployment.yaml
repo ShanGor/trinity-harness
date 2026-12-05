@@ -49,9 +49,5 @@ spec:
         - name: tmp
           emptyDir: {}
         - name: workspace
-          {{- if .Values.workspace.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ include "trinity-harness.fullname" . }}-workspace
-          {{- else }}
-          emptyDir: {}
-          {{- end }}

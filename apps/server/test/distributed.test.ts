@@ -141,7 +141,7 @@ describe.skipIf(!hasInfra)('M2 distributed topology (integration)', () => {
       store,
       workspaceRoot: WS_DIR,
       queue,
-      eventReader: new RedisSessionEventReader(redis, { blockMs: 500 }),
+      eventReader: new RedisSessionEventReader(redis, { blockMs: 500, store: pgStore }),
       liveEvents: new RedisLiveEventSubscriber(redis),
     });
 
@@ -218,6 +218,37 @@ describe.skipIf(!hasInfra)('M2 distributed topology (integration)', () => {
     redis.disconnect();
     await pool.end();
   }, 30000);
+
+  it('delivers a final PG commit after its Redis publication is lost', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/sessions', payload: {} });
+    expect(created.statusCode).toBe(201);
+    const { sessionId } = created.json<{ sessionId: string }>();
+    sessionIds.push(sessionId);
+    const stream = await fetch(`${baseUrl}/api/sessions/${sessionId}/events`, {
+      signal: AbortSignal.timeout(8_000),
+    });
+    const sse = new SseReader(stream.body!.getReader());
+    try {
+      const committed = await pgStore.append(
+        sessionId,
+        [
+          {
+            type: 'turn/end',
+            reason: 'completed',
+            eventId: crypto.randomUUID(),
+            at: new Date().toISOString(),
+          },
+        ],
+        { actor: 'test' },
+      );
+      expect(await sse.next()).toMatchObject({
+        id: committed.to,
+        event: { type: 'session/turn_status', status: 'completed' },
+      });
+    } finally {
+      sse.cancel();
+    }
+  }, 10_000);
 
   it('POST enqueues → worker runs → SSE relays seq-id events + live deltas → resume replays', async () => {
     const created = await fetch(`${baseUrl}/api/sessions`, {

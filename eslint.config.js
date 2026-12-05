@@ -2,6 +2,43 @@ import js from '@eslint/js';
 import importPlugin from 'eslint-plugin-import';
 import tseslint from 'typescript-eslint';
 
+// Register workspace dependencies here alongside design §5.3.
+const packageDependencies = {
+  'client-acp': ['shared'],
+  contracts: [],
+  core: ['contracts', 'shared'],
+  db: ['contracts', 'shared'],
+  'media-gateway': ['contracts'],
+  memory: ['contracts'],
+  otel: [],
+  redis: ['contracts', 'shared'],
+  shared: ['contracts'],
+};
+const dependencyZones = Object.entries(packageDependencies).map(([name, allowed]) => ({
+  target: `./packages/${name}`,
+  from: [
+    './apps',
+    ...Object.keys(packageDependencies)
+      .filter(
+        (other) =>
+          other !== name && !allowed.includes(other) && !(name === 'db' && other === 'memory'),
+      )
+      .map((other) => `./packages/${other}`),
+  ],
+  message: 'Follow the workspace dependency graph (design §5.3).',
+}));
+
+// The PG retrieval suite shares the plain memory benchmark dataset.
+dependencyZones.push(
+  { target: './packages/db/src', from: ['./packages/memory'], message: 'Use contracts.' },
+  {
+    target: './packages/db/test',
+    from: ['./packages/memory'],
+    except: ['./test/eval/fixtures.ts'],
+    message: 'Only the shared memory benchmark dataset is allowed.',
+  },
+);
+
 export default tseslint.config(
   {
     ignores: ['**/dist/**', '**/node_modules/**', '**/coverage/**', 'ref/**', '**/scripts/**'],
@@ -20,36 +57,7 @@ export default tseslint.config(
       },
     },
     rules: {
-      // Dependency-direction gate (AGENTS.md §3): packages/contracts must stay
-      // dependency-free; new implementation packages must be registered here.
-      'import/no-restricted-paths': [
-        'error',
-        {
-          zones: [
-            {
-              target: './packages/memory',
-              from: ['./packages/core', './packages/db', './packages/shared'],
-              message: 'Memory Evolution depends only on contracts; assemble adapters in apps.',
-            },
-            {
-              target: './packages/contracts',
-              from: './packages/memory',
-              message: 'contracts must not import implementation packages (AGENTS.md §3.1)',
-            },
-            {
-              // packages/contracts must not import implementation packages.
-              target: './packages/contracts',
-              from: './packages/db',
-              message: 'contracts must not import implementation packages (AGENTS.md §3.1)',
-            },
-            {
-              target: './packages/contracts',
-              from: './packages/shared',
-              message: 'contracts must not import implementation packages (AGENTS.md §3.1)',
-            },
-          ],
-        },
-      ],
+      'import/no-restricted-paths': ['error', { zones: dependencyZones }],
       'import/no-cycle': ['error', { maxDepth: 5 }],
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
       '@typescript-eslint/no-empty-object-type': 'off',

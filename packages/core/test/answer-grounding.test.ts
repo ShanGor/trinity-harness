@@ -122,6 +122,7 @@ describe('final answer grounding', () => {
         detail: page.text,
         callId: 'two',
         evidenceSeq: 5,
+        provider: 'browser',
       },
     ]);
   });

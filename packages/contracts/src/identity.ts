@@ -171,6 +171,7 @@ export const configurableToolSchema = z.enum([
   'lsp_symbols',
   'lsp_diagnostics',
   'lsp_rename',
+  'send_message',
 ]);
 export const toolPreferencesSchema = z
   .object({
@@ -283,7 +284,12 @@ export interface SessionMetaStore {
   /** Hide a session from history and deny future access; preserve its event log. */
   close(sessionId: string): Promise<void>;
   /** M3: update the permission policy (session/set_config_option). */
-  setPolicy(sessionId: string, policy: PermissionPolicy | string): Promise<void>;
+  /** Authenticated policy writes must commit the audit record with the change. */
+  setPolicy(
+    sessionId: string,
+    policy: PermissionPolicy | string,
+    actor?: Pick<Identity, 'userId' | 'tenantId'>,
+  ): Promise<void>;
 }
 
 /**

@@ -31,7 +31,7 @@ import {
   personalCalendarItems,
   personalWorkUpdates as workUpdates,
 } from './schema.js';
-import { computeEventHash, GENESIS_HASH } from './session-store.js';
+import { computeEventHash, GENESIS_HASH, PgSessionStore } from './session-store.js';
 
 function record(row: typeof assistantSchedules.$inferSelect): ScheduleRecord {
   return scheduleRecordSchema.parse({
@@ -53,7 +53,7 @@ function owned(identity: Identity) {
 /** Due occurrences and queued user-delegated work commit in one PG transaction. */
 export class PgScheduleStore implements ScheduleStore {
   constructor(private readonly db: Db) {}
-  async assertRunAuthorized(sessionId: string, actor: string): Promise<void> {
+  async assertRunAuthorized(sessionId: string, actor: string, promptSeq?: number): Promise<void> {
     const [run] = await this.db
       .select({ occurrence: scheduleOccurrences, schedule: assistantSchedules })
       .from(scheduleOccurrences)
@@ -62,7 +62,15 @@ export class PgScheduleStore implements ScheduleStore {
         sql`${scheduleOccurrences.id} = (
           select (q.payload->'trigger'->>'occurrenceId')::uuid from ${sessionEvents} q
           where q.session_id = ${sessionId} and q.type = 'prompt/queued'
-          and q.payload->'trigger'->>'kind' = 'schedule' limit 1
+          and q.payload->'trigger'->>'kind' = 'schedule'
+          and (
+            q.payload->'trigger'->>'continueWork' is distinct from 'true'
+            or q.payload->>'promptId' = (
+              select active.payload->>'eventId' from ${sessionEvents} active
+              where active.session_id = ${sessionId} and active.seq = ${promptSeq ?? null}::bigint
+            )
+          )
+          limit 1
         )`,
       )
       .limit(1);
@@ -101,6 +109,22 @@ export class PgScheduleStore implements ScheduleStore {
         throw new Error('Scheduled execution authorization changed');
     }
     const definition = scheduleDefinitionSchema.parse(run.schedule.definition);
+    if (definition.continueWork) {
+      const [newer] = await this.db
+        .select({ seq: sessionEvents.seq })
+        .from(sessionEvents)
+        .where(
+          and(
+            eq(sessionEvents.sessionId, sessionId),
+            sql`${sessionEvents.seq} > ${definition.continuationSeq ?? -1}`,
+            sql`${sessionEvents.type} in ('prompt/queued', 'message/user')`,
+            sql`coalesce(${sessionEvents.payload}->>'promptId', ${sessionEvents.payload}->>'eventId')
+             is distinct from ${run.occurrence.promptId}::text`,
+          ),
+        )
+        .limit(1);
+      if (newer) throw new Error('Scheduled execution authorization changed');
+    }
     const [source] = await this.db
       .select()
       .from(sessions)
@@ -128,7 +152,10 @@ export class PgScheduleStore implements ScheduleStore {
           definition.sourcePolicy,
           parsePermissionPolicy(source.policy ?? 'workspace-write'),
         )) ||
-      JSON.stringify(parsePermissionPolicy(source.policy ?? 'workspace-write')) !== target.policy
+      (definition.continueWork
+        ? run.schedule.revision !== run.occurrence.revision || run.occurrence.status !== 'queued'
+        : JSON.stringify(parsePermissionPolicy(source.policy ?? 'workspace-write')) !==
+          target.policy)
     )
       throw new Error('Scheduled execution authorization changed');
   }
@@ -168,10 +195,10 @@ export class PgScheduleStore implements ScheduleStore {
         .from(assistantSchedules)
         .where(and(owned(identity), eq(assistantSchedules.operationId, operationId)));
       if (previous) {
-        if (
-          JSON.stringify(scheduleDefinitionSchema.parse(previous.definition)) !==
-          JSON.stringify(definition)
-        )
+        const prior = scheduleDefinitionSchema.parse(previous.definition);
+        delete prior.sourcePolicy;
+        delete prior.continuationSeq;
+        if (JSON.stringify(prior) !== JSON.stringify(definition))
           throw new Error('Schedule operation conflict');
         return record(previous);
       }
@@ -205,6 +232,29 @@ export class PgScheduleStore implements ScheduleStore {
         owner.role === 'viewer'
       )
         throw new Error('An owned personal Work session is required');
+      let continuation:
+        | { continuationSeq: number; sourcePolicy: ReturnType<typeof parsePermissionPolicy> }
+        | undefined;
+      if (definition.continueWork) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${source.id}))`);
+        const [current] = await tx
+          .select()
+          .from(sessions)
+          .where(eq(sessions.id, source.id))
+          .for('share');
+        const [last] = await tx
+          .select({ seq: sessionEvents.seq, type: sessionEvents.type })
+          .from(sessionEvents)
+          .where(eq(sessionEvents.sessionId, source.id))
+          .orderBy(desc(sessionEvents.seq))
+          .limit(1);
+        if (!current || current.closedAt || last?.type !== 'turn/end')
+          throw new Error('Follow-up requires an idle Work session with a finished turn');
+        continuation = {
+          continuationSeq: Number(last.seq),
+          sourcePolicy: parsePermissionPolicy(current.policy ?? 'workspace-write'),
+        };
+      }
       const count = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(assistantSchedules)
@@ -220,7 +270,7 @@ export class PgScheduleStore implements ScheduleStore {
           userId: identity.userId,
           operationId,
           revision: 1,
-          definition,
+          definition: { ...definition, ...continuation },
           enabled: true,
           nextFireAt: next.toISOString(),
           reviewCatchupInitialized: true,
@@ -508,6 +558,20 @@ export class PgScheduleStore implements ScheduleStore {
         }
         // Expired history gets one visible gap marker, then jump into the bounded window.
         const expired = review && !reviewWithinCatchupWindow(definition, scheduledAt, at);
+        if (definition.continueWork)
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${definition.sourceSessionId}))`,
+          );
+        const unchanged = definition.continueWork
+          ? (
+              await tx
+                .select({ seq: sessionEvents.seq })
+                .from(sessionEvents)
+                .where(eq(sessionEvents.sessionId, definition.sourceSessionId))
+                .orderBy(desc(sessionEvents.seq))
+                .limit(1)
+            )[0]?.seq === BigInt(definition.continuationSeq ?? -1)
+          : true;
         const [source] = await tx
           .select()
           .from(sessions)
@@ -529,6 +593,7 @@ export class PgScheduleStore implements ScheduleStore {
           )
           .limit(1);
         const allowed =
+          unchanged &&
           source &&
           owner &&
           !source.closedAt &&
@@ -584,7 +649,7 @@ export class PgScheduleStore implements ScheduleStore {
                 ? 'overlap'
                 : 'due';
         const id = review && previous ? previous.id : randomUUID(),
-          sessionId = randomUUID(),
+          sessionId = definition.continueWork ? definition.sourceSessionId : randomUUID(),
           promptId = randomUUID();
         const values = {
           id,
@@ -613,19 +678,20 @@ export class PgScheduleStore implements ScheduleStore {
             : await tx.insert(scheduleOccurrences).values(values).onConflictDoNothing().returning();
         if (inserted && reason === 'due' && source) {
           const policy = parsePermissionPolicy(source.policy ?? 'workspace-write');
-          await tx.insert(sessions).values({
-            id: sessionId,
-            tenantId: schedule.tenantId,
-            userId: schedule.userId,
-            title: definition.title,
-            workspaceUri: source.workspaceUri,
-            kind: 'work',
-            sessionRole: 'task',
-            creationOperationId: attempt > 1 ? promptId : id,
-            originSessionId: source.id,
-            scope: 'personal',
-            policy: JSON.stringify(policy),
-          });
+          if (!definition.continueWork)
+            await tx.insert(sessions).values({
+              id: sessionId,
+              tenantId: schedule.tenantId,
+              userId: schedule.userId,
+              title: definition.title,
+              workspaceUri: source.workspaceUri,
+              kind: 'work',
+              sessionRole: 'task',
+              creationOperationId: attempt > 1 ? promptId : id,
+              originSessionId: source.id,
+              scope: 'personal',
+              policy: JSON.stringify(policy),
+            });
           const events: SessionEvent[] = [
             {
               type: 'session/created',
@@ -648,6 +714,7 @@ export class PgScheduleStore implements ScheduleStore {
               content: [{ kind: 'text', text: scheduledRequest(definition, scheduledAt) }],
               trigger: {
                 kind: 'schedule',
+                ...(definition.continueWork ? { continueWork: true } : {}),
                 ...(definition.consolidation
                   ? {
                       consolidation: definition.consolidation,
@@ -662,20 +729,27 @@ export class PgScheduleStore implements ScheduleStore {
               },
             },
           ];
-          // Same append lock, sequence, schema and hash semantics as SessionStore.
-          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionId}))`);
-          let hash = GENESIS_HASH;
-          for (const [index, raw] of events.entries()) {
-            const event = sessionEventSchema.parse(raw);
-            hash = computeEventHash(sessionId, index + 1, hash, event);
-            await tx.insert(sessionEvents).values({
-              sessionId,
-              seq: BigInt(index + 1),
-              type: event.type,
-              payload: event,
+          if (definition.continueWork) {
+            await new PgSessionStore(tx).append(sessionId, [events[1]!], {
               actor: schedule.userId,
-              prevHash: hash,
+              expectedLastSeq: definition.continuationSeq,
             });
+          } else {
+            // Same append lock, sequence, schema and hash semantics as SessionStore.
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${sessionId}))`);
+            let hash = GENESIS_HASH;
+            for (const [index, raw] of events.entries()) {
+              const event = sessionEventSchema.parse(raw);
+              hash = computeEventHash(sessionId, index + 1, hash, event);
+              await tx.insert(sessionEvents).values({
+                sessionId,
+                seq: BigInt(index + 1),
+                type: event.type,
+                payload: event,
+                actor: schedule.userId,
+                prevHash: hash,
+              });
+            }
           }
         }
         // Keep the review cursor on its day until a durable terminal result is reconciled.

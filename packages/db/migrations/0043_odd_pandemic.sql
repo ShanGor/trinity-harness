@@ -1,0 +1,1 @@
+ALTER TABLE "telegram_connections" ADD COLUMN "enabled_tools" jsonb DEFAULT '[]'::jsonb NOT NULL;

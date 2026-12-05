@@ -22,7 +22,7 @@ import { buildServer } from '../src/index.js';
 
 const WS_DIR = mkdtempSync(path.join(tmpdir(), 'trinity-api-'));
 
-function makeApp() {
+function makeApp(isReady?: () => Promise<boolean>) {
   const store = new MemorySessionStore();
   const sandbox = new FakeSandbox();
   const llm = new FakeLLM(
@@ -33,6 +33,7 @@ function makeApp() {
   tools.register(writeFileTool);
   return buildServer({
     store,
+    isReady,
     workspaceRoot: WS_DIR,
     createLoop: () =>
       new CoreAgentLoop({
@@ -64,6 +65,19 @@ describe('buildServer', () => {
     const res = await fetch(`${baseUrl}/api/health`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it('keeps liveness available during a readiness failure', async () => {
+    let ready = false;
+    const probeApp = await makeApp(async () => ready);
+    try {
+      expect((await probeApp.inject('/api/health')).statusCode).toBe(200);
+      expect((await probeApp.inject('/api/ready')).statusCode).toBe(503);
+      ready = true;
+      expect((await probeApp.inject('/api/ready')).statusCode).toBe(200);
+    } finally {
+      await probeApp.close();
+    }
   });
 
   it('full round-trip: create session, stream SSE, post prompt, committed message', async () => {

@@ -51,7 +51,7 @@ export function computeEventHash(
  * monotonic `(session_id, seq)` across concurrent writers.
  */
 export class PgSessionStore implements SessionStore {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Pick<Db, 'select' | 'transaction' | 'delete'>) {}
 
   async append(
     sessionId: string,
@@ -147,6 +147,11 @@ export class PgSessionStore implements SessionStore {
         // Keep one actionable update per personal Work. Opening a later prompt clears
         // the previous notice. Scheduled executions use their own occurrence inbox.
         if (event.type === 'turn/end' || event.type === 'approval/requested') {
+          const noDeferredNotice = sql`not exists(select 1 from session_events request
+            join private_message_outbox m on m.id::text=request.payload->>'approvalId'
+            where request.session_id=personal_work_updates.session_id
+            and request.payload->>'eventId'=personal_work_updates.notice_id::text
+            and request.type='approval/requested' and m.state='awaiting_approval')`;
           const terminalPrompt = event.type === 'turn/end' ? (event.promptId ?? null) : null;
           let status: string | ReturnType<typeof completedWorkStatus> = 'needs_approval';
           if (event.type === 'turn/end') {
@@ -170,11 +175,12 @@ export class PgSessionStore implements SessionStore {
                 and (${terminalPrompt}::text is null
                   or coalesce(e.payload->>'promptId',e.payload->>'eventId')=${terminalPrompt}::text)))
             on conflict(session_id) do update set notice_id=excluded.notice_id,status=excluded.status,
-              at=excluded.at,push_after=excluded.push_after,attempts=0,read_at=null`);
+              at=excluded.at,push_after=excluded.push_after,attempts=0,read_at=null
+              where ${event.type === 'approval/requested'} or ${noDeferredNotice}`);
           // A scheduled run may have ended while an approval was outstanding.
           if (event.type === 'turn/end')
             await tx.execute(
-              sql`delete from personal_work_updates where session_id=${sessionId} and status='needs_approval'`,
+              sql`delete from personal_work_updates where session_id=${sessionId} and status='needs_approval' and ${noDeferredNotice}`,
             );
         } else if (event.type === 'message/removed') {
           await tx.execute(sql`delete from personal_work_updates u using session_events notice

@@ -84,6 +84,7 @@ export interface RunTurnOptions {
 }
 
 export interface TurnOutcome {
+  waitingForApproval?: true;
   reason: 'completed' | 'aborted' | 'error';
   steps: number;
 }

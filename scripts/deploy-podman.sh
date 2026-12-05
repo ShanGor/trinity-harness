@@ -35,6 +35,20 @@ env.BROWSER_RUNTIME_PORT = String(runtime.browserPort);
 fs.writeFileSync(path.join(state, 'runtime.json'), JSON.stringify({...runtime, nodeToken: env.NODE_RUNTIME_TOKEN, browserToken: env.BROWSER_RUNTIME_TOKEN}), {mode: 0o600});
 env.PORT = api;
 env.HOST = '127.0.0.1';
+const telegramProxy = env.TELEGRAM_HTTPS_PROXY;
+delete env.TELEGRAM_HTTPS_PROXY;
+fs.writeFileSync(path.join(state, 'telegram-env'), telegramProxy ? `TELEGRAM_HTTPS_PROXY=${telegramProxy}\n` : '', {mode: 0o600});
+const channelEnv = {};
+for (const key of [
+  'TELEGRAM_WORK_BOT_TOKEN', 'TELEGRAM_WORK_TARGETS', 'TELEGRAM_WORK_PUBLIC_ORIGIN', 'TELEGRAM_INTEGRATIONS_PUBLIC_ORIGIN',
+  'WECHAT_WORK_TARGETS', 'WECHAT_WORK_PUBLIC_ORIGIN'
+]) {
+  if (env[key] !== undefined) {
+    channelEnv[key] = env[key];
+    delete env[key];
+  }
+}
+fs.writeFileSync(path.join(state, 'control-env'), Object.entries(channelEnv).map(([k,v]) => `${k}=${v}`).join('\n') + '\n', {mode: 0o600});
 fs.writeFileSync(path.join(state, 'env'), Object.entries(env).map(([k,v]) => `${k}=${v}`).join('\n') + '\n', {mode: 0o600});
 fs.writeFileSync(path.join(state, 'workspace'), env.WORKSPACE_ROOT);
 fs.writeFileSync(path.join(state, 'gateway.json'), JSON.stringify({
@@ -89,8 +103,11 @@ for service in "${SERVICES[@]}"; do
   name="trinity-$service"
   if podman container exists "$name"; then podman stop --time 60 "$name" >/dev/null; podman rm "$name" >/dev/null; fi
   SERVICE_ENV=()
+  if [[ "$service" == server || "$service" == control-worker ]]; then
+    SERVICE_ENV+=(--env-file "$STATE/telegram-env")
+  fi
   if [[ "$service" == control-worker ]]; then
-    SERVICE_ENV=(-e "PORT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).controlPort' "$STATE/runtime.json")")
+    SERVICE_ENV+=(--env-file "$STATE/control-env" -e "PORT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).controlPort' "$STATE/runtime.json")")
   fi
   podman run -d --name "$name" --restart unless-stopped "${COMMON[@]}" "${SERVICE_ENV[@]}" localhost/trinity-app node "apps/$service/node_modules/tsx/dist/cli.mjs" "apps/$service/src/main.ts"
 done

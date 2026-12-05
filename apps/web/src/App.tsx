@@ -89,6 +89,7 @@ import { WorkspaceBrowser } from './workspace-browser';
 import { LlmAdministration, LlmSessionSettings } from './llm-settings';
 import { UserManagement } from './user-management';
 import { SessionSettingsModal } from './session-settings';
+import { IntegrationSettingsModal } from './integration-settings';
 import { ToolSettingsModal } from './tool-settings';
 import { SpeechSettingsModal } from './speech-settings';
 import { loadTimelineWithPrompt } from './conversation-history';
@@ -145,6 +146,7 @@ type PendingApproval = {
   toolName: string;
   title: string;
   argsPreview: string;
+  deferred?: true;
 };
 
 const client = new AcpClient({
@@ -256,6 +258,7 @@ export default function App() {
     else if (params.get('calendar') === '1') setPage('calendar');
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [integrationSettingsOpen, setIntegrationSettingsOpen] = useState(false);
   const [toolSettingsOpen, setToolSettingsOpen] = useState(false);
   const [speechSettingsOpen, setSpeechSettingsOpen] = useState(false);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -476,6 +479,7 @@ export default function App() {
             toolName: event.update.toolName,
             title: event.update.title,
             argsPreview: event.update.argsPreview,
+            deferred: event.update.deferred,
           });
         } else {
           setApproval(null);
@@ -497,7 +501,7 @@ export default function App() {
         if (event.status === 'completed' || event.status === 'aborted') {
           const status = event.status;
           setBusy(false);
-          setApproval(null);
+          setApproval((pending) => (pending?.deferred ? pending : null));
           setItems((items) => settleAssistantItems(items, status));
           if (sessionRef.current) voiceCallTerminalRef.current?.(sessionRef.current);
         }
@@ -1666,6 +1670,7 @@ export default function App() {
                 { key: 'memory', label: 'Memory' },
                 { key: 'voice', label: 'Voice settings' },
                 { key: 'tools', label: 'Tool settings' },
+                { key: 'integrations', label: 'Integrations' },
                 ...(user.role === 'admin'
                   ? [
                       { key: 'llm', label: 'Administration · AI configuration' },
@@ -1677,6 +1682,7 @@ export default function App() {
               ],
               onClick: ({ key }) => {
                 if (key === 'memory') setPage('memory');
+                if (key === 'integrations') setIntegrationSettingsOpen(true);
                 if (key === 'tools') setToolSettingsOpen(true);
                 if (key === 'voice') setSpeechSettingsOpen(true);
                 if (key === 'users') setUserManagementOpen(true);
@@ -1710,6 +1716,13 @@ export default function App() {
             currentUserId={user.id}
             onClose={() => setUserManagementOpen(false)}
             onReauthenticate={logout}
+          />
+        )}
+        {integrationSettingsOpen && (
+          <IntegrationSettingsModal
+            key={user.id}
+            client={client}
+            onClose={() => setIntegrationSettingsOpen(false)}
           />
         )}
         {toolSettingsOpen && (

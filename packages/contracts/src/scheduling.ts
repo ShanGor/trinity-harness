@@ -45,14 +45,20 @@ export const scheduleDefinitionSchema = z
     mergeAcceptedFacts: z.boolean().optional(),
     sourcePolicy: permissionPolicySchema.optional(),
     requestSource: calendarSourceSchema.optional(),
+    continueWork: z.literal(true).optional(),
+    continuationSeq: z.number().int().positive().optional(),
   })
   .strict();
 export type ScheduleDefinition = z.infer<typeof scheduleDefinitionSchema>;
 // Calendar timing and provenance are written atomically by CalendarStore, never caller metadata.
 export const scheduleCreateSchema = scheduleDefinitionSchema
-  .omit({ sourcePolicy: true, requestSource: true })
+  .omit({ sourcePolicy: true, requestSource: true, continuationSeq: true })
   .extend({ operationId: z.uuid() })
   .refine((input) => input.timing.kind !== 'calendar', 'Create calendar tasks through Calendar')
+  .refine(
+    (input) => !input.continueWork || (input.timing.kind === 'once' && !input.consolidation),
+    'Work continuation requires a one-time schedule',
+  )
   .refine(
     (input) => !input.mergeAcceptedFacts || input.consolidation === 'memory',
     'Fact merging requires memory consolidation',
@@ -109,13 +115,14 @@ export interface ScheduleStore {
   ): Promise<ScheduleRecord | null>;
   inbox(identity: Identity): Promise<InboxItem[]>;
   acknowledge(identity: Identity, id: string, at: Date): Promise<void>;
-  assertRunAuthorized(sessionId: string, actor: string): Promise<void>;
+  assertRunAuthorized(sessionId: string, actor: string, promptSeq?: number): Promise<void>;
   /** Transactionally materializes due runs in the existing PG prompt outbox. */
   tick(at: Date, signal?: AbortSignal): Promise<void>;
 }
 
 export const scheduleTriggerSchema = z.object({
   kind: z.literal('schedule'),
+  continueWork: z.literal(true).optional(),
   consolidation: z.enum(['review', 'memory']).optional(),
   mergeAcceptedFacts: z.boolean().optional(),
   scheduleId: z.uuid(),

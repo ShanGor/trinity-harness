@@ -274,6 +274,7 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
   const store = new MemorySessionStore();
   const owner = meta();
   const ids = [randomUUID(), randomUUID()];
+  const noticeId = randomUUID();
   await store.append(
     owner.id,
     ids.map((promptId, i) => ({
@@ -283,6 +284,7 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
       promptId,
       content: [{ kind: 'text' as const, text: `request ${i}` }],
       ...(i === 0 ? { delivery: { mode: 'phone' as const, depth: 'brief' as const } } : {}),
+      ...(i === 1 ? { clarificationNoticeId: noticeId } : {}),
       actor: owner.userId,
       tenantId: owner.tenantId,
       policy: parsePermissionPolicy('read-only'),
@@ -304,6 +306,9 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
     calls.push(ordered.prompt);
     const user = (await store.load(owner.id))[ordered.promptSeq - 1]!;
     expect(user.type).toBe('message/user');
+    expect(user.type === 'message/user' && user.clarificationNoticeId).toBe(
+      ordered.prompt === 'request 1' ? noticeId : undefined,
+    );
     expect(user.type === 'message/user' ? user.delivery : null).toEqual(
       ordered.prompt === 'request 0' ? { mode: 'phone', depth: 'brief' } : undefined,
     );

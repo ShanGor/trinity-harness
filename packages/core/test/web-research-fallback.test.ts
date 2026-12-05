@@ -316,3 +316,28 @@ describe('Automatic Web Research fallback', () => {
     expect(f.runtime.execute).not.toHaveBeenCalled();
   });
 });
+
+it('keeps public research on the API even when given a live Browser adapter', async () => {
+  const fixture = setup('auto');
+  const tool = createBrowserTool({
+    store: fixture.store,
+    blobs: memoryBlobs(),
+    runtime: fixture.runtime,
+    publicResearchOnly: true,
+    now: () => new Date('2026-11-30T00:00:00.000Z'),
+    webResearch: {
+      provider: fixture.provider,
+      limiter: { acquire: async () => true },
+      resolvePreference: async () => 'browser',
+    },
+  });
+  const navigation = { operation: 'navigate', url: 'https://example.com' };
+  expect(tool.parameters.safeParse(navigation).success).toBe(false);
+  expect(await tool.execute(navigation, fixture.ctx)).toMatchObject({
+    isError: true,
+    value: { code: 'NOT_AUTHORIZED' },
+  });
+  const args = { operation: 'web_fetch', url: 'https://93.184.216.34/page' };
+  const preparation = await tool.prepare!(args, fixture.ctx);
+  expect(preparation.webResearch?.route).toMatchObject({ kind: 'deepseek-api', preference: 'api' });
+});

@@ -90,6 +90,12 @@ describe.skipIf(!reachable)('durable memory consolidation', () => {
         'insert into users(id,tenant_id,email,password_hash,role) values($1,$2,$3,$4,$5)',
         [identity.userId, identity.tenantId, `${identity.userId}@test.invalid`, 'unused', 'member'],
       );
+      const enrollment = await memory.savePersona(identity, {
+        content: '',
+        autoSaveEnabled: true,
+        operationId: randomUUID(),
+        expectedRevision: 0,
+      });
       const original = { id: randomUUID() };
       await metas.create({
         id: original.id,
@@ -204,7 +210,7 @@ describe.skipIf(!reachable)('durable memory consolidation', () => {
               content: '',
               autoSaveEnabled: false,
               operationId: randomUUID(),
-              expectedRevision: 0,
+              expectedRevision: enrollment.revision,
             });
           return memory.savePersona(...args);
         },
@@ -213,7 +219,7 @@ describe.skipIf(!reachable)('durable memory consolidation', () => {
       const save = () =>
         toolCallThenFinish('nightly-save', 'persona', {
           operation: 'update',
-          expectedRevision: 0,
+          expectedRevision: enrollment.revision,
           sourceQuote: 'My name is Alex',
           sourceEpisodeId: originalId,
           sourceEventId: originalId,

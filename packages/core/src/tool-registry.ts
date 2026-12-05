@@ -106,6 +106,22 @@ export class CoreToolRegistry implements ToolRegistry {
     });
   }
 
+  async deferredEvidence(call: ToolCall, ctx: ToolContextInput): Promise<string | null> {
+    const def = this.tools.get(call.name);
+    const parsed = def?.parameters.safeParse(call.args);
+    if (!def?.deferredEvidence || !parsed?.success) return null;
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(5000),
+      ...(ctx.signal ? [ctx.signal] : []),
+    ]);
+    return def.deferredEvidence(parsed.data, {
+      ...ctx,
+      callId: call.id,
+      signal,
+      sandbox: this.sandbox.withSignal?.(signal) ?? this.sandbox,
+    });
+  }
+
   async assess(call: ToolCall, ctx: ToolContextInput): Promise<ToolAssessment> {
     const def = this.tools.get(call.name);
     const parsed = def?.parameters.safeParse(call.args);

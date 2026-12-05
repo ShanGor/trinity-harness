@@ -107,6 +107,7 @@ export class RedisSessionEventReader implements SessionEventReader {
     sessionId: string,
     afterSeq: number,
     handler: (entry: { seq: number; event: SessionEvent }) => void,
+    onFailure?: () => void,
   ): Disposable & { started: Promise<void> } {
     const key = sessionStreamKey(sessionId);
     const blockMs = this.opts?.blockMs ?? 30_000;
@@ -118,8 +119,10 @@ export class RedisSessionEventReader implements SessionEventReader {
     // Resolves once the resume cursor is established — the caller may then
     // safely PG-fill the gap [afterSeq, firstRetainedSeq) without racing.
     let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
+    let failStart!: (error: Error) => void;
+    const started = new Promise<void>((resolve, reject) => {
       markStarted = resolve;
+      failStart = reject;
     });
 
     void (async () => {
@@ -137,34 +140,39 @@ export class RedisSessionEventReader implements SessionEventReader {
       markStarted();
 
       let delivered = afterSeq;
+      const recoverPage = async (toSeq: number, requireFullPage: boolean): Promise<number> => {
+        if (!this.opts?.store) return 0;
+        const entries = await this.opts.store.loadRange(sessionId, { afterSeq: delivered, toSeq });
+        if (stopped) return 0;
+        if (requireFullPage && entries.length !== toSeq - delivered)
+          throw new Error('Session distribution gap is missing from the durable log');
+        for (const entry of entries) {
+          if (stopped) break;
+          if (entry.seq !== delivered + 1) throw new Error('Invalid durable gap sequence');
+          handler(entry);
+          delivered = entry.seq;
+        }
+        return entries.length;
+      };
 
       while (!stopped) {
         const res = (await conn.xread('COUNT', 128, 'BLOCK', blockMs, 'STREAMS', key, cursor)) as
           [string, [string, string[]][]][] | null;
-        if (!res) continue; // timeout — loop (BLOCK is also our shutdown point)
+        if (!res) {
+          // A lost tail publication has no later sequence to reveal the gap.
+          // Reconcile one bounded page per idle read and advance past late publishes.
+          if (await recoverPage(delivered + 128, false)) cursor = seqToId(delivered);
+          continue;
+        }
         for (const [, entries] of res) {
           for (const [id, fields] of entries) {
             if (stopped) return;
-            const raw = fields[fields.indexOf('data') + 1];
-            if (raw === undefined) continue;
             const seq = idToSeq(id);
+            const raw = fields[fields.indexOf('data') + 1];
+            if (raw === undefined) throw new Error('Missing session stream payload');
             const event = sessionEventSchema.parse(JSON.parse(raw));
-            // Late publishers and Redis truncation can leave internal gaps.
-            // Repair from PG before advancing the consumer's durable cursor.
-            while (this.opts?.store && delivered + 1 < seq) {
-              const toSeq = Math.min(seq - 1, delivered + 128);
-              const missing = await this.opts.store.loadRange(sessionId, {
-                afterSeq: delivered,
-                toSeq,
-              });
-              if (missing.length !== toSeq - delivered)
-                throw new Error('Session distribution gap is missing from the durable log');
-              for (const entry of missing) {
-                if (stopped) return;
-                if (entry.seq !== delivered + 1) throw new Error('Invalid durable gap sequence');
-                handler(entry);
-                delivered = entry.seq;
-              }
+            while (!stopped && this.opts?.store && delivered + 1 < seq) {
+              await recoverPage(Math.min(seq - 1, delivered + 128), true);
             }
             if (stopped) return;
             handler({ seq, event });
@@ -173,9 +181,11 @@ export class RedisSessionEventReader implements SessionEventReader {
           }
         }
       }
-    })().catch((err) => {
+    })().catch(() => {
       if (!stopped) {
-        console.error(`[RedisSessionEventReader] read loop crashed for ${key}`, err);
+        failStart(new Error('Session event relay unavailable'));
+        conn.disconnect();
+        onFailure?.();
       }
     });
 
@@ -183,6 +193,7 @@ export class RedisSessionEventReader implements SessionEventReader {
       started,
       dispose: () => {
         stopped = true;
+        markStarted();
         // Disconnect (not quit): the loop may be parked in a blocking XREAD
         // and would not process QUIT until it unblocks.
         conn.disconnect();

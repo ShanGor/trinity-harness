@@ -238,3 +238,5 @@ export type {
   MemoryCandidate,
   Playbook,
 } from '@trinity-harness/contracts';
+
+export * from './telegram-settings.js';

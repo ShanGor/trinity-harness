@@ -1,3 +1,3 @@
 interface:
-  display_name: "Agent Browser"
-  short_description: "Use agent-browser for repo UI work"
+  display_name: 'Agent Browser'
+  short_description: 'Use agent-browser for repo UI work'

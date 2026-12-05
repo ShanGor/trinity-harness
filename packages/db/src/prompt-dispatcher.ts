@@ -1,3 +1,4 @@
+import type { PgDeferredToolApprovalStore } from './deferred-tool-approval-store.js';
 import type pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { and, desc, eq, sql } from 'drizzle-orm';
@@ -17,6 +18,7 @@ export class PgPromptDispatcher {
     private readonly pool: pg.Pool,
     private readonly db: Db,
     private readonly queue: AgentTaskQueue,
+    private readonly deferred?: Pick<PgDeferredToolApprovalStore, 'ready'>,
   ) {}
   async start(): Promise<void> {
     await this.connect();
@@ -109,6 +111,10 @@ export class PgPromptDispatcher {
             tenantId: event.tenantId,
             policy: event.policy,
           });
+        }
+        for (const task of (await this.deferred?.ready()) ?? []) {
+          this.abort.signal.throwIfAborted();
+          await this.queue.enqueue(task);
         }
       } catch (error) {
         if (this.abort.signal.aborted) return;

@@ -1,3 +1,12 @@
+import {
+  registerTelegramIntegration,
+  type TelegramIntegrationDependencies,
+} from './telegram-integration-api.js';
+import type {
+  DeferredMessageApprovalPort,
+  DeferredToolDecisionPort,
+} from '@trinity-harness/contracts';
+import { registerWorkspaceBrowseRoutes } from './workspace-browse-api.js';
 import { registerMemoryEvolutionApi } from './memory-evolution-api.js';
 import { registerWebResearchApi, type WebResearchAvailability } from './web-research-api.js';
 import type { MemoryEvolutionStorePort } from '@trinity-harness/contracts';
@@ -106,9 +115,6 @@ import {
   personalFoldersQuerySchema,
   serverEventSchema,
   workspaceSelectionSchema,
-  workspacePathSchema,
-  workspaceDirectorySchema,
-  readFileResultSchema,
   sessionSettingsSchema,
   sessionPolicyUpdateSchema,
   messageRevisionSchema,
@@ -622,9 +628,26 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
           title: `${event.toolName}(${event.argsPreview.slice(0, 120)})`,
           argsPreview: event.argsPreview,
           status: 'pending',
+          ...(event.deferred ? { deferred: true as const } : {}),
         },
       };
     case 'approval/resolved':
+      if (event.deferredToolCallId)
+        return {
+          type: 'session/update',
+          sessionId,
+          update: {
+            kind: 'permission_request',
+            approvalId: event.approvalId,
+            toolCallId: event.deferredToolCallId,
+            toolName: 'send_message',
+            title: 'Private message',
+            argsPreview: '',
+            status: event.outcome,
+            decidedBy: event.decidedBy,
+            deferred: true,
+          },
+        };
       return {
         type: 'session/turn_status',
         sessionId,
@@ -703,6 +726,7 @@ export interface ServerDeps {
   llmPricing?: ModelPricing | undefined;
   llmCredentials?: LlmCredentialPort | undefined;
   llmEndpointPolicy?: LlmEndpointPolicyPort | undefined;
+  telegramIntegration?: TelegramIntegrationDependencies | undefined;
   webResearchBinding?: WebResearchBindingStore | undefined;
   webResearchAvailability?: ((identity: Identity) => Promise<WebResearchAvailability>) | undefined;
   browserPreview?: BrowserPreviewPort;
@@ -725,6 +749,7 @@ export interface ServerDeps {
   queue?: AgentTaskQueue;
   /** Distributed SSE: durable session-event replay + live deltas. */
   eventReader?: SessionEventReader;
+  isReady?: () => Promise<boolean>;
   liveEvents?: LiveEventSubscriber;
   /** Present ⇒ all /api routes except health/auth require a bearer token. */
   auth?: ServerAuthDeps;
@@ -737,6 +762,8 @@ export interface ServerDeps {
   approvals?: ApprovalHub;
   /** M3: durable approval trail (approvals table). */
   approvalStore?: ApprovalStore;
+  deferredMessageApprovals?: DeferredMessageApprovalPort;
+  deferredToolDecisions?: DeferredToolDecisionPort;
   /** M3: abort an in-flight turn (session/cancel); usually the worker handle. */
   turns?: TurnCancellationPort;
   /** M3: permission policy for new sessions when the client picks none. */
@@ -938,6 +965,7 @@ export async function buildServer(
       const url = req.raw.url ?? '';
       if (
         url === '/api/health' ||
+        url === '/api/ready' ||
         url.startsWith('/api/auth/') ||
         /^\/api\/ops\/firecracker-nodes\/[a-z0-9-]{1,63}\/(?:drain|resume)(?:\?|$)/u.test(url)
       )
@@ -1547,6 +1575,13 @@ export async function buildServer(
   };
 
   app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/ready', async (_req, reply) => {
+    const ok = (await deps.isReady?.()) ?? true;
+    return reply
+      .header('cache-control', 'no-store')
+      .code(ok ? 200 : 503)
+      .send({ ok });
+  });
 
   // ---- Auth & admin (M2: 鉴权/租户/RBAC) ------------------------------------
 
@@ -2832,66 +2867,12 @@ export async function buildServer(
     },
   );
 
-  // Human-only workspace reads; no model context or filesystem routing from the client.
-  for (const kind of ['directory', 'file'] as const) {
-    app.get(`/api/sessions/:sessionId/workspace/${kind}`, async (req, reply) => {
-      const sessionId = await sessionIdOf(req, reply);
-      if (!sessionId) return;
-      const granted = await authorizeSession(sessionId, req.identity, reply);
-      if (!granted) return;
-      const query = z
-        .object({ path: workspacePathSchema.default('') })
-        .strict()
-        .safeParse(req.query);
-      if (!query.success || (kind === 'file' && !query.data.path))
-        return reply.code(400).send({ error: 'invalid workspace path' });
-      if (!deps.workspaceSandbox)
-        return reply.code(501).send({ error: 'Workspace browsing is not configured' });
-      const controller = new AbortController();
-      const abort = (): void => controller.abort();
-      req.raw.once('aborted', abort);
-      reply.raw.once('close', abort);
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
-      try {
-        const root = await workspaceRootFor(granted.meta, sessionId);
-        const raw = deps.workspaceSandbox(sessionId, root);
-        const sandbox = raw.withSignal?.(signal) ?? raw;
-        let result: unknown;
-        if (kind === 'directory') {
-          if (!sandbox.listDirectory)
-            return reply
-              .code(501)
-              .send({ error: 'Workspace browsing requires an updated runtime' });
-          result = workspaceDirectorySchema.parse(
-            await sandbox.listDirectory(query.data.path, signal),
-          );
-        } else {
-          result = readFileResultSchema.parse(
-            sandbox.previewFile
-              ? await sandbox.previewFile(query.data.path, signal)
-              : await sandbox.readFile(query.data.path, {
-                  maxBytes: 64 * 1024,
-                  limit: 2000,
-                  signal,
-                }),
-          );
-        }
-        if (!(await authorizeSession(sessionId, req.identity, reply))) return;
-        return reply
-          .header('cache-control', 'private, no-store')
-          .header('x-content-type-options', 'nosniff')
-          .send(result);
-      } catch {
-        return reply.code(503).send({
-          error:
-            'Workspace entry unavailable. The runtime may need updating, or the entry may have changed.',
-        });
-      } finally {
-        req.raw.removeListener('aborted', abort);
-        reply.raw.removeListener('close', abort);
-      }
-    });
-  }
+  registerWorkspaceBrowseRoutes(app, {
+    sessionIdOf,
+    authorizeSession,
+    workspaceRootFor,
+    workspaceSandbox: deps.workspaceSandbox,
+  });
 
   // ---- M4: attachments & blob storage (docs/design.md §10) ------------------
 
@@ -3165,6 +3146,8 @@ export async function buildServer(
     const saved = await deps.auth.users.getSpeechPreferences(identity.tenantId, identity.userId);
     return speechPreferencesSchema.parse(saved ?? DEFAULT_SPEECH_PREFERENCES);
   };
+
+  registerTelegramIntegration(app, deps.telegramIntegration);
 
   app.get('/api/me/tool-preferences', async (req, reply) => {
     if (!req.identity) return reply.code(401).send({ error: 'authentication required' });
@@ -3864,24 +3847,12 @@ export async function buildServer(
     if (!body.success) {
       return reply.code(400).send({ error: 'invalid body', issues: body.error.issues });
     }
-    let parsed: PermissionPolicy;
     try {
-      parsed = parsePermissionPolicy(body.data.policy);
+      parsePermissionPolicy(body.data.policy);
     } catch {
       return reply.code(400).send({ error: 'invalid permission policy' });
     }
-    await auth.metas.setPolicy(granted.sessionId, body.data.policy);
-    emitAudit({
-      id: newId(),
-      at: new Date().toISOString(),
-      tenantId: identity?.tenantId ?? NIL_TENANT,
-      userId: identity?.userId ?? 'anonymous',
-      sessionId: granted.sessionId,
-      action: 'session/policy',
-      target: body.data.policy.slice(0, 100),
-      result: 'ok',
-      detail: { policy: parsed },
-    });
+    await auth.metas.setPolicy(granted.sessionId, body.data.policy, identity);
     return { ok: true };
   });
 
@@ -3938,6 +3909,38 @@ export async function buildServer(
       history.some((event) => event.type === 'approval/resolved' && event.approvalId === approvalId)
     ) {
       return reply.code(409).send({ error: 'approval is not pending in this session' });
+    }
+    if (request.waitsForTool) {
+      if (!identity || !deps.deferredToolDecisions || body.data.commandPrefix)
+        return reply.code(409).send({ error: 'Deferred tool approval cannot be decided here' });
+      const accepted = await deps.deferredToolDecisions.decide(
+        { sessionId, tenantId: identity.tenantId, userId: identity.userId },
+        approvalId,
+        body.data.outcome,
+        new Date(),
+      );
+      return accepted
+        ? { ok: true }
+        : reply
+            .code(409)
+            .send({ error: 'Deferred tool approval expired or its authorization changed' });
+    }
+    if (request.deferred) {
+      if (!identity || !deps.deferredMessageApprovals || body.data.commandPrefix)
+        return reply.code(409).send({ error: 'Deferred approval cannot be decided here' });
+      const accepted = await deps.deferredMessageApprovals.decideDeferred(
+        {
+          sessionId,
+          userId: identity.userId,
+          tenantId: identity.tenantId,
+        },
+        approvalId,
+        body.data.outcome,
+        new Date(),
+      );
+      return accepted
+        ? { ok: true }
+        : reply.code(409).send({ error: 'Deferred approval expired or its authorization changed' });
     }
     const requestIndex = history.indexOf(request);
     if (
@@ -4277,31 +4280,21 @@ export async function buildServer(
         }
         if (closed) return;
         const cursor = entries.length > 0 ? entries[entries.length - 1]!.seq : afterSeq;
-        readerHandle = reader.open(sessionId, cursor, ({ seq, event }) => {
-          const wire = logEventToServerEvent(sessionId, event);
-          if (!wire) return;
-          const line = toAcpLine(sessionId, wire);
-          if (line) writer?.write(`id: ${seq}\ndata: ${line}\n\n`);
-        });
+        readerHandle = reader.open(
+          sessionId,
+          cursor,
+          ({ seq, event }) => {
+            const wire = logEventToServerEvent(sessionId, event);
+            if (!wire) return;
+            const line = toAcpLine(sessionId, wire);
+            if (line) writer?.write(`id: ${seq}\ndata: ${line}\n\n`);
+          },
+          close,
+        );
         await readerHandle.started;
         if (closed) return;
-      } catch (err) {
-        sendLine(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            method: 'session/update',
-            params: {
-              sessionId,
-              update: {
-                sessionUpdate: 'agent_message_chunk',
-                content: {
-                  type: 'text',
-                  text: `⚠️ event relay failed: ${err instanceof Error ? err.message : String(err)}`,
-                },
-              },
-            },
-          }),
-        );
+      } catch {
+        close();
       }
     } else {
       // Inline mode: committed state reaches ACP clients through replay only.
@@ -4732,26 +4725,14 @@ export async function buildServer(
             );
           }
           const value = String(params['value'] ?? '');
-          let parsed: PermissionPolicy;
           try {
-            parsed = parsePermissionPolicy(value);
+            parsePermissionPolicy(value);
           } catch {
             return reply.send(jsonRpcError(id, -32602, 'invalid permission policy'));
           }
-          if (auth) {
-            await auth.metas.setPolicy(granted.sessionId, value);
+          if (auth && identity) {
+            await auth.metas.setPolicy(granted.sessionId, value, identity);
           }
-          emitAudit({
-            id: newId(),
-            at: new Date().toISOString(),
-            tenantId: identity?.tenantId ?? NIL_TENANT,
-            userId: identity?.userId ?? 'anonymous',
-            sessionId: granted.sessionId,
-            action: 'session/policy',
-            target: value.slice(0, 100),
-            result: 'ok',
-            detail: { policy: parsed },
-          });
           return result({});
         }
 
@@ -4831,17 +4812,18 @@ export async function buildServer(
         }
         if (closed) return;
         const cursor = entries.length > 0 ? entries[entries.length - 1]!.seq : afterSeq;
-        readerHandle = reader.open(sessionId, cursor, ({ seq, event }) => {
-          const wire = logEventToServerEvent(sessionId, event);
-          if (wire) sendWithId(seq, serverEventSchema.parse(wire));
-        });
-        await readerHandle.started;
-      } catch (err) {
-        send({
-          type: 'error',
+        readerHandle = reader.open(
           sessionId,
-          message: `event relay failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
+          cursor,
+          ({ seq, event }) => {
+            const wire = logEventToServerEvent(sessionId, event);
+            if (wire) sendWithId(seq, serverEventSchema.parse(wire));
+          },
+          cleanup,
+        );
+        await readerHandle.started;
+      } catch {
+        cleanup();
       }
 
       // Ephemeral live deltas (Pub/Sub fan-out registered at build time).

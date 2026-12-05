@@ -27,6 +27,7 @@ export interface ToolResult<V = unknown> {
 
 export interface ToolPreparation {
   effect: ToolEffect;
+  privateMessageDestination?: string;
   /** Secret-free prepared route and its initial budget reservation, committed with tool/call. */
   webResearch?: {
     route?: WebResearchRoute;
@@ -82,6 +83,7 @@ export interface ToolContext {
 /** Adapter-owned preflight; it must not perform the requested effect. */
 export const toolAssessmentSchema = z.object({
   decision: z.enum(['allowed', 'ask', 'unavailable']),
+  deferredApproval: z.literal(true).optional(),
   summary: z.string().max(2000),
   /** Exact bounded authorization established from the committed request, never model args. */
   authorized: z.boolean().optional(),
@@ -91,6 +93,7 @@ export type ToolAssessment = z.infer<typeof toolAssessmentSchema>;
 export interface ToolDefinition<A = unknown, V = unknown> {
   /** Async pre-call route/effect admission. It must not dispatch the requested effect. */
   prepare?(args: A, ctx: ToolContext): Promise<ToolPreparation>;
+  deferredEvidence?(args: A, ctx: ToolContext): Promise<string | null>;
   assess?(args: A, ctx: ToolContext): Promise<ToolAssessment>;
   /** Adapter-owned effect classification; model arguments never supply this metadata. */
   effect?: ToolEffect;
@@ -113,6 +116,7 @@ export type ToolContextInput = Omit<ToolContext, 'sandbox'>;
 
 export interface ToolRegistry {
   prepare?(call: ToolCall, ctx: ToolContextInput): Promise<ToolPreparation>;
+  deferredEvidence?(call: ToolCall, ctx: ToolContextInput): Promise<string | null>;
   assess?(call: ToolCall, ctx: ToolContextInput): Promise<ToolAssessment>;
   effectOf?(call: ToolCall): ToolEffect;
   /** Registers a tool; returns a handle that unregisters on dispose. */

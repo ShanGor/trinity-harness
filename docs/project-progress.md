@@ -5,6 +5,90 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### PostgreSQL 18, release checks, and Telegram Work pilot — 2026-12-05
+
+- Adopted PostgreSQL 18 with pgvector for the deployment baseline and repository CI workflow. CI checks extension availability, migrates disposable baseline, LLM and memory databases independently, and gates the Web build and Helm render.
+- Helm now provisions one shared RWX workspace by default and rejects distributed layouts that disable it. Existing static PVs can retain an explicit empty storage class.
+- The Telegram pilot sends generic Updates links for current unread, manually started personal Work. Control-worker-only configuration uses operator-verified private chats and an enrollment timestamp. Migration 0036 adds a destination-scoped dispatch journal, with quiet-hour deferral, at-most-once handling of unknown effects and bounded Telegram rate-limit retries.
+- Local validation used isolated PostgreSQL 18.6 with pgvector 0.8.1 and Redis 8.0.5. Migrations succeeded on three fresh databases and on an existing disposable database through 0035. The full suite passed 2,201 tests with 35 skipped. Lint, typecheck, formatting, the Web production build and Helm lint/render passed. Helm rejected the disabled workspace claim and rendered Telegram credentials only on the control worker.
+- Follow the [deployment guide](deployment-guide.md#telegram-personal-work-notification-pilot) and [release checklist](production-checklist.md#telegram-work-notification-pilot) for rollout. Live Telegram device acceptance and the Kubernetes cross-pod artifact smoke remain open. The broader rollout is tracked in the [architecture proposal](always-on-channel-architecture-2026-12-05.md).
+
+### Personal WeChat Work notification pilot — 2026-12-05
+
+The control worker can send generic status and an Updates link for current
+unread personal Work through Tencent ClawBot/iLink. It reuses migration 0036,
+the same destination-scoped journal, quiet hours and owner checks. The pilot
+requires operator-verified private enrollment and the context token associated
+with that bot and peer. Acceptance can be recorded without a provider message
+ID. Interrupted sends remain unknown and are never repeated automatically.
+[Deployment](deployment-guide.md#personal-wechat-work-notification-pilot) ·
+[Release gates](production-checklist.md#personal-wechat-work-notification-pilot).
+The isolated PostgreSQL 18 and Redis suite passed 2,205 tests with 35 skipped.
+Typecheck, lint, formatting and Helm render passed. Live phone delivery and
+long-idle acceptance are open. WhatsApp is deferred.
+
+### WeChat Work clarification replies — 2026-12-05
+
+Migration 0037 adds a durable inbox cursor and reply receipts. An opted-in
+WeChat binding can answer its accepted Work clarification notice with
+`/reply <notice-id> <answer>`. The control worker commits the reply to the
+original Work queue under the session lock and advances the provider cursor
+after processing the page. Local coverage exercises peer filtering, duplicate
+callbacks, expiry, account disablement and restart. Live channel acceptance
+is deferred. See the next entry for Telegram inbound and approved messages.
+
+### Telegram replies and approved private messages — 2026-12-05
+
+Telegram now shares one durable polling cursor per bot and routes verified
+private replies through the same Work clarification admission as WeChat.
+Migration 0038 adds a PostgreSQL outbox for approved, owner-only
+`send_message` calls from personal Work. Provider credentials stay in the
+control worker. The same outbox supports explicitly approved scheduled follow-up messages. See the next entry for deferred private messages and one-time Work continuation.
+
+### Work continuation and deferred private-message approval — 2026-12-05
+
+- The owner can schedule a one-time continuation of an idle personal Work.
+  Admission rechecks the source sequence and approved policy under the original
+  session lock and queues in that same session. Both the occurrence and prompt
+  survive restart. Ordinary recurring schedules remain separate runs.
+- Private `send_message` can prepare an approval for later without holding
+  a worker. The durable decision either releases the exact message to the
+  outbox or cancels it. The subsequent entry records durable approvals for eligible file changes.
+- Both use the existing schema through migration 0038. Deploy matching
+  readers, workers and Web before using the new paths.
+
+### Durable tool approval and Work resume — 2026-12-05
+
+Migration 0039 adds approval tickets for tools with resumable evidence. The
+first adapters cover bounded, non-sensitive file overwrites and edits in
+distributed personal Work. PostgreSQL commits each owner decision with its
+audit event and wakes the original turn. The worker reuses the task budget
+and fails closed on changed evidence or an interrupted dispatch. Live
+acceptance remains open.
+
+Local Podman/Firecracker rollout completed on 2026-12-05. A private PostgreSQL
+backup was taken, migrations 0036–0039 were applied, and all six application
+containers were replaced with the matching checkout. PostgreSQL 18.6, API
+health/readiness, control-worker health and container state passed. No active
+turns or queued prompts were present before deployment. End-to-end approval,
+worker-restart recovery and failure-case acceptance remain open; no external
+channel messages were sent.
+
+### Telegram account setup — 2026-12-05
+
+Added account-level Telegram pairing and delivery preferences. Migration 0040
+stores encrypted bot credentials and one-use pairing challenges. The control
+worker uses the existing notification, clarification and private message
+paths. Deployment and live Telegram pairing acceptance remain open.
+
+### Architecture review reliability follow-up — 2026-12-05
+
+- ACP and browser SSE recover missing Redis tail publications by reading one page of up to 128 committed events on an idle Redis read. A failed reader closes the stream so reconnect can resume from the last delivered cursor.
+- Helm readiness probes PostgreSQL and Redis when configured. Liveness remains a process check. Release evidence for Kubernetes and single-host Podman/Firecracker is tracked separately in the [production checklist](production-checklist.md#architecture-review-release-evidence).
+- Authenticated session policy updates write their audit record in the PostgreSQL transaction. The Redis audit path remains best effort for operational events.
+- Workspace browse routes now register separately with the existing session authorization and Sandbox dependencies. ESLint enforces the existing package dependency graph.
+- Real device delivery awaits enrollment. Current channel implementation and open phases are tracked in the [always-on proposal](always-on-channel-architecture-2026-12-05.md).
+
 ### Web Research Provider — 2026-11-30
 
 Implemented the provider-neutral `browser.web_search` / `browser.web_fetch` route

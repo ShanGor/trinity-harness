@@ -310,6 +310,7 @@ it('binds legacy Chat before assembling its worker loop and reuses the binding o
     expect(createLoop).toHaveBeenCalledWith(
       meta.id,
       path.join(root, 'sessions', meta.userId, meta.id),
+      task.policy,
     );
     expect(bindChatWorkspace).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledTimes(2);

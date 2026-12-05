@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie
+        env:
+          POSTGRES_DB: trinity_harness
+          POSTGRES_USER: trinity_harness
+          POSTGRES_PASSWORD: trinity_harness
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trinity_harness"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://trinity_harness:trinity_harness@localhost:5432/trinity_harness
+      TRINITY_TEST_LLM_DATABASE_URL: postgresql://trinity_harness:trinity_harness@localhost:5432/trinity_llm_test
+      TRINITY_MEMORY_TEST_DATABASE_URL: postgresql://trinity_harness:trinity_harness@localhost:5432/trinity_memory_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply database migrations
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          pg_check="select current_setting('server_version_num')::int / 10000 = 18 and exists (select from pg_available_extensions where name = 'vector')"
+          docker exec "$POSTGRES_CONTAINER" psql -XAt -v ON_ERROR_STOP=1 -U trinity_harness -d trinity_harness -c "$pg_check" | grep -qx t
+          docker exec "$POSTGRES_CONTAINER" createdb -U trinity_harness trinity_llm_test
+          docker exec "$POSTGRES_CONTAINER" createdb -U trinity_harness trinity_memory_test
+          pnpm db:migrate
+          DATABASE_URL="$TRINITY_TEST_LLM_DATABASE_URL" pnpm db:migrate
+          DATABASE_URL="$TRINITY_MEMORY_TEST_DATABASE_URL" pnpm db:migrate
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build Web
+        run: pnpm --filter @trinity-harness/web build
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Validate the distributed Helm chart
+        run: |
+          chart=deploy/helm/trinity-harness
+          values=(
+            --set-string secrets.databaseUrl=postgresql://fixture@db/trinity
+            --set-string secrets.redisUrl=redis://redis:6379
+            --set-string secrets.tokenSecret=fixture-token-not-for-deploy
+            --set-string secrets.adminPassword=fixture-password
+          )
+          helm lint "$chart" "${values[@]}"
+          helm template trinity "$chart" "${values[@]}" --set controlWorker.enabled=true \
+            --set-string controlWorker.telegramWorkSecret=telegram-fixture \
+            --set-string controlWorker.wechatWorkSecret=wechat-fixture > "$RUNNER_TEMP/trinity-helm.yaml"
+          test "$(grep -c 'claimName: trinity-workspace' "$RUNNER_TEMP/trinity-helm.yaml")" -eq 2
+          if helm template trinity "$chart" "${values[@]}" --set workspace.persistence.enabled=false > "$RUNNER_TEMP/trinity-helm-invalid.log" 2>&1; then
+            echo 'Expected the chart to reject pod-local workspace storage'
+            exit 1
+          fi
+          grep -F 'requires workspace.persistence.enabled=true' "$RUNNER_TEMP/trinity-helm-invalid.log"
+
+  # docs/design.md §3: the npm install path must stay resolvable from manifests
+  # alone. Runs in a clean checkout BEFORE any pnpm install, because pnpm's
+  # node_modules layout breaks npm's tree discovery.
+  npm-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm install dry-run
+        run: npm install --dry-run --no-audit --no-fund

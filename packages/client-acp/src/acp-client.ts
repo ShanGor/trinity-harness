@@ -1,4 +1,13 @@
 import {
+  telegramPairingSchema,
+  telegramPreferencesSchema,
+  telegramSettingsSchema,
+  telegramTokenSchema,
+  type TelegramPairing,
+  type TelegramSettings,
+  type TelegramPreferences,
+} from '@trinity-harness/shared';
+import {
   memoryEvolutionResponseSchema,
   candidateDecisionSchema,
   factInvalidationSchema,
@@ -627,6 +636,7 @@ export class AcpClient {
     if (!res.ok) {
       if (
         path.includes('web-research') ||
+        path === '/api/me/integrations/telegram' ||
         /\/(?:llm(?:\/|-)|admin\/(?:llm|users)(?:\/|$))/.test(path)
       ) {
         const body: unknown = await res.json().catch(() => null);
@@ -644,6 +654,32 @@ export class AcpClient {
     if (res.status === 204) return undefined;
     return res.json();
   }
+  async getTelegramSettings(signal?: AbortSignal): Promise<TelegramSettings> {
+    return telegramSettingsSchema.parse(
+      await this.assistantRequest('/api/me/integrations/telegram', 'GET', undefined, signal),
+    );
+  }
+
+  async beginTelegramPairing(token: string): Promise<TelegramPairing> {
+    return telegramPairingSchema.parse(
+      await this.assistantRequest('/api/me/integrations/telegram', 'POST', {
+        token: telegramTokenSchema.parse(token),
+      }),
+    );
+  }
+
+  async setTelegramPreferences(preferences: TelegramPreferences): Promise<void> {
+    await this.assistantRequest(
+      '/api/me/integrations/telegram',
+      'PUT',
+      telegramPreferencesSchema.parse(preferences),
+    );
+  }
+
+  async disconnectTelegram(): Promise<void> {
+    await this.assistantRequest('/api/me/integrations/telegram', 'DELETE');
+  }
+
   async getToolPreferences(signal?: AbortSignal): Promise<ToolPreferences> {
     return toolPreferencesSchema.parse(
       await this.assistantRequest('/api/me/tool-preferences', 'GET', undefined, signal),

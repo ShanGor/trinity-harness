@@ -101,7 +101,7 @@ If `.env` already exists, keep it and edit it instead of copying over it. Set `A
 
 ### 2. Start PostgreSQL and Redis
 
-Start both services using your operating system's service manager. On Ubuntu/Debian, for example:
+Install PostgreSQL 18 with the pgvector extension available on the server, and Redis 7 or later. The migration role must be able to create the `vector` extension, or an administrator can enable it in the target database first. Start both services using your operating system's service manager. On Ubuntu/Debian, for example:
 
 ```bash
 sudo systemctl start postgresql
@@ -271,7 +271,7 @@ docker build -f deploy/docker/Dockerfile.agent-worker -t trinity-harness/agent-w
 docker build -f deploy/docker/Dockerfile.audit-consumer -t trinity-harness/audit-consumer:0.5.0 .
 docker build -f deploy/docker/Dockerfile.web -t trinity-harness/web:0.5.0 .
 
-# Install (external PostgreSQL 16+ / Redis 7+ required)
+# Install (external PostgreSQL 18 with pgvector / Redis 7+ required)
 helm upgrade --install trinity deploy/helm/trinity-harness \
   --set secrets.databaseUrl=... --set secrets.redisUrl=... \
   --set secrets.tokenSecret=... --set secrets.adminPassword=...

@@ -43,6 +43,7 @@ export const sessionUpdateSchema = z.discriminatedUnion('kind', [
    */
   z.object({
     kind: z.literal('permission_request'),
+    deferred: z.literal(true).optional(),
     approvalId: z.string(),
     toolCallId: z.string(),
     toolName: z.string(),

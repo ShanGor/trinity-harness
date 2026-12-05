@@ -1,0 +1,1 @@
+ALTER TABLE "telegram_connections" ADD COLUMN "allow_public_research" boolean DEFAULT false NOT NULL;

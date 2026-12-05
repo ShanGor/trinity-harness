@@ -29,7 +29,7 @@ export class RedisTurnQueue implements AgentTaskQueue {
   }
 
   async enqueue(task: TurnTask): Promise<void> {
-    const jobId = `${task.sessionId}-${task.promptSeq}`;
+    const jobId = `${task.sessionId}-${task.promptSeq}${task.approvalResumeId ? `-approval-${task.approvalResumeId}` : ''}`;
     const previous = await this.queue.getJob(jobId);
     if (previous && (await previous.isFailed())) {
       await previous.retry();

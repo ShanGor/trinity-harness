@@ -23,3 +23,6 @@ export * from './environments/guest-router.js';
 export * from './personal-assistant/persona-tool.js';
 export * from './personal-assistant/calendar-tool.js';
 export * from './personal-assistant/calendar-push.js';
+
+export { createSendMessageTool } from './personal-assistant/send-message-tool.js';
+export { createTelegramFetch } from './telegram-transport.js';

@@ -9,4 +9,7 @@ coverage/
 .trinity/
 *.tsbuildinfo
 /.idea/
-/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/ci.yml

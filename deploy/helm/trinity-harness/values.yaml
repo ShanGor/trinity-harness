@@ -3,9 +3,7 @@
 # Topology: stateless server + agent-worker scale on HPA; PostgreSQL/Redis are
 # EXTERNAL (cloud DB / Elasticache per design §16) — connection secrets come
 # from `secrets.*`. The agent sandbox (LocalBlobStore/LSP/bash) uses a shared
-# workspace volume; the local-disk BlobStore adapter requires a RWX PVC when
-# server/worker run as multiple replicas (S3 adapter is the drop-in upgrade,
-# docs/project-progress.md M4 decision).
+# workspace volume; the API and workers use a shared RWX PVC.
 
 global:
   imageRegistry: ''
@@ -15,6 +13,9 @@ global:
 controlWorker:
   enabled: false
   replicas: 2
+  telegramIntegrationsPublicOrigin: '' # optional canonical HTTPS origin for Updates links
+  telegramWorkSecret: '' # existing Secret containing the three TELEGRAM_WORK_* keys
+  wechatWorkSecret: '' # existing Secret containing the two WECHAT_WORK_* keys
   image:
     repository: trinity-harness/control-worker
     tag: '0.5.0'
@@ -109,12 +110,12 @@ web:
   replicas: 2
 
 # Shared workspace for the agent sandbox (bash/read-write/LSP/blob store).
-# RWX is required when server+worker run more than one replica each.
+# RWX is required across the separate API and worker pods, including one replica each.
 workspace:
   mountPath: /workspace
   persistence:
-    enabled: false
-    storageClass: ''
+    enabled: true
+    storageClass: null # null selects the default; use an RWX class or '' for a static PV
     size: 10Gi
 
 config:

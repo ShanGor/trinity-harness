@@ -22,3 +22,12 @@ export * from './web-research-store.js';
 export * from './calendar-store.js';
 export { PgMemoryEvolutionStore } from './memory-evolution-store.js';
 export { PgEpisodeVectorStore } from './episode-vector-store.js';
+export * from './work-notification-store.js';
+export { PgWorkClarificationStore } from './work-clarification-store.js';
+
+export { PgPrivateMessageOutbox } from './private-message-outbox.js';
+
+export { PgDeferredToolApprovalStore } from './deferred-tool-approval-store.js';
+
+export * from './telegram-integration-store.js';
+export * from './telegram-chat-store.js';

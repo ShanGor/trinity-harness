@@ -44,6 +44,10 @@ The stock workspace policy no longer grants all `agent-browser` CLI commands aut
 
 Preflight is not an OS-level filesystem monitor. File existence can change between inspection and execution; the existing file tools do not provide atomic compare-and-swap overwrite protection. Build/test scripts can have effects, and lexical recognition does not establish script safety. These remain sandbox/trust and rollout limits.
 
+### Deferred tool approval in personal Work
+
+Distributed personal Work can pause before an eligible file overwrite or edit. A singleton call with bounded file evidence gets a durable ticket and releases the worker. The authenticated owner decision wakes the original turn. Before dispatch the Loop checks the same policy, consequence and file fingerprint, and acquires a one-time PostgreSQL claim. Changed evidence, newer input, cancellation and expiry prevent execution. A crash after the claim leaves the effect unknown and ends the recovered turn without replaying it. The waiting window is at most 15 minutes and respects the original task deadline.
+
 ## Validation and rollout
 
 Deterministic regressions cover zero-approval attachment analysis, Unicode continuation/search, shell effect classification, protected overwrites, approval failure/denial, recognized browser controls, consequential/generic/stale/coordinate targets, and ineffective grants. Existing crash recovery, approvals, cancellation, task verification and frontend tests remain applicable.
