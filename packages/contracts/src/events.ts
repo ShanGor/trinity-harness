@@ -130,6 +130,8 @@ export const userMessageEventSchema = z.object({
   // Server-bound Work question for authenticated channel continuations.
   clarificationNoticeId: z.uuid().optional(),
   delivery: promptDeliverySchema.optional(),
+  /** Authenticated Telegram admission. Presentation only. */
+  telegramReply: z.literal(true).optional(),
 });
 
 export const assistantMessageEventSchema = z.object({
@@ -266,6 +268,7 @@ export const queuedPromptEventSchema = z.object({
   // Server-bound Work question for authenticated channel continuations.
   clarificationNoticeId: z.uuid().optional(),
   delivery: promptDeliverySchema.optional(),
+  telegramReply: z.literal(true).optional(),
 });
 export const discardedPromptEventSchema = z.object({
   ...baseFields,

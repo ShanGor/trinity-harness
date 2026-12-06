@@ -1,9 +1,10 @@
-import { formatTelegramReply } from './telegram-format.js';
+import { formatTelegramReply, prepareTelegramChatReply } from './telegram-format.js';
 import type { WorkReplyPoller } from './work-clarification-runner.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type {
   TelegramChatInput,
+  PrivateMessageSender,
   WorkNotificationKind,
   WorkNotificationResult,
 } from '@trinity-harness/contracts';
@@ -24,8 +25,12 @@ const targetSchema = z.object({
   allowAgentMessages: z.boolean().default(false),
 });
 
+const sentMessageSchema = z.object({ message_id: z.number().int().positive() });
 const resultSchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), result: z.object({ message_id: z.number().int().positive() }) }),
+  z.object({
+    ok: z.literal(true),
+    result: z.union([sentMessageSchema, z.array(sentMessageSchema).min(2).max(4)]),
+  }),
   z.object({
     ok: z.literal(false),
     error_code: z.number().int(),
@@ -121,25 +126,24 @@ export function telegramWorkChannel(
           .digest('hex'),
       };
       if (receiveReplies) bindings.set(chatId, target);
-      const sendText = async (
-        text: string,
+      const send = async (
+        method: 'sendRichMessage' | 'sendDocument' | 'sendMediaGroup',
+        body: string | FormData,
         signal: AbortSignal,
-        replyTo?: number,
-        markdown = false,
+        count = 1,
       ): Promise<WorkNotificationResult> => {
         try {
-          const response = await request(`https://api.telegram.org/bot${token}/sendRichMessage`, {
+          const response = await request(`https://api.telegram.org/bot${token}/${method}`, {
             method: 'POST',
             redirect: 'error',
-            signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: chatId,
-              rich_message: formatTelegramReply(text, markdown),
-              ...(replyTo !== undefined
-                ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }
-                : {}),
-            }),
+            signal: AbortSignal.any([
+              signal,
+              AbortSignal.timeout(typeof body === 'string' ? 5000 : 20_000),
+            ]),
+            ...(typeof body === 'string'
+              ? { headers: { 'Content-Type': 'application/json' } }
+              : {}),
+            body,
           });
           // Telegram echoes the full rich message, including expanded table cells.
           const result = resultSchema.safeParse(
@@ -147,9 +151,14 @@ export function telegramWorkChannel(
           );
           if (!result.success) return { status: 'unknown' };
           if (result.data.ok) {
-            return response.ok
-              ? { status: 'accepted', receipt: String(result.data.result.message_id) }
-              : { status: 'unknown' };
+            const messages = Array.isArray(result.data.result)
+              ? result.data.result
+              : [result.data.result];
+            if (!response.ok || messages.length !== count) return { status: 'unknown' };
+            return {
+              status: 'accepted',
+              receipt: messages.map(({ message_id }) => message_id).join(','),
+            };
           }
           if (response.status === 429 && result.data.error_code === 429 && result.data.parameters) {
             return {
@@ -168,13 +177,70 @@ export function telegramWorkChannel(
           return { status: 'unknown' };
         }
       };
+      const sendAgentMessage: PrivateMessageSender = (text, signal, artifacts) => {
+        if (!artifacts?.length) return sendText(text, signal, true);
+        const form = new FormData();
+        form.set('chat_id', chatId);
+        if (artifacts.length === 1) {
+          const file = artifacts[0]!;
+          form.set('document', file.document, file.filename);
+          form.set('caption', text);
+          return send('sendDocument', form, signal);
+        }
+        // Telegram accepts a group of documents in a single provider operation.
+        const media = artifacts.map(({ filename, document }, index) => {
+          const field = `file${index}`;
+          form.set(field, document, filename);
+          return {
+            type: 'document',
+            media: `attach://${field}`,
+            ...(index === 0 ? { caption: text } : {}),
+          };
+        });
+        form.set('media', JSON.stringify(media));
+        return send('sendMediaGroup', form, signal, artifacts.length);
+      };
+      const sendText = (
+        text: string,
+        signal: AbortSignal,
+        markdown = false,
+      ): Promise<WorkNotificationResult> =>
+        send(
+          'sendRichMessage',
+          JSON.stringify({
+            chat_id: chatId,
+            rich_message: formatTelegramReply(text, markdown),
+          }),
+          signal,
+        );
       if (managed?.chat?.chatId === chatId) {
-        replyToChat = (text, messageId, signal) => sendText(text, signal, messageId, true);
+        replyToChat = async (text, messageId, signal) => {
+          const reply = prepareTelegramChatReply(text);
+          const parameters = { message_id: messageId, allow_sending_without_reply: true };
+          if (reply.kind === 'message') {
+            return send(
+              'sendRichMessage',
+              JSON.stringify({
+                chat_id: chatId,
+                rich_message: { html: reply.html },
+                reply_parameters: parameters,
+              }),
+              signal,
+            );
+          }
+          if (reply.document.size > 50_000_000) return { status: 'failed' };
+          const form = new FormData();
+          form.set('chat_id', chatId);
+          form.set('document', reply.document, reply.filename);
+          form.set('reply_parameters', JSON.stringify(parameters));
+          if (reply.caption) form.set('caption', reply.caption);
+          return send('sendDocument', form, signal);
+        };
       }
       return {
         target,
         agentMessages: allowAgentMessages
-          ? { channel: 'telegram', send: (text, signal) => sendText(text, signal, undefined, true) }
+          ? { channel: 'telegram', send: sendAgentMessage }
           : undefined,
         sender: {
           async send(

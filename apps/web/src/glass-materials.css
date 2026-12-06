@@ -616,10 +616,6 @@
   padding: 10px 18px;
 }
 
-.trinity-shell .composer-dock {
-  max-width: 780px;
-}
-
 .trinity-shell .chat-composer .ant-btn-primary:not(:disabled) {
   background: linear-gradient(150deg, #398679, #1f5e52);
   box-shadow:
@@ -765,10 +761,60 @@
   }
 }
 
-.trinity-shell .chat-messages.ant-bubble-list {
-  max-width: 780px;
+.trinity-shell .chat-panel {
+  --conversation-width: 68rem;
+}
+
+.trinity-shell:has(> .trinity-sider[hidden]) .chat-panel {
+  --conversation-width: none;
+  --conversation-prose-width: none;
+}
+
+.trinity-shell .chat-panel .composer-dock,
+.trinity-shell .chat-panel .chat-messages > .ant-bubble {
+  width: 100%;
+  max-width: var(--conversation-width);
   margin-inline: auto;
-  padding-inline: 0;
+}
+
+.trinity-shell .chat-panel .chat-messages {
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+}
+
+.trinity-shell .assistant-response .md {
+  line-height: 1.75;
+}
+
+.trinity-shell .assistant-response .md > :is(p, ul, ol, blockquote, hr, h1, h2, h3, h4, h5, h6) {
+  max-inline-size: var(--conversation-prose-width, 58rem);
+  margin-inline: 0;
+}
+
+.trinity-shell .assistant-response .md hr {
+  margin-block: 24px;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+}
+
+.trinity-shell .assistant-response .md img {
+  max-inline-size: 100%;
+  height: auto;
+}
+
+.trinity-shell .assistant-response .md table {
+  width: 100%;
+}
+
+.trinity-shell .assistant-response .md :is(th, td) {
+  min-inline-size: 12ch;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 600px) {
+  .trinity-shell .chat-panel .chat-messages {
+    scrollbar-gutter: auto;
+  }
 }
 
 .trinity-shell .chat-messages .ant-bubble-content {

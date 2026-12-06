@@ -3,6 +3,7 @@ import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
 import { gfmTable } from 'micromark-extension-gfm-table';
 
 type MarkdownNode = ReturnType<typeof fromMarkdown>['children'][number];
+type MarkdownDocument = ReturnType<typeof fromMarkdown>;
 
 function escapeHtml(text: string): string {
   return text
@@ -16,10 +17,14 @@ function inlineText(text: string): string {
   return escapeHtml(text).replace(/\r\n?|\n/g, '<br>');
 }
 
-export function formatTelegramReply(text: string, markdown: boolean): { html: string } {
-  const plain = (): { html: string } => ({ html: `<p>${inlineText(text)}</p>` });
-  if (!markdown) return plain();
+function parseMarkdown(text: string): MarkdownDocument {
+  return fromMarkdown(text, {
+    extensions: [gfmTable()],
+    mdastExtensions: [gfmTableFromMarkdown()],
+  });
+}
 
+function renderMarkdown(text: string, ast: MarkdownDocument): string | null {
   let blocks = 0;
   let limitExceeded = false;
   const render = (node: MarkdownNode, depth: number): string => {
@@ -98,14 +103,107 @@ export function formatTelegramReply(text: string, markdown: boolean): { html: st
     }
   };
 
+  const html = ast.children.map((node) => render(node, 1)).join('');
+  return !html.trim() || limitExceeded || blocks > 500 ? null : html;
+}
+
+export function formatTelegramReply(text: string, markdown: boolean): { html: string } {
+  const plain = (): { html: string } => ({ html: `<p>${inlineText(text)}</p>` });
+  if (!markdown) return plain();
   try {
-    const ast = fromMarkdown(text, {
-      extensions: [gfmTable()],
-      mdastExtensions: [gfmTableFromMarkdown()],
-    });
-    const html = ast.children.map((node) => render(node, 1)).join('');
-    return !html.trim() || limitExceeded || blocks > 500 ? plain() : { html };
+    const html = renderMarkdown(text, parseMarkdown(text));
+    return html === null ? plain() : { html };
   } catch {
     return plain();
+  }
+}
+
+type TelegramChatReply =
+  | { kind: 'message'; html: string }
+  | { kind: 'document'; filename: string; document: Blob; caption: string };
+
+const richTextLimit = 32_768;
+const summaryLimit = 900;
+const reportMarker = /^<!-- trinity-telegram-report:(markdown|html) -->$/;
+
+function documentReply(
+  text: string,
+  caption: string,
+  format: 'markdown' | 'html' = 'markdown',
+): TelegramChatReply {
+  if (format === 'html') {
+    // Build passive HTML from Markdown. Never upload arbitrary model-authored HTML.
+    const body = renderMarkdown(text, parseMarkdown(text)) ?? `<pre>${escapeHtml(text)}</pre>`;
+    return {
+      kind: 'document',
+      filename: 'full-report.html',
+      document: new Blob(
+        [
+          '<!doctype html><html><head><meta charset="utf-8">' +
+            '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+            '<title>Trinity report</title><style>' +
+            'body{max-width:72rem;margin:2rem auto;padding:0 1rem;font:1rem/1.65 system-ui}' +
+            'table{display:block;overflow:auto;border-collapse:collapse}' +
+            'th,td{border:1px solid #bbb;padding:.4rem .6rem;text-align:start}' +
+            'pre{padding:1rem;background:#f2f4f5;overflow:auto}' +
+            '</style></head>' +
+            `<body>${body}</body></html>`,
+        ],
+        { type: 'text/html;charset=utf-8' },
+      ),
+      caption,
+    };
+  }
+  return {
+    kind: 'document',
+    filename: 'full-report.md',
+    document: new Blob([text], { type: 'text/markdown;charset=utf-8' }),
+    caption,
+  };
+}
+
+function captionBeforeLimit(text: string): string {
+  const paragraphs: string[] = [];
+  let length = 0;
+  for (const paragraph of text.trim().split(/\r?\n[ \t]*\r?\n/)) {
+    if (length + paragraph.length > summaryLimit) break;
+    paragraphs.push(paragraph);
+    length += paragraph.length + 2;
+  }
+  return paragraphs.join('\n\n');
+}
+
+export function prepareTelegramChatReply(text: string): TelegramChatReply {
+  try {
+    const ast = parseMarkdown(text);
+    for (const node of ast.children) {
+      if (node.type !== 'html') continue;
+      const format = reportMarker.exec(node.value)?.[1];
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (!format || start === undefined || end === undefined) continue;
+      const summary = text.slice(0, start).trim();
+      const report = text.slice(end).trim();
+      if (!summary || !report) continue;
+      const caption = captionBeforeLimit(summary);
+      // Keep any summary overflow in the document.
+      const body = caption === summary ? report : `${summary}\n\n${report}`;
+      return documentReply(body, caption, format === 'html' ? 'html' : 'markdown');
+    }
+
+    if (text.length <= richTextLimit) {
+      const html = renderMarkdown(text, ast);
+      if (html !== null) return { kind: 'message', html };
+    }
+
+    const firstParagraph = ast.children.find((node) => node.type === 'paragraph')?.position;
+    const preview =
+      firstParagraph?.start.offset !== undefined && firstParagraph.end.offset !== undefined
+        ? text.slice(firstParagraph.start.offset, firstParagraph.end.offset)
+        : '';
+    return documentReply(text, captionBeforeLimit(preview));
+  } catch {
+    // Preserve the committed answer verbatim when Telegram formatting is unavailable.
+    return documentReply(text, '');
   }
 }

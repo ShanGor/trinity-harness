@@ -4,10 +4,10 @@ import {
 } from '@trinity-harness/contracts';
 import type {
   PrivateChannel,
+  PrivateMessageSender,
   WorkChannelBinding,
   WorkClarificationReceiver,
   WorkNotificationDeliveryPort,
-  WorkNotificationResult,
 } from '@trinity-harness/contracts';
 
 export interface WorkNotificationDestination {
@@ -16,7 +16,7 @@ export interface WorkNotificationDestination {
   sender: WorkNotificationDeliveryPort;
   agentMessages?: {
     channel: PrivateChannel;
-    send(text: string, signal: AbortSignal): Promise<WorkNotificationResult>;
+    send: PrivateMessageSender;
   };
 }
 

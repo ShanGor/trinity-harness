@@ -30,6 +30,7 @@ export interface ToolPreparation {
   effect: ToolEffect;
   privateMessageDestination?: string;
   privateMessageChannel?: PrivateChannel;
+  privateMessageAcceptsArtifacts?: boolean;
   /** Secret-free prepared route and its initial budget reservation, committed with tool/call. */
   webResearch?: {
     route?: WebResearchRoute;

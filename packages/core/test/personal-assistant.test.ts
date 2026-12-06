@@ -284,7 +284,7 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
       promptId,
       content: [{ kind: 'text' as const, text: `request ${i}` }],
       ...(i === 0 ? { delivery: { mode: 'phone' as const, depth: 'brief' as const } } : {}),
-      ...(i === 1 ? { clarificationNoticeId: noticeId } : {}),
+      ...(i === 1 ? { clarificationNoticeId: noticeId, telegramReply: true as const } : {}),
       actor: owner.userId,
       tenantId: owner.tenantId,
       policy: parsePermissionPolicy('read-only'),
@@ -312,6 +312,9 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
     expect(user.type === 'message/user' ? user.delivery : null).toEqual(
       ordered.prompt === 'request 0' ? { mode: 'phone', depth: 'brief' } : undefined,
     );
+    expect(user.type === 'message/user' ? user.telegramReply : null).toBe(
+      ordered.prompt === 'request 1' ? true : undefined,
+    );
     await store.append(owner.id, [
       { type: 'turn/end', eventId: randomUUID(), at, reason: 'completed', promptId: user.eventId },
     ]);
@@ -319,6 +322,53 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
   await runOrderedPrompts(run, store, task, execute);
   await runOrderedPrompts(run, store, { ...task, promptSeq: 1 }, execute);
   expect(calls).toEqual(['request 0', 'request 1']);
+});
+
+it('applies Telegram report guidance only to the current committed Telegram prompt', async () => {
+  const store = new MemorySessionStore();
+  const owner = meta();
+  const report = 'Summary.\n\n<!-- trinity-telegram-report:markdown -->\n\n# Full report';
+  const llm = new FakeLLM(
+    (request) => {
+      expect(request.messages.at(-1)?.content).toContain('standalone plain-text summary');
+      expect(request.messages.at(-1)?.content).toContain('Trinity attaches the body');
+      return textChunks(report);
+    },
+    (request) => {
+      expect(request.messages.at(-1)?.content).not.toContain('Trinity attaches the body');
+      return textChunks('An ordinary reply.');
+    },
+  );
+  const loop = new CoreAgentLoop({
+    llm,
+    model: 'fake',
+    store,
+    tools: new CoreToolRegistry(new FakeSandbox()),
+    workspaceRoot: '/ws',
+  });
+  const prompt = await store.append(owner.id, [
+    {
+      type: 'message/user',
+      eventId: randomUUID(),
+      at,
+      surfaceOp: 'append',
+      content: [{ kind: 'text', text: 'Prepare a report.' }],
+      telegramReply: true,
+    },
+  ]);
+  const sink = { emit: () => undefined };
+  expect(
+    await loop.run(owner.id, 'Prepare a report.', sink, { promptSeq: prompt.from }),
+  ).toMatchObject({
+    reason: 'completed',
+  });
+  expect(
+    (await store.load(owner.id)).find((event) => event.type === 'message/assistant'),
+  ).toMatchObject({
+    content: [{ kind: 'text', text: report }],
+  });
+  expect(await loop.run(owner.id, 'Hello again.', sink)).toMatchObject({ reason: 'completed' });
+  llm.assertExhausted();
 });
 
 it('cancels unpromoted queued prompts without fabricating assistant turns', async () => {

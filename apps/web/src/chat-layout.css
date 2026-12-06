@@ -562,16 +562,10 @@
   border: 1px solid var(--border);
   border-radius: 20px;
 }
-.trinity-shell .composer-dock {
-  max-width: 800px;
-}
 .trinity-shell .composer-card {
   border-color: #deded9;
   border-radius: 22px;
   box-shadow: 0 3px 14px #00000004;
-}
-.trinity-shell .chat-messages {
-  padding-inline: max(0px, calc((100% - 800px) / 2));
 }
 .trinity-shell .chat-messages .ant-bubble-start .ant-bubble-content {
   border: 0;

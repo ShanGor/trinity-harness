@@ -1,0 +1,67 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { sendMessageParametersSchema, type SessionMeta } from '@trinity-harness/contracts';
+import { expect, it } from 'vitest';
+import { privateMessageArtifacts } from '../src/private-message-artifacts.js';
+
+it('accepts optional artifact paths and rejects unsafe or duplicate paths', () => {
+  expect(sendMessageParametersSchema.parse({ text: 'Ready.' })).toEqual({ text: 'Ready.' });
+  expect(
+    sendMessageParametersSchema.parse({ text: 'Ready.', artifacts: ['report.md'] }).artifacts,
+  ).toEqual(['report.md']);
+  for (const artifacts of [
+    ['../report.md'],
+    ['/report.md'],
+    ['model-context/report.md'],
+    ['report.md', 'report.md'],
+    ['report\n.md'],
+  ]) {
+    expect(sendMessageParametersSchema.safeParse({ text: 'Ready.', artifacts }).success).toBe(
+      false,
+    );
+  }
+});
+
+it('reads the latest regular workspace documents and rejects missing, private, or unowned files', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'trinity-telegram-artifacts-'));
+  const source = {
+    sessionId: randomUUID(),
+    userId: randomUUID(),
+    tenantId: randomUUID(),
+    promptId: randomUUID(),
+    callId: 'send',
+  };
+  const workspace = path.join(root, 'sessions', source.userId, source.sessionId);
+  const meta: SessionMeta = {
+    id: source.sessionId,
+    tenantId: source.tenantId,
+    userId: source.userId,
+    title: 'Report',
+    kind: 'work',
+    scope: 'personal',
+    workspaceUri: workspace,
+    createdAt: new Date().toISOString(),
+  };
+  const read = privateMessageArtifacts({ get: async () => meta }, root);
+  const signal = new AbortController().signal;
+  try {
+    await mkdir(workspace, { recursive: true });
+    await writeFile(path.join(workspace, 'report.md'), 'Draft');
+    await writeFile(path.join(workspace, 'report.md'), 'Latest report');
+    await writeFile(path.join(workspace, '.env'), 'Fixture');
+    await symlink('report.md', path.join(workspace, 'alias.md'));
+    const [file] = await read(source, ['report.md'], signal);
+    expect(file?.filename).toBe('report.md');
+    expect(await file?.document.text()).toBe('Latest report');
+    await expect(read(source, ['alias.md'], signal)).rejects.toThrow();
+    await expect(read(source, ['report.md', 'missing.md'], signal)).rejects.toThrow();
+    await expect(read(source, ['.env'], signal)).rejects.toThrow();
+    await expect(
+      read({ ...source, tenantId: randomUUID() }, ['report.md'], signal),
+    ).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

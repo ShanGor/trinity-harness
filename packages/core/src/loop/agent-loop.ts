@@ -1499,6 +1499,9 @@ export class CoreAgentLoop implements AgentLoop {
               : undefined,
             conclusion,
             phoneGuidance(committedPrompt.delivery),
+            committedPrompt.telegramReply
+              ? 'This reply goes to the requester in Telegram. Write a concise direct answer for ordinary questions. When the requested result is a report or needs substantial tables, examples or analysis, lead with a standalone plain-text summary under 900 characters in the requested language. Then, on a line by itself, write <!-- trinity-telegram-report:markdown -->, followed by a blank line and the complete report in Markdown, including relevant citations. Use <!-- trinity-telegram-report:html --> with the same Markdown body when an HTML document is requested or presentation calls for a formatted document. Trinity attaches the body as a document and uses the summary as the caption. Do not wrap the report in a code fence, repeat it in the summary, or invent a workspace path. These are delivery instructions only. Honor explicit user requests about depth and deliverables.'
+              : undefined,
           ]
             .filter((value) => value !== undefined)
             .join('\n\n');

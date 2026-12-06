@@ -64,7 +64,10 @@ it.skipIf(!url)(
       'prompt/queued',
       'prompt/queued',
     ]);
-    expect(before[1]).toMatchObject({ policy: { tools: { '*': 'denied', prompt: 'allowed' } } });
+    expect(before[1]).toMatchObject({
+      telegramReply: true,
+      policy: { tools: { '*': 'denied', prompt: 'allowed' } },
+    });
     const [session] = await db.select().from(sessions).where(eq(sessions.id, row.sessionId));
     if (before[1]?.type !== 'prompt/queued' || !session?.policy)
       throw new Error('Missing policy fixture');
@@ -73,6 +76,7 @@ it.skipIf(!url)(
         .tools,
     ).toMatchObject({ '*': 'denied', prompt: 'allowed' });
     expect(await store.claim(connection, now)).toBeNull();
+    const answer = `Summary.\n\n<!-- trinity-telegram-report:markdown -->\n\n${'完整内容。'.repeat(8000)}`;
     await eventStore.append(row.sessionId, [
       {
         type: 'message/user',
@@ -98,7 +102,7 @@ it.skipIf(!url)(
         surfaceOp: 'append',
         content: [
           { kind: 'reasoning', text: 'private' },
-          { kind: 'text', text: 'Hello from Trinity' },
+          { kind: 'text', text: answer },
         ],
       },
       { type: 'turn/end', eventId: randomUUID(), at, promptId: row.promptId, reason: 'completed' },
@@ -106,7 +110,7 @@ it.skipIf(!url)(
     expect(await store.claim(connection, now)).toEqual({
       promptId: row.promptId,
       messageId: 11,
-      text: 'Hello from Trinity',
+      text: answer,
     });
     expect(await store.claim(connection, new Date(+now + 61_000))).toBeNull();
     const [stored] = await db

@@ -1,12 +1,26 @@
 import { z } from 'zod';
+import { workspacePathSchema } from './sandbox.js';
+import type { WorkNotificationResult } from './work-notifications.js';
 
 export const privateChannelSchema = z.enum(['telegram', 'wechat']);
 export type PrivateChannel = z.infer<typeof privateChannelSchema>;
+
+export const privateMessageArtifactsSchema = z
+  .array(
+    workspacePathSchema.refine(
+      (path) => path.length > 0 && path.length <= 180 && !/[\p{Cc}\p{Cf}]/u.test(path),
+    ),
+  )
+  .max(4)
+  .refine((paths) => new Set(paths).size === paths.length);
 
 export const sendMessageParametersSchema = z
   .object({
     sendAt: z.iso.datetime().optional(),
     deferApproval: z.literal(true).optional(),
+    artifacts: privateMessageArtifactsSchema
+      .describe('Up to four workspace document paths. Telegram sends the latest files.')
+      .optional(),
     text: z
       .string()
       .min(1)
@@ -15,6 +29,17 @@ export const sendMessageParametersSchema = z
   })
   .strict();
 export type SendMessageParameters = z.infer<typeof sendMessageParametersSchema>;
+
+export function privateMessageApprovalSummary(
+  message: SendMessageParameters,
+  channel: PrivateChannel,
+): string {
+  const when = message.sendAt ? ` at ${message.sendAt}` : '';
+  const files = message.artifacts?.length
+    ? `\n\nAttach the latest files at delivery:\n${message.artifacts.map((path) => `- ${path}`).join('\n')}`
+    : '';
+  return `Send to your private ${channel} chat${when}:\n\n${message.text}${files}`;
+}
 
 /** Scheduled owner messages have a one-hour dispatch window before intent expiry. */
 export function isPrivateMessageTimeAllowed(sendAt: string | undefined, now: Date): boolean {
@@ -31,10 +56,29 @@ export interface PrivateMessageSource {
   callId: string;
 }
 
+export interface PrivateMessageArtifact {
+  filename: string;
+  document: Blob;
+}
+
+export type ReadPrivateMessageArtifacts = (
+  source: PrivateMessageSource,
+  paths: readonly string[],
+  signal: AbortSignal,
+) => Promise<PrivateMessageArtifact[]>;
+
+export type PrivateMessageSender = (
+  text: string,
+  signal: AbortSignal,
+  artifacts?: readonly PrivateMessageArtifact[],
+) => Promise<WorkNotificationResult>;
+
 export interface PrivateMessageOutbox {
   destination(
     source: PrivateMessageSource,
-  ): Promise<{ destination: string; channel: PrivateChannel } | undefined>;
+  ): Promise<
+    { destination: string; channel: PrivateChannel; acceptsArtifacts?: boolean } | undefined
+  >;
   enqueue(
     source: PrivateMessageSource,
     message: SendMessageParameters,

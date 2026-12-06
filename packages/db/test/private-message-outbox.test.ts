@@ -1,6 +1,6 @@
 import { randomUUID, randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { defaultCalendarPreferences } from '@trinity-harness/contracts';
+import { defaultCalendarPreferences, type PrivateMessageSender } from '@trinity-harness/contracts';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   createDb,
@@ -21,7 +21,8 @@ const outbox = new PgPrivateMessageOutbox(db);
 afterAll(async () => pool.end());
 
 describe.skipIf(!url)('Private message outbox', () => {
-  it('requires exact owner approval, deduplicates the tool call, and settles an uncertain dispatch without retry', async () => {
+  it.each(['text', 'document', 'missing'])('sends approved %s messages once', async (mode) => {
+    const attach = mode !== 'text';
     const now = new Date();
     const at = now.toISOString();
     const eventId = () => randomUUID();
@@ -34,7 +35,17 @@ describe.skipIf(!url)('Private message outbox', () => {
     };
     const target = { ...scope, destination: randomUUID(), enrolledAt: at };
     const sendAt = new Date(now.getTime() + 60_000).toISOString();
-    const message = { text: 'The report is ready.', sendAt };
+    const message = {
+      text: 'The report is ready.',
+      sendAt,
+      ...(attach ? { artifacts: ['report.md'] } : {}),
+    };
+    let contents = 'original version';
+    const read = vi.fn(async () => {
+      if (mode === 'missing') throw new Error('Document missing');
+      return [{ filename: 'report.md', document: new Blob([contents]) }];
+    });
+    const outbox = new PgPrivateMessageOutbox(db, attach ? read : undefined);
     await db.insert(users).values({
       id: scope.userId,
       tenantId: scope.tenantId,
@@ -101,6 +112,7 @@ describe.skipIf(!url)('Private message outbox', () => {
       { actor: scope.userId },
     );
     expect(await outbox.enqueue(scope, { ...message, text: 'Different text' })).toBeNull();
+    expect(await outbox.enqueue(scope, { ...message, artifacts: ['other.md'] })).toBeNull();
     await db
       .update(users)
       .set({ toolPreferences: { disabledTools: ['send_message'] } })
@@ -114,6 +126,7 @@ describe.skipIf(!url)('Private message outbox', () => {
     expect(await outbox.destination(scope)).toEqual({
       destination: target.destination,
       channel: 'telegram',
+      ...(attach ? { acceptsArtifacts: true } : {}),
     });
     await outbox.advertise(other, 'wechat', now);
     expect(await outbox.destination(scope)).toBeUndefined();
@@ -131,22 +144,47 @@ describe.skipIf(!url)('Private message outbox', () => {
     const queued = await outbox.enqueue(scope, message);
     expect(queued).toMatchObject({ state: 'queued' });
     expect(await outbox.enqueue(scope, message)).toEqual(queued);
-    const sender = vi.fn(async () => ({ status: 'unknown' as const }));
+    const sender = vi.fn<PrivateMessageSender>(async () => ({
+      status: 'unknown',
+    }));
     const tickAt = new Date(sendAt);
     const signal = new AbortController().signal;
     await outbox.tick(target, sender, now, signal);
     expect(sender).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    contents = 'latest version';
     await Promise.all([
       outbox.tick(target, sender, tickAt, signal),
       outbox.tick(target, sender, tickAt, signal),
     ]);
-    expect(sender).toHaveBeenCalledExactlyOnceWith(message.text, signal);
+    if (attach) {
+      expect(read).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining(scope),
+        ['report.md'],
+        signal,
+      );
+      if (mode === 'missing') {
+        expect(sender).not.toHaveBeenCalled();
+      } else {
+        expect(sender).toHaveBeenCalledExactlyOnceWith(message.text, signal, expect.any(Array));
+        expect(await sender.mock.calls[0]?.[2]?.[0]?.document.text()).toBe('latest version');
+      }
+    } else {
+      expect(sender).toHaveBeenCalledExactlyOnceWith(message.text, signal);
+    }
     expect(
       await db
         .select()
         .from(privateMessageOutbox)
         .where(eq(privateMessageOutbox.id, queued!.deliveryId)),
-    ).toMatchObject([{ state: 'unknown', attempts: 1, text: null }]);
+    ).toMatchObject([
+      {
+        state: mode === 'missing' ? 'failed' : 'unknown',
+        attempts: 1,
+        text: null,
+        artifacts: null,
+      },
+    ]);
   });
 
   it('keeps a deferred approval after the turn ends and atomically authorizes one delivery', async () => {

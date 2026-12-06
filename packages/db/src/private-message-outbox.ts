@@ -3,6 +3,8 @@ import {
   calendarPreferencesSchema,
   defaultCalendarPreferences,
   sendMessageParametersSchema,
+  privateMessageArtifactsSchema,
+  privateMessageApprovalSummary,
   privateChannelSchema,
   isPrivateMessageTimeAllowed,
   parsePermissionPolicy,
@@ -11,9 +13,10 @@ import {
   type DeferredMessageApprovalPort,
   type PrivateMessageOutbox,
   type PrivateMessageSource,
+  type PrivateMessageSender,
+  type ReadPrivateMessageArtifacts,
   type SendMessageParameters,
   type WorkChannelBinding,
-  type WorkNotificationResult,
 } from '@trinity-harness/contracts';
 import { newId } from '@trinity-harness/shared';
 import { quietUntil } from './calendar-quiet-hours.js';
@@ -33,6 +36,7 @@ type OwnerScope = Pick<PrivateMessageSource, 'sessionId' | 'userId' | 'tenantId'
 type QueryDb = Pick<Db, 'select'>;
 
 const leaseMs = 30_000;
+const artifactLeaseMs = 150_000;
 const expiryMs = 86_400_000;
 
 function ownedWork(db: QueryDb, scope: OwnerScope) {
@@ -77,7 +81,10 @@ function currentSendPolicy(
 }
 
 export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMessageApprovalPort {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly readArtifacts?: ReadPrivateMessageArtifacts,
+  ) {}
 
   async advertise(target: WorkChannelBinding, channel: PrivateChannel, at: Date): Promise<void> {
     const values = {
@@ -85,6 +92,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       tenantId: target.tenantId,
       userId: target.userId,
       channel,
+      acceptsArtifacts: channel === 'telegram' && !!this.readArtifacts,
       expiresAt: new Date(at.getTime() + leaseMs).toISOString(),
     };
     await this.db
@@ -92,7 +100,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       .values(values)
       .onConflictDoUpdate({
         target: bindings.destination,
-        set: { expiresAt: values.expiresAt },
+        set: { expiresAt: values.expiresAt, acceptsArtifacts: values.acceptsArtifacts },
       });
   }
 
@@ -113,7 +121,11 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       configuration?.prefs ?? defaultCalendarPreferences,
     ).privateMessageChannel;
     const live = await db
-      .select({ destination: bindings.destination, channel: bindings.channel })
+      .select({
+        destination: bindings.destination,
+        channel: bindings.channel,
+        acceptsArtifacts: bindings.acceptsArtifacts,
+      })
       .from(bindings)
       .where(
         and(
@@ -126,7 +138,11 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       .limit(2);
     const selected = live.length === 1 ? live[0] : undefined;
     return selected
-      ? { ...selected, channel: privateChannelSchema.parse(selected.channel) }
+      ? {
+          destination: selected.destination,
+          channel: privateChannelSchema.parse(selected.channel),
+          ...(selected.acceptsArtifacts ? { acceptsArtifacts: true } : {}),
+        }
       : undefined;
   }
 
@@ -161,7 +177,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         .where(source);
       if (existing) return existing;
       const target = await this.target(tx, scope);
-      if (!target) return null;
+      if (!target || (message.artifacts?.length && !target.acceptsArtifacts)) return null;
       const { destination, channel } = target;
       if (!(await this.sourceExists(tx, scope, { ...message, destination }))) return null;
       const at = new Date();
@@ -186,6 +202,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           id,
           destination,
           text: message.text,
+          artifacts: message.artifacts?.length ? message.artifacts : null,
           policy,
           state,
           createdAt: now,
@@ -193,7 +210,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         })
         .returning({ deliveryId: messages.id, state: messages.state });
       if (queued && message.deferApproval) {
-        const argsPreview = `Send this text to your private ${channel} chat${message.sendAt ? ` at ${message.sendAt}` : ''}:\n\n${message.text}`;
+        const argsPreview = privateMessageApprovalSummary(message, channel);
         await tx.insert(approvals).values({
           id,
           sessionId: scope.sessionId,
@@ -346,6 +363,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         elapsed < expiryMs &&
         currentSendPolicy(owner) === row.message.policy &&
         binding &&
+        (row.message.artifacts === null || binding.acceptsArtifacts) &&
         (await this.sourceExists(tx, row.message)) &&
         (row.message.nextAt === row.message.createdAt ||
           Date.parse(row.message.nextAt) >= at.getTime());
@@ -356,7 +374,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         .set(
           outcome === 'allowed'
             ? { state: 'queued', nextAt: row.message.nextAt > now ? row.message.nextAt : now }
-            : { state: 'cancelled', text: null },
+            : { state: 'cancelled', text: null, artifacts: null },
         )
         .where(eq(messages.id, id));
       await tx
@@ -408,16 +426,21 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
     for (const row of stale)
       await this.db
         .update(messages)
-        .set({ text: null, state: row.state === 'dispatching' ? 'unknown' : 'cancelled' })
+        .set({
+          text: null,
+          artifacts: null,
+          state: row.state === 'dispatching' ? 'unknown' : 'cancelled',
+        })
         .where(and(eq(messages.id, row.id), eq(messages.state, row.state), expired));
   }
 
   async tick(
     target: WorkChannelBinding,
-    send: (text: string, signal: AbortSignal) => Promise<WorkNotificationResult>,
+    send: PrivateMessageSender,
     at: Date,
     signal: AbortSignal,
   ): Promise<void> {
+    const started = performance.now();
     const now = at.toISOString();
     signal.throwIfAborted();
     const claim = await this.db.transaction(async (tx) => {
@@ -437,7 +460,12 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       if (!row) return;
       await tx
         .update(messages)
-        .set({ state: 'dispatching', nextAt: new Date(at.getTime() + leaseMs).toISOString() })
+        .set({
+          state: 'dispatching',
+          nextAt: new Date(
+            at.getTime() + (row.artifacts === null ? leaseMs : artifactLeaseMs),
+          ).toISOString(),
+        })
         .where(eq(messages.id, row.id));
       return row;
     });
@@ -462,7 +490,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       ) {
         await tx
           .update(messages)
-          .set({ state: 'cancelled', text: null })
+          .set({ state: 'cancelled', text: null, artifacts: null })
           .where(eq(messages.id, claim.id));
         return;
       }
@@ -491,7 +519,19 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         return;
       }
       signal.throwIfAborted();
-      const result = await send(claim.text, signal);
+      const paths = privateMessageArtifactsSchema.parse(claim.artifacts ?? []);
+      let result;
+      if (paths.length) {
+        // A read failure has no Telegram effect. Never send the text on its own.
+        const artifacts = await this.readArtifacts?.(claim, paths, signal).catch(() => undefined);
+        signal.throwIfAborted();
+        result =
+          artifacts?.length === paths.length
+            ? await send(claim.text, signal, artifacts)
+            : { status: 'failed' as const };
+      } else {
+        result = await send(claim.text, signal);
+      }
       const attempts = claim.attempts + 1;
       if (
         result.status === 'rate_limited' &&
@@ -504,7 +544,9 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
             state: 'queued',
             attempts,
             nextAt: new Date(
-              at.getTime() + 1000 * Math.max(1, result.retryAfterSeconds),
+              at.getTime() +
+                (performance.now() - started) +
+                1000 * Math.max(1, result.retryAfterSeconds),
             ).toISOString(),
           })
           .where(eq(messages.id, claim.id));
@@ -515,6 +557,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
             state: result.status === 'rate_limited' ? 'failed' : result.status,
             attempts,
             text: null,
+            artifacts: null,
             receipt: result.status === 'accepted' ? (result.receipt ?? null) : null,
           })
           .where(eq(messages.id, claim.id));

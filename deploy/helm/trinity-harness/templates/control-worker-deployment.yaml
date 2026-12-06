@@ -65,8 +65,16 @@ spec:
             {{- toYaml .Values.controlWorker.resources | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- if eq .Values.config.executionDriver "local" }}
+            - { name: workspace, mountPath: {{ .Values.workspace.mountPath | quote }}, readOnly: true }
+            {{- end }}
           {{- include "trinity-harness.securityContext" . | nindent 10 }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if eq .Values.config.executionDriver "local" }}
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: {{ include "trinity-harness.fullname" . }}-workspace
+        {{- end }}
 {{- end }}

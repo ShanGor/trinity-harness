@@ -251,3 +251,116 @@ it('uses rich formatting for approved agent messages', async () => {
     rich_message: { html: '<p><b>Update</b></p>' },
   });
 });
+
+it('sends approved workspace documents in a single Telegram request', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ ok: true, result: { message_id: 30 } }))
+    .mockResolvedValueOnce(
+      Response.json({ ok: true, result: [{ message_id: 31 }, { message_id: 32 }] }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ ok: true, result: [{ message_id: 33 }, { message_id: 34 }] }),
+    );
+  const [delivery] = telegramWorkNotifications(
+    { ...env, TELEGRAM_WORK_TARGETS: JSON.stringify([{ ...target, allowAgentMessages: true }]) },
+    request,
+  );
+  const files = ['report.md', 'report.html'].map((filename) => ({
+    filename,
+    document: new Blob([filename]),
+  }));
+  const send = delivery!.agentMessages!.send;
+  expect(await send('Summary', signal, files.slice(0, 1))).toEqual({
+    status: 'accepted',
+    receipt: '30',
+  });
+  expect(request.mock.calls[0]?.[0]).toMatch(/\/sendDocument$/);
+  const single = request.mock.calls[0]?.[1]?.body as FormData;
+  expect(single.get('caption')).toBe('Summary');
+  expect((single.get('document') as File).name).toBe('report.md');
+  expect(await send('Summary', signal, files)).toEqual({ status: 'accepted', receipt: '31,32' });
+  expect(request.mock.calls[1]?.[0]).toMatch(/\/sendMediaGroup$/);
+  const group = request.mock.calls[1]?.[1]?.body as FormData;
+  expect(group.get('chat_id')).toBe(target.chatId);
+  expect(JSON.parse(String(group.get('media')))).toEqual([
+    { type: 'document', media: 'attach://file0', caption: 'Summary' },
+    { type: 'document', media: 'attach://file1' },
+  ]);
+  expect((group.get('file1') as File).name).toBe('report.html');
+  expect(await send('Summary', signal, [...files, files[0]!])).toEqual({ status: 'unknown' });
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it.each(['markdown', 'html'] as const)(
+  'sends the summary and full %s report in one reply',
+  async (format) => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ ok: true, result: { message_id: 30 } }));
+    const channel = telegramWorkChannel(env, request, {
+      chat: { chatId: target.chatId, admit: async () => undefined },
+    });
+    const summary = '营收增长 12%，区域细节见报告。';
+    const report =
+      '# 财务报告\n\n| 区域 | 增长 |\n| --- | --- |\n| 香港 | 12% |\n\n<script>alert(1)</script>';
+
+    expect(
+      await channel.replyToChat!(
+        `${summary}\n\n<!-- trinity-telegram-report:${format} -->\n\n${report}`,
+        7,
+        signal,
+      ),
+    ).toEqual({
+      status: 'accepted',
+      receipt: '30',
+    });
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0]?.[0]).toMatch(/\/sendDocument$/);
+    const form = request.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get('chat_id')).toBe(target.chatId);
+    expect(form.get('caption')).toBe(summary);
+    expect(JSON.parse(String(form.get('reply_parameters')))).toEqual({
+      message_id: 7,
+      allow_sending_without_reply: true,
+    });
+    const file = form.get('document') as File;
+    const content = await file.text();
+    if (format === 'html') {
+      expect(file.name).toBe('full-report.html');
+      expect(content).toContain('<th>区域</th>');
+      expect(content).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(content).not.toContain('<script>');
+    } else {
+      expect(file.name).toBe('full-report.md');
+      expect(content).toBe(report);
+    }
+  },
+);
+
+it('uses rich-message capacity and attaches the original when it exceeds Telegram limits', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ ok: true, result: { message_id: 30 } }));
+  const channel = telegramWorkChannel(env, request, {
+    chat: { chatId: target.chatId, admit: async () => undefined },
+  });
+  const paragraph = 'A complete explanation. '.repeat(200).trim();
+  const summary = 'The proposed budget is feasible.';
+  const large = `${summary}\n\n${'细节'.repeat(17_000)}`;
+  const manyBlocks = [summary, ...Array.from({ length: 501 }, () => 'Detail.')].join('\n\n');
+
+  await channel.replyToChat!(paragraph, 7, signal);
+  expect(request.mock.calls[0]?.[0]).toMatch(/\/sendRichMessage$/);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body)).rich_message.html).toBe(
+    `<p>${paragraph}</p>`,
+  );
+
+  for (const [index, text] of [large, manyBlocks].entries()) {
+    await channel.replyToChat!(text, 7, signal);
+    expect(request.mock.calls[index + 1]?.[0]).toMatch(/\/sendDocument$/);
+    const form = request.mock.calls[index + 1]?.[1]?.body as FormData;
+    expect(form.get('caption')).toBe(summary);
+    expect(await (form.get('document') as File).text()).toBe(text);
+  }
+});

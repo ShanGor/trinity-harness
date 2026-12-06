@@ -451,6 +451,15 @@ See the [Steering specification](in-flight-steering-gap-analysis.md#9-implementa
       status and authenticated Updates link on a real Telegram device. Confirm a
       revoked enrollment, acknowledged notice, and failed or uncertain request
       cannot cause a duplicate delivery.
+- [ ] With matching control and agent workers, request a report over a paired
+      private Telegram chat and open its Markdown and HTML attachments on a real
+      Telegram client. Check that the summary appears with the file, ordinary
+      replies stay inline, and an oversized reply retains its full text.
+- [ ] Apply migration 0044, upgrade the control worker, then deploy the matching
+      server and agent worker. Approve a scheduled `send_message` with two
+      workspace documents, edit one before delivery, and verify the updated
+      document and caption arrive together. Repeat with a missing document
+      and confirm there is no partial send.
 
 ## Personal WeChat Work notification pilot
 

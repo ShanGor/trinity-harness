@@ -43,6 +43,18 @@ The Telegram adapter uses Bot API `sendRichMessage` for chat replies, approved
 `send_message` calls and Work notices. Markdown tables render as native tables.
 Control worker deployment and real-device rendering verification remain open.
 
+Telegram reports now deliver a short summary and the complete Markdown or HTML
+document in one private reply. Oversize ordinary answers fall back to a Markdown
+attachment. Deploy matching control and agent workers. Live Telegram acceptance
+remains open.
+
+### Telegram workspace attachments for approved messages
+
+`send_message` accepts optional workspace document paths for Telegram. The
+approved paths are resolved at dispatch using the configured Sandbox. Migration
+0044 adds the optional outbox list and destination capability. Live Telegram and
+Firecracker acceptance remain open.
+
 ### Channel routing and completion notice deduplication — 2026-12-05
 
 The source implementation resolves the agent message destination through Calendar

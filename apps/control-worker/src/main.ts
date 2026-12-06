@@ -8,6 +8,10 @@ import {
   ProviderEndpointPolicy,
   infrastructureCredentials,
   loadModelPricingConfig,
+  EnvironmentController,
+  FirecrackerGuestRouter,
+  guestDeploymentEnvShape,
+  HttpNodeRuntime,
 } from '@trinity-harness/core';
 import {
   PgEpisodeVectorStore,
@@ -21,6 +25,7 @@ import {
   PgWorkClarificationStore,
   PgTelegramIntegrationStore,
   PgTelegramChatStore,
+  PgEnvironmentStore,
 } from '@trinity-harness/db';
 import {
   llmInfrastructureEnvShape,
@@ -37,12 +42,15 @@ import { workUpdatesLink } from './work-notification-destination.js';
 import { telegramWorkChannel } from './telegram-work-notifications.js';
 import { wechatWorkNotifications } from './wechat-work-notifications.js';
 import { pollWorkClarifications, type WorkReplyPoller } from './work-clarification-runner.js';
+import { privateMessageArtifacts } from './private-message-artifacts.js';
 
 async function main(): Promise<void> {
   const env = z
     .object({
       ...memoryEvolutionEnvShape,
       ...llmInfrastructureEnvShape,
+      ...guestDeploymentEnvShape,
+      WORKSPACE_ROOT: z.string().min(1).optional(),
       DATABASE_URL: z.string().min(1),
       SCHEDULING_ENABLED: z.literal('true'),
       HOST: z.string().default('127.0.0.1'),
@@ -78,6 +86,31 @@ async function main(): Promise<void> {
   const app = Fastify({ logger: false });
   let lastSuccess = 0;
   const db = createDb(pool);
+  const metaStore = new PgSessionMetaStore(db);
+  const runtimeLocks =
+    env.EXECUTION_DRIVER === 'firecracker' ? createPool(env.DATABASE_URL) : undefined;
+  const environments = runtimeLocks ? new PgEnvironmentStore(db, runtimeLocks) : undefined;
+  const guest =
+    environments && env.NODE_RUNTIME_TOKEN && env.FIRECRACKER_NODES.length && env.WORKSPACE_ROOT
+      ? new FirecrackerGuestRouter(
+          new EnvironmentController(
+            environments,
+            env.FIRECRACKER_NODES,
+            new Map(
+              env.FIRECRACKER_NODES.map((node) => [
+                node.id,
+                new HttpNodeRuntime(node.endpoint, env.NODE_RUNTIME_TOKEN!),
+              ]),
+            ),
+          ),
+          environments,
+          metaStore,
+          new PgUserStore(db, new ScryptPasswordHasher()),
+          env.FIRECRACKER_NODES,
+          env.NODE_RUNTIME_TOKEN,
+          env.WORKSPACE_ROOT,
+        )
+      : undefined;
   const store = new PgScheduleStore(db);
   const deferredTools = new PgDeferredToolApprovalStore(db);
   const vectors =
@@ -160,7 +193,12 @@ async function main(): Promise<void> {
         () => console.error('[control-worker] Work notification reconciliation unavailable'),
       )
     : Promise.resolve();
-  const outbox = new PgPrivateMessageOutbox(db);
+  const outbox = new PgPrivateMessageOutbox(
+    db,
+    env.WORKSPACE_ROOT && (env.EXECUTION_DRIVER === 'local' || guest)
+      ? privateMessageArtifacts(metaStore, env.WORKSPACE_ROOT, guest)
+      : undefined,
+  );
   const outbound = destinations.flatMap(({ target, agentMessages }) =>
     agentMessages ? [{ target, agentMessages }] : [],
   );
@@ -258,7 +296,7 @@ async function main(): Promise<void> {
       await Promise.allSettled(background);
       await app.close();
     } finally {
-      await pool.end();
+      await Promise.all([pool.end(), runtimeLocks?.end()]);
       process.removeListener('SIGTERM', shutdown);
       process.removeListener('SIGINT', shutdown);
     }

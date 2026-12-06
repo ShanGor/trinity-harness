@@ -546,6 +546,15 @@ original Work to decide it. The decision must arrive within 24 hours and
 before any approved scheduled send time. The worker still checks the
 destination, current policy and quiet hours at dispatch.
 
+For optional Telegram workspace attachments, apply migration 0044 and finish
+upgrading the control worker before deploying the matching server and agent
+worker. Local execution needs the same workspace root mounted in the control
+worker. Helm mounts it read-only. Firecracker uses the configured guest route
+and can wake the owner's environment at delivery time. A requested attachment
+must fit the existing workspace document read limit of 5 MiB. The tool accepts
+up to four paths. Telegram must confirm the complete document group for the
+delivery to count as accepted.
+
 An immediate approved send for the same Work turn and destination takes
 precedence over the automatic completion notice. If the channel confirms
 failure, the completion notice may still be sent. An uncertain send suppresses

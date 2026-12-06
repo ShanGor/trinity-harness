@@ -84,6 +84,7 @@ export async function runOrderedPrompts(
                         ? { clarificationNoticeId: event.clarificationNoticeId }
                         : {}),
                       ...(event.delivery ? { delivery: event.delivery } : {}),
+                      ...(event.telegramReply ? { telegramReply: true as const } : {}),
                       ...(event.trigger ? { trigger: event.trigger } : {}),
                       ...(event.revision ? { revision: event.revision } : {}),
                     },

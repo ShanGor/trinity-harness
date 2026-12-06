@@ -3,6 +3,7 @@ import type {
   WorkNotificationDeliveryPort,
   WorkNotificationResult,
 } from './work-notifications.js';
+import type { PrivateMessageSender } from './channel-messages.js';
 import { z } from 'zod';
 import { configurableToolSchema } from './identity.js';
 import type { PermissionPolicy } from './approval.js';
@@ -115,7 +116,7 @@ export interface TelegramDeliveryPorts {
     advertise(target: WorkChannelBinding, channel: 'telegram', at: Date): Promise<void>;
     tick(
       target: WorkChannelBinding,
-      send: (text: string, signal: AbortSignal) => Promise<WorkNotificationResult>,
+      send: PrivateMessageSender,
       at: Date,
       signal: AbortSignal,
     ): Promise<void>;

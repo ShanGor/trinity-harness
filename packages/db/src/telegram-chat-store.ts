@@ -235,6 +235,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
         actor: connection.userId,
         tenantId: connection.tenantId,
         policy,
+        telegramReply: true,
         content: [{ kind: 'text', text: input.text }],
       });
       await new PgSessionStore(tx).append(sessionId, journal, { actor: connection.userId });
@@ -331,10 +332,6 @@ export class PgTelegramChatStore implements TelegramChatStore {
               .join('\n')
               .trim()
           : '';
-      const bounded =
-        text.length > 3900
-          ? text.slice(0, 3850).replace(/[\uD800-\uDBFF]$/, '') + '\n\nFull reply in Trinity.'
-          : text;
       await tx
         .update(turns)
         .set({ state: 'dispatching', nextAt: new Date(+at + 60_000) })
@@ -342,7 +339,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
       return {
         promptId: candidate.promptId,
         messageId: candidate.messageId,
-        text: bounded || failureText,
+        text: text || failureText,
       };
     });
   }

@@ -1,6 +1,7 @@
 import {
   sendMessageParametersSchema,
   isPrivateMessageTimeAllowed,
+  privateMessageApprovalSummary,
   type PrivateMessageOutbox,
   type PrivateMessageSource,
   type ToolContext,
@@ -8,6 +9,7 @@ import {
   type ToolResult,
 } from '@trinity-harness/contracts';
 import { defineTool } from '../tools/define-tool.js';
+import { isSensitiveFilePath } from '../tools/sensitive-files.js';
 
 function sourceOf(ctx: ToolContext): PrivateMessageSource | undefined {
   if (
@@ -32,7 +34,7 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
   return defineTool({
     name: 'send_message',
     description:
-      'Queue a short message to the owner’s configured private destination. Use only on the owner’s request. The owner reviews the exact text before it is queued. Set sendAt to the agreed UTC time only for an explicitly requested follow-up within 23 hours. Use deferApproval only when the owner requests approval later. Deferred messages await an authenticated decision in Work. Queued does not mean delivered.',
+      'On the owner’s request, queue a private message for approval. Optional artifacts attach the latest workspace documents in Telegram. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
     parameters: sendMessageParametersSchema,
     effect,
     prepare: async (_message, ctx) => {
@@ -43,6 +45,7 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
             effect,
             privateMessageDestination: destination.destination,
             privateMessageChannel: destination.channel,
+            privateMessageAcceptsArtifacts: destination.acceptsArtifacts === true,
           }
         : { effect };
     },
@@ -54,17 +57,28 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
           summary: 'Choose a future follow-up time within 23 hours.',
         };
       }
-      if (!ctx.preparation?.privateMessageDestination) {
+      const channel = ctx.preparation?.privateMessageChannel;
+      if (!ctx.preparation?.privateMessageDestination || !channel) {
         return {
           decision: 'unavailable',
           summary:
             'Choose a default private message channel in Calendar preferences, or enable agent messages on one private channel.',
         };
       }
+      if (
+        message.artifacts?.length &&
+        (!ctx.preparation.privateMessageAcceptsArtifacts ||
+          message.artifacts.some(isSensitiveFilePath))
+      ) {
+        return {
+          decision: 'unavailable',
+          summary: 'This destination or file list does not support attachments.',
+        };
+      }
       return {
         decision: 'ask',
         deferredApproval: message.deferApproval,
-        summary: `Send this text to your private ${ctx.preparation.privateMessageChannel} chat${message.sendAt ? ` at ${message.sendAt}` : ''}:\n\n${message.text}`,
+        summary: privateMessageApprovalSummary(message, channel),
       };
     },
     execute: async (message, ctx): Promise<ToolResult> => {
