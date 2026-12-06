@@ -11,13 +11,13 @@ import remarkGfm from 'remark-gfm';
 import type { AcpClient } from '@trinity-harness/client-acp';
 import type { WorkspaceDocument, WorkspaceDocumentRequest } from '@trinity-harness/shared';
 
-export function renderWorkspaceMarkdown(text: string): string {
+export function renderWorkspaceMarkdown(text: string, allowRawHtml = true): string {
   return String(
     unified()
       .use(remarkParse)
       .use(remarkGfm)
-      .use(remarkRehype, { allowDangerousHtml: true })
-      .use(rehypeStringify, { allowDangerousHtml: true })
+      .use(remarkRehype, { allowDangerousHtml: allowRawHtml })
+      .use(rehypeStringify, { allowDangerousHtml: allowRawHtml })
       .processSync(text),
   );
 }

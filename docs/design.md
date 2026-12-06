@@ -1470,13 +1470,15 @@ escaped text. The committed assistant answer remains in its original format.
 
 Private Telegram chat admission marks the queued prompt for Telegram delivery.
 Promotion preserves that marker and only the current marked prompt receives
-report guidance. Ordinary answers use Rich Messages. Reports carry a brief
-summary and a Markdown body in the committed answer. The control worker attaches
-the body as Markdown or renders it as passive HTML and uses the summary as the
-caption. Unmarked answers that exceed Rich Message text or block limits are
-attached as complete Markdown. Each reply still uses one durable dispatch claim
-and one Telegram send. Report creation grants no workspace tools or additional
-destinations. No database migration is required.
+report guidance. The model writes a short summary and a titled Markdown report.
+The Loop commits the original answer and typed report metadata together. Web and
+Telegram project the same summary and document from the committed answer. The
+control worker supplies explicit documents to the same Telegram sender used by
+approved `send_message` calls. Inbound replies use their existing durable claim
+and original reply target. Approved Work sends use the owner-approved outbox
+intent. The Telegram formatter supports old marked answers and Rich Message
+capacity fallback for existing records. Report creation grants no workspace
+tools or additional destinations. No database migration is required.
 
 The Telegram integration settings let each paired owner opt in to public
 web research. Migration 0042 persists the opt-in, and admission snapshots it

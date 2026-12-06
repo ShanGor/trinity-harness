@@ -12,6 +12,7 @@ import {
   type ModelUsage,
   type WebResearchUsage,
   type SurfaceMessage,
+  type ReplyDocument,
   type SessionUpdate,
 } from '@trinity-harness/shared';
 
@@ -44,6 +45,7 @@ export type ChatItem = {
   streaming: boolean;
   tools: ToolCallView[];
   attachments: AttachmentView[];
+  document?: ReplyDocument;
   activity?: { content: string; at?: string }[];
   stepCommitted?: boolean;
   final?: boolean;
@@ -187,7 +189,7 @@ export function mergeCommittedAssistantMessage(
   content: string,
   newKey: () => string,
   at?: string,
-  metadata: Pick<SurfaceMessage, 'phase' | 'citationList' | 'id'> = {},
+  metadata: Pick<SurfaceMessage, 'phase' | 'citationList' | 'id' | 'document'> = {},
 ): ChatItem[] {
   const last = items.at(-1);
   let item: ChatItem =
@@ -208,6 +210,7 @@ export function mergeCommittedAssistantMessage(
     ...(metadata.id ? { messageId: metadata.id } : {}),
     ...(at !== undefined ? { at } : {}),
     citationList: metadata.citationList,
+    document: metadata.document,
     stopped: false,
   };
   if (metadata.phase === 'progress') {

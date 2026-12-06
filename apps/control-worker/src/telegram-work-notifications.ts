@@ -1,9 +1,15 @@
-import { formatTelegramReply, prepareTelegramChatReply } from './telegram-format.js';
+import {
+  formatTelegramReply,
+  prepareTelegramChatReply,
+  telegramReportArtifact,
+} from './telegram-format.js';
 import type { WorkReplyPoller } from './work-clarification-runner.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type {
   TelegramChatInput,
+  ReplyDocument,
+  PrivateMessageArtifact,
   PrivateMessageSender,
   WorkNotificationKind,
   WorkNotificationResult,
@@ -68,6 +74,13 @@ const workText: Record<WorkNotificationKind, string> = {
   failed: 'Your Trinity Work task needs your attention.',
 };
 
+type TelegramChatSender = (
+  text: string,
+  messageId: number,
+  signal: AbortSignal,
+  document?: ReplyDocument,
+) => Promise<WorkNotificationResult>;
+
 export function telegramWorkChannel(
   env: NodeJS.ProcessEnv,
   request: typeof fetch = fetch,
@@ -78,11 +91,7 @@ export function telegramWorkChannel(
 ): {
   destinations: WorkNotificationDestination[];
   poller?: WorkReplyPoller;
-  replyToChat?: (
-    text: string,
-    messageId: number,
-    signal: AbortSignal,
-  ) => Promise<WorkNotificationResult>;
+  replyToChat?: TelegramChatSender;
 } {
   const token = env['TELEGRAM_WORK_BOT_TOKEN'];
   const targets = env['TELEGRAM_WORK_TARGETS'];
@@ -104,9 +113,7 @@ export function telegramWorkChannel(
     throw new Error('Duplicate Telegram Work bindings');
 
   const botId = token.split(':')[0];
-  let replyToChat:
-    | ((text: string, messageId: number, signal: AbortSignal) => Promise<WorkNotificationResult>)
-    | undefined;
+  let replyToChat: TelegramChatSender | undefined;
   const bindings = new Map<string, WorkNotificationDestination['target']>();
   const destinations = parsed.map(
     ({
@@ -177,29 +184,51 @@ export function telegramWorkChannel(
           return { status: 'unknown' };
         }
       };
-      const sendAgentMessage: PrivateMessageSender = (text, signal, artifacts) => {
-        if (!artifacts?.length) return sendText(text, signal, true);
+      const sendMessage = (
+        text: string,
+        signal: AbortSignal,
+        artifacts: readonly PrivateMessageArtifact[] = [],
+        parameters?: { message_id: number; allow_sending_without_reply: boolean },
+        renderedHtml?: string,
+      ): Promise<WorkNotificationResult> => {
+        if (artifacts.length === 0)
+          return send(
+            'sendRichMessage',
+            JSON.stringify({
+              chat_id: chatId,
+              rich_message:
+                renderedHtml === undefined
+                  ? formatTelegramReply(text, true)
+                  : { html: renderedHtml },
+              ...(parameters ? { reply_parameters: parameters } : {}),
+            }),
+            signal,
+          );
+        if (artifacts.some(({ document }) => document.size > 50_000_000))
+          return Promise.resolve({ status: 'failed' });
         const form = new FormData();
         form.set('chat_id', chatId);
+        if (parameters) form.set('reply_parameters', JSON.stringify(parameters));
         if (artifacts.length === 1) {
           const file = artifacts[0]!;
           form.set('document', file.document, file.filename);
-          form.set('caption', text);
+          if (text) form.set('caption', text);
           return send('sendDocument', form, signal);
         }
-        // Telegram accepts a group of documents in a single provider operation.
         const media = artifacts.map(({ filename, document }, index) => {
           const field = `file${index}`;
           form.set(field, document, filename);
           return {
             type: 'document',
             media: `attach://${field}`,
-            ...(index === 0 ? { caption: text } : {}),
+            ...(index === 0 && text ? { caption: text } : {}),
           };
         });
         form.set('media', JSON.stringify(media));
         return send('sendMediaGroup', form, signal, artifacts.length);
       };
+      const sendAgentMessage: PrivateMessageSender = (text, signal, artifacts) =>
+        sendMessage(text, signal, artifacts);
       const sendText = (
         text: string,
         signal: AbortSignal,
@@ -214,27 +243,15 @@ export function telegramWorkChannel(
           signal,
         );
       if (managed?.chat?.chatId === chatId) {
-        replyToChat = async (text, messageId, signal) => {
-          const reply = prepareTelegramChatReply(text);
+        replyToChat = async (text, messageId, signal, document) => {
           const parameters = { message_id: messageId, allow_sending_without_reply: true };
-          if (reply.kind === 'message') {
-            return send(
-              'sendRichMessage',
-              JSON.stringify({
-                chat_id: chatId,
-                rich_message: { html: reply.html },
-                reply_parameters: parameters,
-              }),
-              signal,
-            );
-          }
-          if (reply.document.size > 50_000_000) return { status: 'failed' };
-          const form = new FormData();
-          form.set('chat_id', chatId);
-          form.set('document', reply.document, reply.filename);
-          form.set('reply_parameters', JSON.stringify(parameters));
-          if (reply.caption) form.set('caption', reply.caption);
-          return send('sendDocument', form, signal);
+          if (document)
+            return sendMessage(text, signal, [telegramReportArtifact(document)], parameters);
+          // Older committed answers and Telegram rich-message limits still need a fallback.
+          const reply = prepareTelegramChatReply(text);
+          return reply.kind === 'message'
+            ? sendMessage(text, signal, [], parameters, reply.html)
+            : sendMessage(reply.caption, signal, [reply], parameters);
         };
       }
       return {

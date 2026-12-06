@@ -3,7 +3,7 @@ import type {
   WorkNotificationDeliveryPort,
   WorkNotificationResult,
 } from './work-notifications.js';
-import type { PrivateMessageSender } from './channel-messages.js';
+import type { PrivateMessageSender, ReplyDocument } from './channel-messages.js';
 import { z } from 'zod';
 import { configurableToolSchema } from './identity.js';
 import type { PermissionPolicy } from './approval.js';
@@ -144,6 +144,7 @@ export interface TelegramChatStore {
     promptId: string;
     messageId: number;
     text: string;
+    document?: ReplyDocument;
   } | null>;
   settle(promptId: string, result: WorkNotificationResult, at: Date): Promise<void>;
 }

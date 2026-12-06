@@ -76,7 +76,8 @@ it.skipIf(!url)(
         .tools,
     ).toMatchObject({ '*': 'denied', prompt: 'allowed' });
     expect(await store.claim(connection, now)).toBeNull();
-    const answer = `Summary.\n\n<!-- trinity-telegram-report:markdown -->\n\n${'完整内容。'.repeat(8000)}`;
+    const report = `# Report\n\n${'完整内容。'.repeat(8000)}`;
+    const answer = `Summary.\n\n${report}`;
     await eventStore.append(row.sessionId, [
       {
         type: 'message/user',
@@ -100,6 +101,7 @@ it.skipIf(!url)(
         at,
         phase: 'final',
         surfaceOp: 'append',
+        report: { bodyOffset: 10, format: 'markdown' },
         content: [
           { kind: 'reasoning', text: 'private' },
           { kind: 'text', text: answer },
@@ -110,7 +112,8 @@ it.skipIf(!url)(
     expect(await store.claim(connection, now)).toEqual({
       promptId: row.promptId,
       messageId: 11,
-      text: answer,
+      text: 'Summary.',
+      document: { filename: 'full-report.md', markdown: report },
     });
     expect(await store.claim(connection, new Date(+now + 61_000))).toBeNull();
     const [stored] = await db

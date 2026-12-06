@@ -46,7 +46,12 @@ import {
 } from '@trinity-harness/core';
 import type { AttachmentCatalog } from '@trinity-harness/contracts';
 import type { SandboxPort } from '@trinity-harness/contracts';
-import { turnMessageProjection } from '@trinity-harness/contracts';
+import {
+  reportDelivery,
+  turnMessageProjection,
+  type ReplyReport,
+  type ReplyDocument,
+} from '@trinity-harness/contracts';
 import {
   scheduleCreateSchema,
   scheduleListSchema,
@@ -444,6 +449,15 @@ async function acpBlocksToContent(
   return blocks;
 }
 
+function assistantSurface(
+  content: string,
+  report?: ReplyReport,
+): { content: string; document?: ReplyDocument } {
+  if (!report) return { content };
+  const { text, document } = reportDelivery(content, report);
+  return { content: text, document };
+}
+
 /** LoopEvent → ACP-flavored wire events (docs/design.md §11.4). */
 export function toServerEvent(sessionId: string, event: LoopEvent): ServerEvent | null {
   switch (event.type) {
@@ -467,7 +481,7 @@ export function toServerEvent(sessionId: string, event: LoopEvent): ServerEvent 
         sessionId,
         message: {
           role: 'assistant',
-          content: event.content,
+          ...assistantSurface(event.content, event.report),
           ...(event.phase ? { phase: event.phase } : {}),
           ...(event.citationList ? { citationList: event.citationList } : {}),
         },
@@ -587,7 +601,10 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
         message: {
           role: 'assistant',
           id: event.eventId,
-          content: blocksToText(event.content.filter((block) => block.kind !== 'reasoning')),
+          ...assistantSurface(
+            blocksToText(event.content.filter((block) => block.kind !== 'reasoning')),
+            event.report,
+          ),
           at: event.at,
           ...(event.phase ? { phase: event.phase } : {}),
           ...(event.citationList ? { citationList: event.citationList } : {}),
@@ -2326,10 +2343,13 @@ export async function buildServer(
     return {
       messages: surface.map((m) => ({
         role: m.role,
-        content: blocksToText(
-          m.role === 'assistant'
-            ? m.content.filter((block) => block.kind !== 'reasoning')
-            : m.content,
+        ...assistantSurface(
+          blocksToText(
+            m.role === 'assistant'
+              ? m.content.filter((block) => block.kind !== 'reasoning')
+              : m.content,
+          ),
+          m.report,
         ),
         ...(m.citationList ? { citationList: m.citationList } : {}),
       })),
@@ -4137,6 +4157,7 @@ export async function buildServer(
               _meta: {
                 'trinity.phase': event.message.phase,
                 'trinity.citationList': event.message.citationList,
+                ...(event.message.document ? { 'trinity.document': event.message.document } : {}),
               },
             },
           },

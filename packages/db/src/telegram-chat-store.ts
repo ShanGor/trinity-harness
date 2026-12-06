@@ -2,6 +2,7 @@ import { and, desc, eq, gt, gte, isNull, lt, lte, notExists, or, sql } from 'dri
 import {
   hasCapability,
   roleSchema,
+  reportDelivery,
   sessionEventSchema,
   telegramChatInputSchema,
   telegramPreferencesSchema,
@@ -330,7 +331,6 @@ export class PgTelegramChatStore implements TelegramChatStore {
           ? event.data.content
               .flatMap((part) => (part.kind === 'text' ? [part.text] : []))
               .join('\n')
-              .trim()
           : '';
       await tx
         .update(turns)
@@ -339,7 +339,9 @@ export class PgTelegramChatStore implements TelegramChatStore {
       return {
         promptId: candidate.promptId,
         messageId: candidate.messageId,
-        text: text || failureText,
+        ...(event.success && event.data.type === 'message/assistant' && event.data.report
+          ? reportDelivery(text, event.data.report)
+          : { text: text.trim() || failureText }),
       };
     });
   }

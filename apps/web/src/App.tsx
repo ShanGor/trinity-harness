@@ -61,6 +61,8 @@ import {
   DesktopOutlined,
 } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
+import { renderWorkspaceMarkdown } from './workspace-document';
+import type { ReplyDocument } from '@trinity-harness/shared';
 import remarkGfm from 'remark-gfm';
 
 import {
@@ -2527,7 +2529,7 @@ function AssistantContent({
           </Button>
         </div>
       )}
-      <AttachmentList attachments={item.attachments} />
+      <AttachmentList attachments={item.attachments} document={item.document} />
       {(item.tools.length > 0 ||
         !!item.activity?.length ||
         !!item.usage?.length ||
@@ -2604,14 +2606,51 @@ function renderEvidenceImage(uri: string): ReactElement {
   return <AttachmentItem attachment={{ kind: 'image', uri, mimeType: 'image/png' }} size={480} />;
 }
 
-function AttachmentList({ attachments }: { attachments: AttachmentView[] }) {
-  if (attachments.length === 0) return null;
+function AttachmentList({
+  attachments,
+  document,
+}: {
+  attachments: AttachmentView[];
+  document?: ReplyDocument;
+}) {
+  if (attachments.length === 0 && !document) return null;
   return (
     <Flex gap={8} wrap style={{ marginBottom: 8 }}>
+      {document && <ReplyDocumentDownload report={document} />}
       {attachments.map((att) => (
         <AttachmentItem key={att.uri} attachment={att} />
       ))}
     </Flex>
+  );
+}
+
+function ReplyDocumentDownload({ report }: { report: ReplyDocument }): ReactElement {
+  return (
+    <Button
+      type="link"
+      onClick={() => {
+        const html = report.filename.endsWith('.html');
+        const content = html
+          ? '<!doctype html><html><head><meta charset="utf-8">' +
+            '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;">' +
+            '<title>Trinity report</title></head><body>' +
+            renderWorkspaceMarkdown(report.markdown, false) +
+            '</body></html>'
+          : report.markdown;
+        const url = URL.createObjectURL(
+          new Blob([content], {
+            type: html ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8',
+          }),
+        );
+        const link = window.document.createElement('a');
+        link.href = url;
+        link.download = report.filename;
+        link.click();
+        requestAnimationFrame(() => URL.revokeObjectURL(url));
+      }}
+    >
+      {report.filename}
+    </Button>
   );
 }
 

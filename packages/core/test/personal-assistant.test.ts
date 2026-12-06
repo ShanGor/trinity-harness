@@ -327,7 +327,7 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
 it('applies Telegram report guidance only to the current committed Telegram prompt', async () => {
   const store = new MemorySessionStore();
   const owner = meta();
-  const report = 'Summary.\n\n<!-- trinity-telegram-report:markdown -->\n\n# Full report';
+  const report = 'Summary.\n\n# Full report\n\nDetails.';
   const llm = new FakeLLM(
     (request) => {
       expect(request.messages.at(-1)?.content).toContain('standalone plain-text summary');
@@ -366,6 +366,7 @@ it('applies Telegram report guidance only to the current committed Telegram prom
     (await store.load(owner.id)).find((event) => event.type === 'message/assistant'),
   ).toMatchObject({
     content: [{ kind: 'text', text: report }],
+    report: { bodyOffset: 10, format: 'markdown' },
   });
   expect(await loop.run(owner.id, 'Hello again.', sink)).toMatchObject({ reason: 'completed' });
   llm.assertExhausted();

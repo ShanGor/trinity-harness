@@ -92,3 +92,34 @@ describe('message timestamps on the browser wire', () => {
     ).toBe(false);
   });
 });
+
+it('projects a committed report into the same summary and document for live and replayed messages', () => {
+  const content = '摘要。\n\n# 报告\n\n完整正文。';
+  const report = { bodyOffset: 5, format: 'markdown' as const };
+  const expected = {
+    role: 'assistant',
+    content: '摘要。',
+    document: { filename: 'full-report.md', markdown: '# 报告\n\n完整正文。' },
+  };
+  const live = toServerEvent('session', {
+    type: 'message/assistant',
+    phase: 'final',
+    content,
+    report,
+  });
+  const replay = logEventToServerEvent('session', {
+    eventId: '00000000-0000-4000-8000-000000000001',
+    at: '2026-12-06T00:00:00.000Z',
+    type: 'message/assistant',
+    phase: 'final',
+    surfaceOp: 'append',
+    content: [{ kind: 'text', text: content }],
+    report,
+  });
+  for (const wire of [live, replay]) {
+    expect(serverEventSchema.parse(wire)).toMatchObject({
+      type: 'message/committed',
+      message: expected,
+    });
+  }
+});

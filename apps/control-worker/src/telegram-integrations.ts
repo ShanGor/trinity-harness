@@ -109,7 +109,12 @@ export async function reconcileTelegramIntegrations(
             if (channel.replyToChat) {
               const claimed = await deps.chat.claim(current, new Date());
               if (claimed) {
-                const result = await channel.replyToChat(claimed.text, claimed.messageId, signal);
+                const result = await channel.replyToChat(
+                  claimed.text,
+                  claimed.messageId,
+                  signal,
+                  claimed.document,
+                );
                 await deps.chat.settle(claimed.promptId, result, new Date());
               }
             }

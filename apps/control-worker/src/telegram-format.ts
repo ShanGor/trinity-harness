@@ -1,3 +1,4 @@
+import type { PrivateMessageArtifact, ReplyDocument } from '@trinity-harness/contracts';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
 import { gfmTable } from 'micromark-extension-gfm-table';
@@ -130,7 +131,7 @@ function documentReply(
   text: string,
   caption: string,
   format: 'markdown' | 'html' = 'markdown',
-): TelegramChatReply {
+): Extract<TelegramChatReply, { kind: 'document' }> {
   if (format === 'html') {
     // Build passive HTML from Markdown. Never upload arbitrary model-authored HTML.
     const body = renderMarkdown(text, parseMarkdown(text)) ?? `<pre>${escapeHtml(text)}</pre>`;
@@ -171,6 +172,15 @@ function captionBeforeLimit(text: string): string {
     length += paragraph.length + 2;
   }
   return paragraphs.join('\n\n');
+}
+
+export function telegramReportArtifact(report: ReplyDocument): PrivateMessageArtifact {
+  const reply = documentReply(
+    report.markdown,
+    '',
+    report.filename === 'full-report.html' ? 'html' : 'markdown',
+  );
+  return { filename: reply.filename, document: reply.document };
 }
 
 export function prepareTelegramChatReply(text: string): TelegramChatReply {

@@ -502,12 +502,21 @@ See the [Steering specification](in-flight-steering-gap-analysis.md#9-implementa
 
 ## Durable tool approval rollout
 
+Before replacing server or worker processes, check the current prompt state from
+the latest `message/user` and `prompt/queued` records. A prompt is pending only
+when it has no matching `turn/end` or `prompt/discarded` event. Count active
+turns separately using prompt-scoped start/end state. `session_events` is
+append-only, so lifetime counts of `prompt/queued` and `turn/cancel_requested`
+are historical totals and do not indicate current work.
+
 - [x] Local Podman/Firecracker rollout on 2026-12-05: backed up
       `trinity_harness`, applied migrations 0036–0039 (including 0039), and
       deployed matching server, agent-worker, control-worker, Browser Runtime,
       audit-consumer and gateway images. PostgreSQL 18.6, gateway health and
       readiness, control-worker health, and all six container states passed.
-      No active turns or queued prompts were present before replacement.
+      A prompt-state check found no active turns or unresolved queued prompts
+      before replacement. Lifetime event counts were not used as a backlog
+      measure.
 - [ ] Exercise an eligible file approval end to end: verify that the worker is
       released while waiting and that the original task resumes after a worker
       restart.

@@ -292,9 +292,14 @@ it('sends approved workspace documents in a single Telegram request', async () =
   expect(request).toHaveBeenCalledTimes(3);
 });
 
-it.each(['markdown', 'html'] as const)(
-  'sends the summary and full %s report in one reply',
-  async (format) => {
+it.each([
+  ['markdown', false],
+  ['html', false],
+  ['markdown', true],
+  ['html', true],
+] as const)(
+  'sends a %s report in one reply (structured document: %s)',
+  async (format, structured) => {
     const request = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ ok: true, result: { message_id: 30 } }));
@@ -307,9 +312,17 @@ it.each(['markdown', 'html'] as const)(
 
     expect(
       await channel.replyToChat!(
-        `${summary}\n\n<!-- trinity-telegram-report:${format} -->\n\n${report}`,
+        structured
+          ? summary
+          : `${summary}\n\n<!-- trinity-telegram-report:${format} -->\n\n${report}`,
         7,
         signal,
+        structured
+          ? {
+              filename: format === 'html' ? 'full-report.html' : 'full-report.md',
+              markdown: report,
+            }
+          : undefined,
       ),
     ).toEqual({
       status: 'accepted',

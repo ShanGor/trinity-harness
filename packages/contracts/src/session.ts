@@ -1,10 +1,12 @@
 import type { ContentBlock, SessionEvent } from './events.js';
 import type { AnswerCitation } from './citations.js';
+import type { ReplyReport } from './channel-messages.js';
 /** A message on the model-visible surface (projection of the event log). */
 export interface Message {
   role: 'user' | 'assistant';
   content: ContentBlock[];
   citationList?: AnswerCitation[];
+  report?: ReplyReport;
 }
 
 /** A removed request or answer excludes that exchange from future model context. */
@@ -203,6 +205,7 @@ interface SurfaceEntry {
   fromSeq: number;
   toSeq: number;
   citationList?: AnswerCitation[];
+  report?: ReplyReport;
 }
 
 export function compactionSummaryText(summary: string): string {
@@ -280,6 +283,7 @@ export function foldSurface(events: readonly SessionEvent[]): SurfaceEntry[] {
           last.content = content;
           last.toSeq = seq;
           last.citationList = event.citationList;
+          last.report = event.report;
         } else {
           surface.push({
             role: 'assistant',
@@ -287,6 +291,7 @@ export function foldSurface(events: readonly SessionEvent[]): SurfaceEntry[] {
             fromSeq: from + 1,
             toSeq: seq,
             ...(event.citationList ? { citationList: event.citationList } : {}),
+            ...(event.report ? { report: event.report } : {}),
           });
         }
         break;
@@ -311,9 +316,10 @@ export function foldSurface(events: readonly SessionEvent[]): SurfaceEntry[] {
  * replace 表面区间").
  */
 export function projectMessages(events: readonly SessionEvent[]): Message[] {
-  return foldSurface(events).map(({ role, content, citationList }) => ({
+  return foldSurface(events).map(({ role, content, citationList, report }) => ({
     role,
     content,
     ...(citationList ? { citationList } : {}),
+    ...(report ? { report } : {}),
   }));
 }

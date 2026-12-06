@@ -43,10 +43,11 @@ The Telegram adapter uses Bot API `sendRichMessage` for chat replies, approved
 `send_message` calls and Work notices. Markdown tables render as native tables.
 Control worker deployment and real-device rendering verification remain open.
 
-Telegram reports now deliver a short summary and the complete Markdown or HTML
-document in one private reply. Oversize ordinary answers fall back to a Markdown
-attachment. Deploy matching control and agent workers. Live Telegram acceptance
-remains open.
+Telegram reports deliver a short summary and the complete Markdown or HTML
+document in one private reply through the Telegram sender shared with approved
+`send_message` calls. New committed report metadata also lets Web display the
+summary and a downloadable attachment. Deploy compatible server, Web and control
+worker readers before the agent worker. Live Telegram acceptance remains open.
 
 ### Telegram workspace attachments for approved messages
 
@@ -375,7 +376,10 @@ health checks return healthy. Container source hashes match the checkout. No
 owner-specific schedule was created or modified; owners must explicitly select the
 merge-consent option on a new memory-consolidation schedule.
 
-Before deployment, there were no running turns or queued prompts. The old server
+Before deployment, the prompt-state check found no active turns or unresolved
+queued prompts. These states are derived from matching prompt terminal events,
+not lifetime counts of append-only `prompt/queued` and `turn/cancel_requested`
+records. The old server
 had an open long-lived SSE connection and did not stop after its 60-second graceful
 window; Podman completed the authorized replacement with SIGKILL. The reconnecting
 client can resume from PostgreSQL. No schema/data reset, deployment key change,

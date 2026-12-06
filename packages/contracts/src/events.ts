@@ -9,6 +9,7 @@ import { executionContextEventSchemas, toolEffectSchema } from './execution-cont
 
 import { skillSummarySchema, skillSnapshotSchema } from './skills.js';
 import { answerCitationListSchema } from './citations.js';
+import { replyReportSchema } from './channel-messages.js';
 import {
   webResearchRouteSchema,
   webResearchSessionPreferenceEventSchema,
@@ -142,6 +143,7 @@ export const assistantMessageEventSchema = z.object({
   /** Partial answer retained for bounded stream/output-limit continuation. */
   continuation: z.boolean().optional(),
   citationList: answerCitationListSchema.optional(),
+  report: replyReportSchema.optional(),
   content: z.array(contentBlockSchema),
 });
 

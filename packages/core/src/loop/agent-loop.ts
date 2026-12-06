@@ -40,6 +40,7 @@ import type {
   MemoryFact,
   ToolPreparation,
   WebResearchProviderPreference,
+  ReplyReport,
 } from '@trinity-harness/contracts';
 import {
   restrictTools,
@@ -82,6 +83,19 @@ export { classifyModelFailure } from './model-retry.js';
 const DEFAULT_MAX_PARALLEL_TOOLS = 4;
 /** M4 spill default: tool results above 50 KB go to the BlobStore (§7). */
 const DEFAULT_SPILL_THRESHOLD_BYTES = 50_000;
+
+function telegramReport(text: string): ReplyReport | undefined {
+  const separator = /\r?\n[ \t]*\r?\n/.exec(text);
+  if (separator?.index && !/^ {0,3}(?:```|~~~|#|>)/.test(text)) {
+    const bodyOffset = separator.index + separator[0].length;
+    const title = /^# [^\r\n]+/.exec(text.slice(bodyOffset))?.[0];
+    if (title && text.slice(bodyOffset + title.length).trim()) {
+      return { bodyOffset, format: title.trimEnd().endsWith('(.html)') ? 'html' : 'markdown' };
+    }
+  }
+  if (text.length > 32_768) return { bodyOffset: 0, format: 'markdown' };
+  return undefined;
+}
 
 function currentTaskOutcome(
   events: readonly SessionEvent[],
@@ -1500,7 +1514,7 @@ export class CoreAgentLoop implements AgentLoop {
             conclusion,
             phoneGuidance(committedPrompt.delivery),
             committedPrompt.telegramReply
-              ? 'This reply goes to the requester in Telegram. Write a concise direct answer for ordinary questions. When the requested result is a report or needs substantial tables, examples or analysis, lead with a standalone plain-text summary under 900 characters in the requested language. Then, on a line by itself, write <!-- trinity-telegram-report:markdown -->, followed by a blank line and the complete report in Markdown, including relevant citations. Use <!-- trinity-telegram-report:html --> with the same Markdown body when an HTML document is requested or presentation calls for a formatted document. Trinity attaches the body as a document and uses the summary as the caption. Do not wrap the report in a code fence, repeat it in the summary, or invent a workspace path. These are delivery instructions only. Honor explicit user requests about depth and deliverables.'
+              ? 'This reply goes to the requester in Telegram. Write a concise direct answer for ordinary questions. For a report, start with one standalone plain-text summary under 900 characters in the requested language, followed by a blank line, a level-one Markdown report title and the complete report with relevant citations. End the title with (.html) when an HTML document is requested. Trinity attaches the body as a document. Use ordinary Markdown without delivery markers. Honor explicit user requests about depth and deliverables.'
               : undefined,
           ]
             .filter((value) => value !== undefined)
@@ -1856,6 +1870,8 @@ export class CoreAgentLoop implements AgentLoop {
                     signal,
                   )
                 : undefined;
+            const report =
+              phase === 'final' && committedPrompt.telegramReply ? telegramReport(text) : undefined;
             const completionEvents: SessionEvent[] = [];
             if (phase === 'final' && reason === 'completed' && executionVersion === 2) {
               const current = await store.load(sessionId);
@@ -1894,6 +1910,7 @@ export class CoreAgentLoop implements AgentLoop {
                     phase,
                     ...(truncated ? { continuation: true } : {}),
                     ...(citationList?.length ? { citationList } : {}),
+                    ...(report ? { report } : {}),
                     content: [
                       ...(reasoningText.length > 0
                         ? [
@@ -1939,6 +1956,7 @@ export class CoreAgentLoop implements AgentLoop {
                 content: text,
                 phase,
                 ...(citationList?.length ? { citationList } : {}),
+                ...(report ? { report } : {}),
               });
             }
           }

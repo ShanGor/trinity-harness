@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   modelUsageSchema,
+  replyDocumentSchema,
   answerCitationListSchema,
   recallReceiptSchema,
   webResearchUsageSchema,
@@ -9,6 +10,7 @@ export {
   answerCitationSchema,
   answerCitationListSchema,
   type AnswerCitation,
+  type ReplyDocument,
 } from '@trinity-harness/contracts';
 
 /**
@@ -64,6 +66,7 @@ export const surfaceMessageSchema = z.object({
   content: z.string(),
   phase: z.enum(['progress', 'final']).optional(),
   citationList: answerCitationListSchema.optional(),
+  document: replyDocumentSchema.optional(),
   /**
    * M4 multimodal: image/file references carried by the message (rendered by
    * the UI from the blob endpoint; `content` keeps the text fallback).
