@@ -206,7 +206,15 @@ export const taskEventSchemas = [
   z.object({
     type: z.literal('task/recovery'),
     promptId: z.uuid(),
-    kind: z.enum(['retry', 'overflow', 'length', 'interrupted', 'verification', 'empty-answer']),
+    kind: z.enum([
+      'retry',
+      'overflow',
+      'length',
+      'interrupted',
+      'verification',
+      'empty-answer',
+      'response-output',
+    ]),
     advice: z.string().min(1).max(2000),
     retry: modelRetrySchema.optional(),
   }),

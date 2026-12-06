@@ -1469,16 +1469,26 @@ Markdown to rich HTML, including native tables. Generic Work notices use
 escaped text. The committed assistant answer remains in its original format.
 
 Private Telegram chat admission marks the queued prompt for Telegram delivery.
-Promotion preserves that marker and only the current marked prompt receives
-report guidance. The model writes a short summary and a titled Markdown report.
-The Loop commits the original answer and typed report metadata together. Web and
-Telegram project the same summary and document from the committed answer. The
-control worker supplies explicit documents to the same Telegram sender used by
-approved `send_message` calls. Inbound replies use their existing durable claim
-and original reply target. Approved Work sends use the owner-approved outbox
-intent. The Telegram formatter supports old marked answers and Rich Message
-capacity fallback for existing records. Report creation grants no workspace
-tools or additional destinations. No database migration is required.
+Promotion preserves that marker for delivery routing. All assistant requests
+receive the same channel-neutral final-response schema. The model interprets
+the requested output and can provide text plus a Markdown document with an
+explicit Markdown or HTML output format. Ordinary answers use normal text.
+The AI SDK adapter exposes the terminal schema through provider function calling
+and returns typed response content to the Loop. Terminal output cannot be
+combined with executable tool calls. The Loop validates the response and commits
+its content and document metadata together. Malformed structured output receives
+bounded schema recovery. Plain-text answers follow ordinary completion.
+The response schema is included in request snapshots and token estimates.
+
+Web and Telegram project the summary and document from the same committed
+response. Channel adapters own Markdown rendering, HTML document conversion and
+attachment serialization. The Telegram adapter supplies documents to the sender
+shared with approved `send_message` workspace artifacts. Inbound replies use
+their existing durable claim and original reply target. Approved Work sends use
+their owner-approved outbox intent. Historical markers and Rich Message capacity
+fallback remain supported. Report output grants no workspace or sending
+authority. Deploy compatible recovery-event readers before the updated Loop.
+No database migration is required.
 
 The Telegram integration settings let each paired owner opt in to public
 web research. Migration 0042 persists the opt-in, and admission snapshots it

@@ -49,6 +49,12 @@ document in one private reply through the Telegram sender shared with approved
 summary and a downloadable attachment. Deploy compatible server, Web and control
 worker readers before the agent worker. Live Telegram acceptance remains open.
 
+Report creation now uses a channel-neutral terminal response schema with explicit
+document format and Markdown source. The model chooses it within the normal
+turn. The Loop records the report without inferring it from headings or filename
+punctuation. Channel adapters retain rendering and attachment delivery. Configured
+provider and real-device acceptance remain open.
+
 ### Telegram workspace attachments for approved messages
 
 `send_message` accepts optional workspace document paths for Telegram. The

@@ -59,6 +59,8 @@ export interface LLMRequest {
   system?: string | undefined;
   messages: ConversationMessage[];
   tools: ToolSchema[];
+  /** Optional terminal output schema. Adapters expose it without granting tool execution. */
+  response?: ToolSchema | undefined;
   signal?: AbortSignal | undefined;
   /** Bounded output, including reasoning where the provider supports it. */
   maxOutputTokens?: number | undefined;
@@ -82,6 +84,7 @@ export interface ToolSchema {
 
 export type StreamChunk =
   | { kind: 'text-delta'; text: string }
+  | { kind: 'response'; value: unknown }
   | { kind: 'reasoning-delta'; text: string; signature?: string | undefined }
   | { kind: 'tool-call'; call: ModelToolCall }
   | ({ kind: 'usage' } & TokenUsage)

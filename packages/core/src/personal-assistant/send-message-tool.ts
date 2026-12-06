@@ -34,7 +34,7 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
   return defineTool({
     name: 'send_message',
     description:
-      'On the owner’s request, queue a private message for approval. Optional artifacts attach the latest workspace documents in Telegram. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
+      'On the owner’s request, queue a private message for approval to their configured destination. Optional artifacts attach the latest workspace documents when supported. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
     parameters: sendMessageParametersSchema,
     effect,
     prepare: async (_message, ctx) => {

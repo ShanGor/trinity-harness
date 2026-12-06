@@ -52,6 +52,7 @@ import {
   turnStepBudgetSchema,
   windowStart,
   webResearchProviderPreferenceSchema,
+  responseOutputSchema,
 } from '@trinity-harness/contracts';
 import { sumTokenUsage, newId } from '@trinity-harness/shared';
 
@@ -77,25 +78,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { toModelMessages } from './to-model-messages.js';
 import { answerGrounding } from './answer-grounding.js';
 import { modelContextRecord } from './model-context.js';
+import { responseOutput } from './response-output.js';
 import { classifyModelFailure, modelRetry, retryProgress } from './model-retry.js';
 export { classifyModelFailure } from './model-retry.js';
 
 const DEFAULT_MAX_PARALLEL_TOOLS = 4;
 /** M4 spill default: tool results above 50 KB go to the BlobStore (§7). */
 const DEFAULT_SPILL_THRESHOLD_BYTES = 50_000;
-
-function telegramReport(text: string): ReplyReport | undefined {
-  const separator = /\r?\n[ \t]*\r?\n/.exec(text);
-  if (separator?.index && !/^ {0,3}(?:```|~~~|#|>)/.test(text)) {
-    const bodyOffset = separator.index + separator[0].length;
-    const title = /^# [^\r\n]+/.exec(text.slice(bodyOffset))?.[0];
-    if (title && text.slice(bodyOffset + title.length).trim()) {
-      return { bodyOffset, format: title.trimEnd().endsWith('(.html)') ? 'html' : 'markdown' };
-    }
-  }
-  if (text.length > 32_768) return { bodyOffset: 0, format: 'markdown' };
-  return undefined;
-}
 
 function currentTaskOutcome(
   events: readonly SessionEvent[],
@@ -634,6 +623,7 @@ export class CoreAgentLoop implements AgentLoop {
           request = {
             ...request,
             model: route.receipt.pricingKey,
+            response: route.deployment.capabilities.tools ? request.response : undefined,
             maxOutputTokens: route.receipt.maxOutputTokens,
             estimatedInputTokens: undefined,
           };
@@ -797,7 +787,8 @@ export class CoreAgentLoop implements AgentLoop {
                 !firstOutput &&
                 ((chunk.kind === 'text-delta' && chunk.text.length > 0) ||
                   (chunk.kind === 'reasoning-delta' && chunk.text.length > 0) ||
-                  chunk.kind === 'tool-call')
+                  chunk.kind === 'tool-call' ||
+                  chunk.kind === 'response')
               ) {
                 firstOutput = true;
                 recordLatency('first_output');
@@ -809,7 +800,8 @@ export class CoreAgentLoop implements AgentLoop {
               if (
                 chunk.kind === 'text-delta' ||
                 chunk.kind === 'reasoning-delta' ||
-                chunk.kind === 'tool-call'
+                chunk.kind === 'tool-call' ||
+                chunk.kind === 'response'
               ) {
                 routeOutput = true;
                 if (lastRoute) lastRoute.output = true;
@@ -1394,6 +1386,7 @@ export class CoreAgentLoop implements AgentLoop {
           const budgetConcluding =
             (await taskBudget?.shouldConclude({
               model: activeModel,
+              response: responseOutput,
               messages: toModelMessages(history),
               tools: gate.schemas(),
               system: this.opts.systemPrompt,
@@ -1402,6 +1395,7 @@ export class CoreAgentLoop implements AgentLoop {
           const budgetFinalizing =
             (await taskBudget?.shouldFinalize({
               model: activeModel,
+              response: responseOutput,
               messages: toModelMessages(history),
               system: this.opts.systemPrompt,
               tools: gate.schemas(),
@@ -1434,7 +1428,7 @@ export class CoreAgentLoop implements AgentLoop {
           const concluding = conclusionReason !== undefined;
           lane = concluding ? 'final' : verifying ? 'verification' : 'work';
           const conclusion = concluding
-            ? `${conclusionReason}. This is the final step of the turn. Produce your final answer now using the evidence already collected. State uncertainties and incomplete work explicitly; do not claim success without evidence. Cite retrieved sources when relevant. No further tools or verification checks can run. Report pending checks as incomplete. Do not call tools.`
+            ? `${conclusionReason}. This is the final step of the turn. Produce your final answer now using the evidence already collected. State uncertainties and incomplete work explicitly; do not claim success without evidence. Cite retrieved sources when relevant. No further tools or verification checks can run. Report pending checks as incomplete. Use ordinary text or final_response for the final output.`
             : undefined;
           const stableSegment = history.some(
             (event) =>
@@ -1512,10 +1506,8 @@ export class CoreAgentLoop implements AgentLoop {
               ? 'During this authorized nightly consolidation, use recall type=facts to inspect accepted archival facts and the current store revision. You may call memory_merge to combine same-kind duplicate facts with equivalent wording, preserving all sources and leaving Persona untouched. Only whitespace and Unicode normalization are allowed; paraphrases, contradictions and new claims require memory_propose and owner review. Respect automatic memory opt-out. The exact merge call is its minimal reference-edit plan; it grants no external-effect permission. Report successful merge IDs and unavailable inputs. Do not retry an uncertain or already successful merge to repair receipts.'
               : undefined,
             conclusion,
+            'Honor the requested output format. When final_response is available, use it for a report or document with a concise summary in text and the complete Markdown source in document. Choose html when an HTML document is requested. Keep the report body in the document field and retain its source links. The application renders and delivers the document to the current conversation. For ordinary replies use normal text. Use send_message only for an explicitly requested message or scheduled delivery under its approval rules.',
             phoneGuidance(committedPrompt.delivery),
-            committedPrompt.telegramReply
-              ? 'This reply goes to the requester in Telegram. Write a concise direct answer for ordinary questions. For a report, start with one standalone plain-text summary under 900 characters in the requested language, followed by a blank line, a level-one Markdown report title and the complete report with relevant citations. End the title with (.html) when an HTML document is requested. Trinity attaches the body as a document. Use ordinary Markdown without delivery markers. Honor explicit user requests about depth and deliverables.'
-              : undefined,
           ]
             .filter((value) => value !== undefined)
             .join('\n\n');
@@ -1540,6 +1532,7 @@ export class CoreAgentLoop implements AgentLoop {
                         ),
                     )
                 : gate.schemas(),
+            response: responseOutput,
             signal,
             maxOutputTokens: Math.min(
               activeOutputTokens,
@@ -1635,6 +1628,8 @@ export class CoreAgentLoop implements AgentLoop {
           const toolCalls: ToolCall[] = [];
           let finish: 'stop' | 'length' | 'error' | undefined;
           let failure: unknown;
+          let responseValue: unknown;
+          let responseReceived = false;
           try {
             if (taskBudget)
               await store.append(
@@ -1652,6 +1647,9 @@ export class CoreAgentLoop implements AgentLoop {
                 if (chunk.signature !== undefined) reasoningSignature = chunk.signature;
                 reasoningText += chunk.text;
                 if (chunk.text) sink.emit({ type: 'reasoning-delta', text: chunk.text });
+              } else if (chunk.kind === 'response') {
+                responseValue = chunk.value;
+                responseReceived = true;
               } else if (chunk.kind === 'tool-call') toolCalls.push(chunk.call);
               else if (chunk.kind === 'finish') {
                 finish = chunk.reason;
@@ -1736,6 +1734,41 @@ export class CoreAgentLoop implements AgentLoop {
           if (pendingSteering(await store.load(sessionId), promptId).length) continue;
 
           const truncated = finish === 'length';
+          let report: ReplyReport | undefined;
+          if (responseReceived && !truncated) {
+            const response = responseOutputSchema.safeParse(responseValue);
+            if (
+              !response.success ||
+              toolCalls.length ||
+              !response.data.text.trim() ||
+              (response.data.document && !response.data.document.markdown.trim())
+            ) {
+              const advice =
+                'Submit final_response alone with nonempty text and, when requested, a document containing format and nonempty Markdown. Use recorded evidence and honor the current request.';
+              await store.append(
+                sessionId,
+                [
+                  {
+                    ...meta(),
+                    type: 'response/candidate',
+                    promptId,
+                    text: JSON.stringify(responseValue ?? null),
+                    failedConditions: [advice],
+                  },
+                ],
+                appendOpts,
+              );
+              if (!concluding && (await recover('response-output', advice, 2))) continue;
+              reason = 'error';
+              detail = 'The final response contains invalid document output.';
+              break;
+            }
+            text = response.data.text.trim();
+            if (response.data.document) {
+              report = { bodyOffset: text.length + 2, format: response.data.document.format };
+              text += `\n\n${response.data.document.markdown.trim()}`;
+            }
+          }
           const needsVerification =
             verificationEnabled &&
             toolCalls.length === 0 &&
@@ -1820,6 +1853,7 @@ export class CoreAgentLoop implements AgentLoop {
                 executionVersion === 2
                   ? `Required verification remains incomplete; this result is provisional.\n\n${text}`
                   : `Task verification is incomplete. ${assessment.pending.join('; ')}\n\n${text}`;
+              report = undefined;
             }
           } else if (needsVerification)
             await store.append(
@@ -1828,7 +1862,13 @@ export class CoreAgentLoop implements AgentLoop {
               appendOpts,
             );
 
-          if (toolCalls.length === 0 && !truncated && !repairCompletion && !rejectedCompletion) {
+          if (
+            !responseReceived &&
+            toolCalls.length === 0 &&
+            !truncated &&
+            !repairCompletion &&
+            !rejectedCompletion
+          ) {
             const prior = (await store.load(sessionId)).slice(promptSeq);
             const lastCall = prior.findLastIndex((event) => event.type === 'tool/call');
             const prefix = prior
@@ -1870,8 +1910,7 @@ export class CoreAgentLoop implements AgentLoop {
                     signal,
                   )
                 : undefined;
-            const report =
-              phase === 'final' && committedPrompt.telegramReply ? telegramReport(text) : undefined;
+            if (phase !== 'final') report = undefined;
             const completionEvents: SessionEvent[] = [];
             if (phase === 'final' && reason === 'completed' && executionVersion === 2) {
               const current = await store.load(sessionId);

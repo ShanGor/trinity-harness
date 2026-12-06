@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { telegramWorkChannel } from '../src/telegram-work-notifications.js';
+import { CoreAgentLoop, CoreToolRegistry, MemorySessionStore } from '@trinity-harness/core';
+import { FakeLLM, FakeSandbox } from '@trinity-harness/core/testing';
+import { reportDelivery } from '@trinity-harness/contracts';
 
 const telegramWorkNotifications = (...args: Parameters<typeof telegramWorkChannel>) =>
   telegramWorkChannel(...args).destinations;
@@ -17,6 +20,55 @@ const env = {
   TELEGRAM_WORK_PUBLIC_ORIGIN: 'https://trinity.test',
 };
 const signal = new AbortController().signal;
+
+it('delivers a channel-neutral model document through the existing Telegram attachment sender', async () => {
+  const store = new MemorySessionStore();
+  const sessionId = randomUUID();
+  const summary = '五个架构要素见附件。';
+  const markdown =
+    '第一段介绍。\n\n第二段介绍。\n\n# 五要素（.html）\n\n| 要素 | 说明 |\n| --- | --- |\n| 记忆 | 保留上下文 |';
+  const llm = new FakeLLM((input) => {
+    expect(input.response?.name).toBe('final_response');
+    expect(JSON.stringify(input)).not.toContain('Telegram');
+    return [
+      { kind: 'response', value: { text: summary, document: { format: 'html', markdown } } },
+      { kind: 'finish', reason: 'stop' },
+    ];
+  });
+  const loop = new CoreAgentLoop({
+    llm,
+    model: 'fake',
+    store,
+    tools: new CoreToolRegistry(new FakeSandbox()),
+    workspaceRoot: '/ws',
+  });
+  expect(
+    await loop.run(sessionId, '请写一份通俗易懂的 HTML 架构报告。', { emit: () => undefined }),
+  ).toMatchObject({ reason: 'completed' });
+  const final = (await store.load(sessionId)).find(
+    (event) => event.type === 'message/assistant' && event.phase === 'final',
+  );
+  if (final?.type !== 'message/assistant' || !final.report) throw new Error('Report missing');
+  const text = final.content.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('');
+  const reply = reportDelivery(text, final.report);
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ ok: true, result: { message_id: 30 } }));
+  const channel = telegramWorkChannel(env, request, {
+    chat: { chatId: target.chatId, admit: async () => undefined },
+  });
+  await channel.replyToChat!(reply.text, 7, signal, reply.document);
+  expect(request).toHaveBeenCalledOnce();
+  expect(request.mock.calls[0]?.[0]).toMatch(/\/sendDocument$/);
+  const form = request.mock.calls[0]?.[1]?.body as FormData;
+  expect(form.get('caption')).toBe(summary);
+  expect(JSON.parse(String(form.get('reply_parameters'))).message_id).toBe(7);
+  const file = form.get('document') as File;
+  expect(file.name).toBe('full-report.html');
+  expect(file.type).toContain('text/html');
+  expect(await file.text()).toContain('<th>要素</th>');
+  llm.assertExhausted();
+});
 
 describe('Telegram Work notifications', () => {
   it('uses only the configured destination and a generic Work status', async () => {

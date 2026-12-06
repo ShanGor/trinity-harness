@@ -12,6 +12,7 @@ import {
   defaultProviders,
 } from '../src/index.js';
 import { FakeSandbox } from '../src/testing/fake-sandbox.js';
+import { responseOutput } from '../src/loop/response-output.js';
 
 const baseRequest: LLMRequest = {
   model: 'unknown/model',
@@ -71,6 +72,89 @@ const MINIMAL_OUTPUT = [
 ];
 
 describe('AiSdkGateway configuration', () => {
+  it('returns a document through the response port without executing it as a tool', async () => {
+    const captured: CapturedCall = {};
+    const value = {
+      text: '报告已完成。',
+      document: { format: 'html', markdown: '# 报告\n\n正文。' },
+    };
+    const gateway = new AiSdkGateway({
+      fake: () =>
+        fakeModel(
+          [
+            {
+              type: 'tool-call',
+              toolCallId: 'answer',
+              toolName: 'final_response',
+              input: JSON.stringify(value),
+            },
+            { ...FINISH_STOP, finishReason: { unified: 'tool-calls', raw: 'tool_calls' } },
+          ],
+          captured,
+        ),
+    });
+    const chunks = [];
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'fake/model',
+      response: responseOutput,
+      messages: [{ role: 'user', content: '请做一个 HTML 报告。' }],
+    }))
+      chunks.push(chunk);
+    expect(chunks).toContainEqual({ kind: 'response', value });
+    expect(chunks.some((chunk) => chunk.kind === 'tool-call')).toBe(false);
+    expect(chunks.at(-1)).toEqual({ kind: 'finish', reason: 'stop' });
+  });
+
+  it.each(['mixed', 'truncated'])(
+    'withholds %s terminal output before any tool dispatch',
+    async (mode) => {
+      const value = { text: 'Done', document: { format: 'html', markdown: '# Report' } };
+      const gateway = new AiSdkGateway({
+        fake: () =>
+          fakeModel(
+            [
+              {
+                type: 'tool-call',
+                toolCallId: 'answer',
+                toolName: 'final_response',
+                input: JSON.stringify(value),
+              },
+              ...(mode === 'mixed'
+                ? [{ type: 'tool-call', toolCallId: 'effect', toolName: 'write', input: '{}' }]
+                : []),
+              {
+                ...FINISH_STOP,
+                finishReason:
+                  mode === 'truncated'
+                    ? { unified: 'length', raw: 'length' }
+                    : { unified: 'tool-calls', raw: 'tool_calls' },
+              },
+            ],
+            {},
+          ),
+      });
+      const chunks = [];
+      for await (const chunk of await gateway.stream({
+        model: 'fake/model',
+        messages: [{ role: 'user', content: 'Prepare a report' }],
+        tools: [
+          {
+            name: 'write',
+            description: 'Write a file',
+            parameters: { type: 'object', properties: {} },
+          },
+        ],
+        response: responseOutput,
+      }))
+        chunks.push(chunk);
+      expect(chunks.some((chunk) => chunk.kind === 'tool-call')).toBe(false);
+      expect(chunks.filter((chunk) => chunk.kind === 'response')).toEqual(
+        mode === 'mixed' ? [{ kind: 'response', value: undefined }] : [],
+      );
+    },
+  );
+
   it('delimits adjacent harness sections without absorbing the original user text', async () => {
     const captured: CapturedCall = {};
     const gateway = new AiSdkGateway({ fake: () => fakeModel(MINIMAL_OUTPUT, captured) });

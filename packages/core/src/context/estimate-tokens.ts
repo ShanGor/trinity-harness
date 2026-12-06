@@ -18,12 +18,13 @@ export function estimateTextTokens(text: string): number {
 }
 
 export function estimateRequestTokens(
-  request: Pick<LLMRequest, 'messages' | 'system' | 'tools' | 'estimatedInputTokens'>,
+  request: Pick<LLMRequest, 'messages' | 'system' | 'tools' | 'response' | 'estimatedInputTokens'>,
 ): number {
   return Math.max(
     request.estimatedInputTokens ?? 0,
     heuristicEstimator(request.messages, request.system) +
       estimateTextTokens(JSON.stringify(request.tools)) +
+      (request.response ? estimateTextTokens(JSON.stringify(request.response)) : 0) +
       request.messages.length * 8,
   );
 }

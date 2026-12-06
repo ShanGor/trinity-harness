@@ -19,7 +19,7 @@ export const sendMessageParametersSchema = z
     sendAt: z.iso.datetime().optional(),
     deferApproval: z.literal(true).optional(),
     artifacts: privateMessageArtifactsSchema
-      .describe('Up to four workspace document paths. Telegram sends the latest files.')
+      .describe('Up to four workspace document paths. Delivery uses the latest files.')
       .optional(),
     text: z
       .string()
@@ -59,6 +59,18 @@ export const replyDocumentSchema = z.object({
   markdown: z.string().min(1),
 });
 export type ReplyDocument = z.infer<typeof replyDocumentSchema>;
+
+/** Model-authored response content, independent of its delivery destination. */
+export const responseOutputSchema = z.strictObject({
+  text: z.string().min(1).max(1_000_000),
+  document: z
+    .strictObject({
+      format: z.enum(['markdown', 'html']),
+      markdown: z.string().min(1).max(1_000_000),
+    })
+    .optional(),
+});
+export type ResponseOutput = z.infer<typeof responseOutputSchema>;
 
 export function reportDelivery(
   text: string,

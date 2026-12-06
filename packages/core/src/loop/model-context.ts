@@ -18,6 +18,7 @@ export async function modelContextRecord(
       system: request.system,
       messages: request.messages,
       tools: request.tools,
+      ...(request.response ? { response: request.response } : {}),
       maxOutputTokens: request.maxOutputTokens,
     }),
   );
@@ -50,7 +51,11 @@ export async function modelContextRecord(
     sections: {
       systemBytes: new TextEncoder().encode(request.system ?? '').byteLength,
       messageBytes: new TextEncoder().encode(JSON.stringify(request.messages)).byteLength,
-      toolBytes: new TextEncoder().encode(JSON.stringify(request.tools)).byteLength,
+      toolBytes:
+        new TextEncoder().encode(JSON.stringify(request.tools)).byteLength +
+        (request.response
+          ? new TextEncoder().encode(JSON.stringify(request.response)).byteLength
+          : 0),
       toolCount: request.tools.length,
     },
     ...(purpose === 'assistant' && selection ? { selectionEventId: selection.eventId } : {}),

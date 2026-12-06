@@ -324,53 +324,68 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
   expect(calls).toEqual(['request 0', 'request 1']);
 });
 
-it('applies Telegram report guidance only to the current committed Telegram prompt', async () => {
-  const store = new MemorySessionStore();
-  const owner = meta();
-  const report = 'Summary.\n\n# Full report\n\nDetails.';
-  const llm = new FakeLLM(
-    (request) => {
-      expect(request.messages.at(-1)?.content).toContain('standalone plain-text summary');
-      expect(request.messages.at(-1)?.content).toContain('Trinity attaches the body');
-      return textChunks(report);
-    },
-    (request) => {
-      expect(request.messages.at(-1)?.content).not.toContain('Trinity attaches the body');
-      return textChunks('An ordinary reply.');
-    },
-  );
-  const loop = new CoreAgentLoop({
-    llm,
-    model: 'fake',
-    store,
-    tools: new CoreToolRegistry(new FakeSandbox()),
-    workspaceRoot: '/ws',
-  });
-  const prompt = await store.append(owner.id, [
-    {
-      type: 'message/user',
-      eventId: randomUUID(),
-      at,
-      surfaceOp: 'append',
-      content: [{ kind: 'text', text: 'Prepare a report.' }],
-      telegramReply: true,
-    },
-  ]);
-  const sink = { emit: () => undefined };
-  expect(
-    await loop.run(owner.id, 'Prepare a report.', sink, { promptSeq: prompt.from }),
-  ).toMatchObject({
-    reason: 'completed',
-  });
-  expect(
-    (await store.load(owner.id)).find((event) => event.type === 'message/assistant'),
-  ).toMatchObject({
-    content: [{ kind: 'text', text: report }],
-    report: { bodyOffset: 10, format: 'markdown' },
-  });
-  expect(await loop.run(owner.id, 'Hello again.', sink)).toMatchObject({ reason: 'completed' });
-  llm.assertExhausted();
-});
+it.each([true, false])(
+  'delivers a typed HTML report independently of Telegram admission (%s)',
+  async (telegramReply) => {
+    const store = new MemorySessionStore();
+    const owner = meta();
+    const summary = '已核实原文。\n\n这份报告说明五个架构要素。';
+    const body = '# 五要素（.html）\n\n正文与来源。';
+    const report = `${summary}\n\n${body}`;
+    const llm = new FakeLLM(
+      (request) => {
+        expect(request.response?.name).toBe('final_response');
+        expect(request.messages.at(-1)?.content).not.toContain('Telegram');
+        return [
+          {
+            kind: 'response',
+            value: { text: summary, document: { format: 'html', markdown: body } },
+          },
+          { kind: 'finish', reason: 'stop' },
+        ];
+      },
+      (request) => {
+        expect(request.messages.at(-1)?.content).not.toContain('Telegram');
+        return textChunks('An ordinary reply.');
+      },
+    );
+    const loop = new CoreAgentLoop({
+      llm,
+      model: 'fake',
+      store,
+      tools: new CoreToolRegistry(new FakeSandbox()),
+      workspaceRoot: '/ws',
+    });
+    const prompt = await store.append(owner.id, [
+      {
+        type: 'message/user',
+        eventId: randomUUID(),
+        at,
+        surfaceOp: 'append',
+        content: [{ kind: 'text', text: 'Prepare a report.' }],
+        ...(telegramReply ? { telegramReply: true as const } : {}),
+      },
+    ]);
+    const sink = { emit: () => undefined };
+    expect(
+      await loop.run(owner.id, 'Prepare a report.', sink, { promptSeq: prompt.from }),
+    ).toMatchObject({
+      reason: 'completed',
+    });
+    expect(
+      (await store.load(owner.id)).find((event) => event.type === 'message/assistant'),
+    ).toMatchObject({
+      content: [{ kind: 'text', text: report }],
+      report: { bodyOffset: summary.length + 2, format: 'html' },
+    });
+    expect(await loop.run(owner.id, 'Hello again.', sink)).toMatchObject({ reason: 'completed' });
+    llm.assertExhausted();
+    expect(llm.requests).toHaveLength(2);
+    expect((await store.load(owner.id)).some((event) => event.type === 'task/recovery')).toBe(
+      false,
+    );
+  },
+);
 
 it('cancels unpromoted queued prompts without fabricating assistant turns', async () => {
   const { runOrderedPrompts } = await import('../src/personal-assistant/ordered-turns.js');

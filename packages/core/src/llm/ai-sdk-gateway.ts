@@ -295,6 +295,7 @@ export class AiSdkGateway implements LLMPort {
       try {
         const stream = await new AiSdkGateway(providers, deployment.settings).stream({
           ...req,
+          response: deployment.capabilities.tools ? req.response : undefined,
           model: `${connection.adapter}/${deployment.modelId}`,
         });
         return (async function* (): AsyncIterable<StreamChunk> {
@@ -353,6 +354,9 @@ export class AiSdkGateway implements LLMPort {
       providerOptions['openai'] = { reasoningEffort: this.opts.reasoningEffort };
     }
 
+    if (req.response && req.tools.some((tool) => tool.name === req.response!.name))
+      throw new Error('Response output name conflicts with an executable tool');
+    const declarations = req.response ? [...req.tools, req.response] : req.tools;
     const result = streamText({
       maxRetries: 0,
       // The loop records failures and owns retries. SDK default logging dumps
@@ -362,9 +366,9 @@ export class AiSdkGateway implements LLMPort {
       model: factory(modelId),
       ...(req.system !== undefined ? { system: req.system } : {}),
       messages: await toAiMessages(req.messages, req.resolveBlob),
-      toolChoice: req.tools.length === 0 ? 'none' : 'auto',
+      toolChoice: declarations.length === 0 ? 'none' : 'auto',
       tools: Object.fromEntries(
-        req.tools.map((t) => [
+        declarations.map((t) => [
           t.name,
           {
             description: t.description,
@@ -417,8 +421,14 @@ export class AiSdkGateway implements LLMPort {
         usagePromise,
         finishReasonPromise,
       ]);
-      for (const step of steps) {
-        for (const tc of step.toolCalls) {
+      const calls = steps.flatMap((step) => step.toolCalls);
+      const response = req.response && calls.find((call) => call.toolName === req.response!.name);
+      if (response) {
+        // Terminal output must be complete and exclusive before any effects can run.
+        if (finishReason !== 'length')
+          yield { kind: 'response', value: calls.length === 1 ? response.input : undefined };
+      } else {
+        for (const tc of calls) {
           yield {
             kind: 'tool-call',
             call: { id: tc.toolCallId, name: tc.toolName, args: tc.input },

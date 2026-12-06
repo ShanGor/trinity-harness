@@ -455,6 +455,8 @@ See the [Steering specification](in-flight-steering-gap-analysis.md#9-implementa
       private Telegram chat and open its Markdown and HTML attachments on a real
       Telegram client. Check that the summary appears with the file, ordinary
       replies stay inline, and an oversized reply retains its full text.
+      Verify channel-neutral structured report output on configured providers,
+      including an HTML request in Chinese and the same request in Web.
 - [ ] Apply migration 0044, upgrade the control worker, then deploy the matching
       server and agent worker. Approve a scheduled `send_message` with two
       workspace documents, edit one before delivery, and verify the updated
