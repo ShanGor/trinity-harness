@@ -79,7 +79,7 @@ fi
 podman run --rm "${COMMON[@]}"  --workdir /repo/packages/db localhost/trinity-app node node_modules/drizzle-kit/bin.cjs migrate
 source "$REPO/scripts/lib/podman-services.sh"
 ensure_podman_node_agent
-curl --retry 30 --retry-connrefused --retry-delay 1 --silent --show-error --output /dev/null "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).nodeEndpoint' "$STATE/runtime.json")/instances"
+curl --retry 30 --retry-connrefused --retry-delay 1 --silent --show-error --output /dev/null --request POST --header 'content-type: application/json' --data '{}' "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).nodeEndpoint' "$STATE/runtime.json")/instances"
 node scripts/podman-runtime.mjs "$STATE/runtime.json" node
 # Avoid replacing an unmanaged listener at the configured browser endpoint.
 if ! podman container exists trinity-browser-runtime && node scripts/podman-runtime.mjs "$STATE/runtime.json" browser 2>/dev/null; then
