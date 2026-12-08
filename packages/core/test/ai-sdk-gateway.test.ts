@@ -114,6 +114,25 @@ describe('AiSdkGateway configuration', () => {
     );
   });
 
+  it('keeps Kimi Code compatible while enforcing terminal output internally', async () => {
+    const captured: CapturedCall = {};
+    const gateway = new AiSdkGateway(
+      { openai: () => fakeModel(MINIMAL_OUTPUT, captured) },
+      {},
+      'https://api.kimi.com/coding/v1',
+    );
+    const chunks = [];
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'openai/k3-256k',
+      response: responseOutput,
+      messages: [{ role: 'user', content: 'Reply' }],
+    }))
+      chunks.push(chunk);
+    expect(captured.options?.toolChoice).toEqual({ type: 'auto' });
+    expect(chunks).toContainEqual({ kind: 'response', value: undefined });
+  });
+
   it('keeps Anthropic thinking compatible while enforcing terminal output internally', async () => {
     const captured: CapturedCall = {};
     const gateway = new AiSdkGateway(

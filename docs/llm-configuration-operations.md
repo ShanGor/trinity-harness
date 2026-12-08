@@ -29,6 +29,8 @@ For a China-region Kimi membership, create an API key in the Kimi Code Console a
 - Model ID: `k3-256k` for the 256K-context variant, or `k3` if your membership tier grants the larger context. Confirm model access in the Kimi Code Console.
 - Capabilities: enable tools and reasoning only when supported by the chosen model; Kimi Code requires thinking.
 
+Kimi Code rejects forced `tool_choice: required` requests with HTTP 400. The gateway uses automatic tool choice for `api.kimi.com`, while Trinity still validates mandatory terminal output and applies bounded schema recovery when it is absent.
+
 The endpoint and model IDs above are from [Kimi's official Kimi Code membership guide](https://www.kimi.com/en/help/kimi-code/membership-guide). Do not use `api.kimi.ai` (overseas Kimi Code), `api.moonshot.cn/v1` (Open Platform billing), or an Open Platform key for this subscription. Membership quota/rate limits are enforced by Kimi. Configure the app's pricing key only if its fixed catalog contains the applicable accounting rate; otherwise usage cost is displayed as unavailable and cost ceilings cannot use it.
 
 ## MiniMax model IDs

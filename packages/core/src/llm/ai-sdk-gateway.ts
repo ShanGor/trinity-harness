@@ -262,6 +262,7 @@ export class AiSdkGateway implements LLMPort {
   constructor(
     private readonly providers: Record<string, ModelFactory> = defaultProviders(),
     private readonly opts: GatewayOptions = {},
+    private readonly providerEndpoint?: string,
   ) {}
 
   async stream(req: LLMRequest, route?: LlmResolvedRoute): Promise<AsyncIterable<StreamChunk>> {
@@ -296,7 +297,11 @@ export class AiSdkGateway implements LLMPort {
       if (req.response && !deployment.capabilities.tools)
         throw new Error('Selected model does not support required terminal output');
       try {
-        const stream = await new AiSdkGateway(providers, deployment.settings).stream({
+        const stream = await new AiSdkGateway(
+          providers,
+          deployment.settings,
+          connection.endpoint,
+        ).stream({
           ...req,
           model: `${connection.adapter}/${deployment.modelId}`,
         });
@@ -359,6 +364,10 @@ export class AiSdkGateway implements LLMPort {
     if (req.response && req.tools.some((tool) => tool.name === req.response!.name))
       throw new Error('Response output name conflicts with an executable tool');
     const declarations = req.response ? [...req.tools, req.response] : req.tools;
+    const endpoint =
+      this.providerEndpoint ??
+      (providerName === 'openai' ? process.env['OPENAI_BASE_URL'] : undefined);
+    const kimiCode = endpoint !== undefined && new URL(endpoint).hostname === 'api.kimi.com';
     const result = streamText({
       maxRetries: 0,
       // The loop records failures and owns retries. SDK default logging dumps
@@ -368,10 +377,10 @@ export class AiSdkGateway implements LLMPort {
       model: factory(modelId),
       ...(req.system !== undefined ? { system: req.system } : {}),
       messages: await toAiMessages(req.messages, req.resolveBlob),
-      // Anthropic thinking modes may reject forced calls or skip reasoning.
+      // Anthropic thinking modes and Kimi Code reject forced calls.
       // The terminal contract is enforced below even with provider choice auto.
       toolChoice:
-        req.response && providerName !== 'anthropic'
+        req.response && providerName !== 'anthropic' && !kimiCode
           ? 'required'
           : declarations.length === 0
             ? 'none'

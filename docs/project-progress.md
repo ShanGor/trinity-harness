@@ -1436,3 +1436,13 @@ its subscription has no configured per-token monetary rate.
 - Retain bounded terminal document drafts when provider streams or aggregate promises fail. The Loop persists the rejected candidate before recovery and requests a complete replacement, including when the document arrives before summary text. Provisional summaries use progress boundaries rather than continuation prefixes; retry limits and effect fences remain in force.
 - Telegram caption truncation preserves complete Unicode code points. Long summaries remain unchanged in their separate Markdown attachment, within the existing document-group dispatch.
 - Validation: 309 focused and regression tests passed, covering provider interruption, document-first recovery, replay, Telegram captions, routing, Web and voice behavior. Repository typecheck, changed-file ESLint, formatting and diff whitespace checks passed. This revision is not deployed; real-provider/device acceptance remains pending.
+
+### 2026-12-08 — Kimi Code terminal tool compatibility
+
+The latest Telegram turn on `k3-256k` failed before output with HTTP 400.
+A synthetic SDK request reproduced the rejection with forced tool choice;
+the same request succeeded with automatic choice. Managed Kimi Code routes
+(and the matching environment endpoint) now use automatic tool choice,
+retaining mandatory terminal validation and existing bounded schema recovery.
+Gateway regression tests pass (40 tests); live conversation recovery remains
+unverified until a fresh user turn. No failed turn was replayed.

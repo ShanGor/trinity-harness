@@ -543,3 +543,8 @@ Record the operator, date, revision and outcome alongside each deployment's evid
 - [ ] Validate Anthropic thinking with the mandatory terminal contract, complete-document recovery after output limits and transport interruptions (including document-first streams), and typed-answer streaming/first-sentence phone playback on deployed real-provider sessions.
 
 - [ ] Verify provisional reports retain their requested attachments and incomplete task status, and preamble-to-terminal transitions remain separate in deployed Web/phone streams.
+
+- Kimi Code terminal output compatibility (2026-12-08): synthetic SDK check
+  rejects forced tool choice (HTTP 400) and accepts automatic choice. Gateway
+  regression tests pass; verify a fresh Telegram conversation turn after the
+  worker loads the updated adapter. Historical failed turns are not replayed.
