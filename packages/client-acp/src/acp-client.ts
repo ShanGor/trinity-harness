@@ -1,4 +1,17 @@
 import {
+  capabilityRequestSchema,
+  capabilityDecisionSchema,
+  deliveryViewSchema,
+  manualSendSchema,
+  messagePreviewSchema,
+  type CapabilityRequest,
+  type CapabilityDecision,
+  type DeliveryView,
+  type ManualSend,
+  type MessagePreview,
+  type MessageSource,
+} from '@trinity-harness/shared';
+import {
   telegramPairingSchema,
   telegramPreferencesSchema,
   telegramSettingsSchema,
@@ -1024,6 +1037,80 @@ export class AcpClient {
       throw new Error(failure);
     }
     return promptAcceptedSchema.parse(await res.json()).promptId;
+  }
+
+  async previewImMessage(
+    sessionId: string,
+    source: MessageSource,
+    signal?: AbortSignal,
+  ): Promise<MessagePreview> {
+    return messagePreviewSchema.parse(
+      await this.assistantRequest(
+        `/api/sessions/${sessionId}/im/preview?${new URLSearchParams(source)}`,
+        'GET',
+        undefined,
+        signal,
+      ),
+    );
+  }
+
+  async sendImMessage(sessionId: string, input: ManualSend): Promise<DeliveryView> {
+    return deliveryViewSchema.parse(
+      await this.assistantRequest(
+        `/api/sessions/${sessionId}/im`,
+        'POST',
+        manualSendSchema.parse(input),
+      ),
+    );
+  }
+
+  async messageDeliveries(
+    sessionId: string,
+    promptId: string,
+    signal?: AbortSignal,
+  ): Promise<DeliveryView[]> {
+    return deliveryViewSchema
+      .array()
+      .parse(
+        await this.assistantRequest(
+          `/api/sessions/${sessionId}/im/deliveries?promptId=${promptId}`,
+          'GET',
+          undefined,
+          signal,
+        ),
+      );
+  }
+
+  async retryImDelivery(sessionId: string, deliveryId: string, operationId: string): Promise<void> {
+    await this.assistantRequest(`/api/sessions/${sessionId}/im/retry`, 'POST', {
+      deliveryId,
+      operationId,
+    });
+  }
+
+  async capabilityRequests(
+    sessionId: string,
+    promptId: string,
+    signal?: AbortSignal,
+  ): Promise<CapabilityRequest[]> {
+    return capabilityRequestSchema
+      .array()
+      .parse(
+        await this.assistantRequest(
+          `/api/sessions/${sessionId}/capabilities?promptId=${promptId}`,
+          'GET',
+          undefined,
+          signal,
+        ),
+      );
+  }
+
+  async decideCapability(sessionId: string, decision: CapabilityDecision): Promise<void> {
+    await this.assistantRequest(
+      `/api/sessions/${sessionId}/capabilities`,
+      'POST',
+      capabilityDecisionSchema.parse(decision),
+    );
   }
 
   async removeMessage(

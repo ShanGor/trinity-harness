@@ -31,3 +31,6 @@ export { PgDeferredToolApprovalStore } from './deferred-tool-approval-store.js';
 
 export * from './telegram-integration-store.js';
 export * from './telegram-chat-store.js';
+
+export * from './message-forwarding.js';
+export * from './capability-changes.js';

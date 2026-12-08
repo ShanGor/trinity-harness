@@ -2,6 +2,8 @@ import { attachmentRecordSchema } from '@trinity-harness/contracts';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   AttachmentCatalog,
+  ForwardedAttachment,
+  PrivateMessageArtifact,
   AttachmentReader,
   AttachmentRecord,
   AttachmentUploadResponse,
@@ -197,6 +199,35 @@ export class AttachmentService implements AttachmentReader {
       return false;
     } // No reuse authority on unavailable/missing/edited copies.
   }
+  async describe(sessionId: string, uri: string): Promise<ForwardedAttachment | null> {
+    const record = await this.record(sessionId, uri);
+    return record
+      ? {
+          filename: record.filename || 'attachment',
+          mimeType: record.mimeType,
+          size: record.size,
+          sha256: record.sha256,
+        }
+      : null;
+  }
+
+  async read(
+    sessionId: string,
+    uri: string,
+    signal: AbortSignal,
+  ): Promise<PrivateMessageArtifact | null> {
+    signal.throwIfAborted();
+    const record = await this.describe(sessionId, uri);
+    const bytes = record ? await this.get(sessionId, uri) : null;
+    signal.throwIfAborted();
+    return record && bytes
+      ? {
+          filename: record.filename,
+          document: new Blob([new Uint8Array(bytes)], { type: record.mimeType }),
+        }
+      : null;
+  }
+
   async record(sessionId: string, uri: string): Promise<AttachmentRecord | null> {
     const match = /^blob:\/\/attachment\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/.exec(uri);
     if (

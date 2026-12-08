@@ -1,3 +1,4 @@
+import { PgMessageForwarding, PgCapabilityChanges } from '@trinity-harness/db';
 import { createTelegramFetch } from '@trinity-harness/core';
 import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
 import { createSendMessageTool } from '@trinity-harness/core';
@@ -533,6 +534,8 @@ async function main(): Promise<void> {
 
   const readinessProbes: Array<() => Promise<unknown>> = [];
   let messageOutbox: PgPrivateMessageOutbox | undefined;
+  let manualMessages: PgMessageForwarding | undefined;
+  let capabilityChanges: PgCapabilityChanges | undefined;
   let queue: RedisTurnQueue | undefined;
   let eventReader: RedisSessionEventReader | undefined;
   let liveEvents: RedisLiveEventSubscriber | undefined;
@@ -590,6 +593,10 @@ async function main(): Promise<void> {
     readinessProbes.push(() => pool.query('select 1'));
     runPool = createPool(databaseUrl);
     attachmentCatalog = new PgAttachmentCatalog(db, runPool);
+    manualMessages = new PgMessageForwarding(
+      db,
+      new AttachmentService(blobStore, attachmentCatalog, store),
+    );
     sessionRuns = new PgSessionRuns(runPool);
     if (env.SCHEDULING_ENABLED && env.REDIS_URL) {
       schedules = new PgScheduleStore(db);
@@ -690,6 +697,7 @@ async function main(): Promise<void> {
     }
 
     if (queue) {
+      capabilityChanges = new PgCapabilityChanges(db);
       promptDispatcher = new PgPromptDispatcher(pool, db, queue, deferredTools);
       await promptDispatcher.start();
     }
@@ -781,6 +789,8 @@ async function main(): Promise<void> {
       approvals,
       approvalStore,
       deferredMessageApprovals: messageOutbox,
+      manualMessages,
+      capabilityChanges,
       deferredToolDecisions: deferredTools,
       turns: turnCancel ? { cancel: (sid) => turnCancel!.cancel(sid) } : undefined,
       defaultPolicy,

@@ -34,15 +34,20 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
   return defineTool({
     name: 'send_message',
     description:
-      'On the owner’s request, queue a private message for approval to their configured destination. Optional artifacts attach the latest workspace documents when supported. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
+      'On the owner’s request, queue a private message for approval to their configured destination. Use responsePromptId to attach an existing completed response document without regeneration. Optional artifacts attach the latest workspace documents when supported. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
     parameters: sendMessageParametersSchema,
     effect,
-    prepare: async (_message, ctx) => {
+    prepare: async (message, ctx) => {
       const source = sourceOf(ctx);
       const destination = source ? await outbox.destination(source) : undefined;
+      const document =
+        source && message.responsePromptId
+          ? await outbox.responseDocument?.(source, message.responsePromptId)
+          : undefined;
       return destination
         ? {
             effect,
+            ...(document ? { privateMessageDocument: document } : {}),
             privateMessageDestination: destination.destination,
             privateMessageChannel: destination.channel,
             privateMessageAcceptsArtifacts: destination.acceptsArtifacts === true,
@@ -66,6 +71,15 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
         };
       }
       if (
+        message.responsePromptId &&
+        (!ctx.preparation.privateMessageDocument || !ctx.preparation.privateMessageAcceptsArtifacts)
+      )
+        return {
+          decision: 'unavailable',
+          summary:
+            'The selected completed report is removed, unavailable, or unsupported by this destination.',
+        };
+      if (
         message.artifacts?.length &&
         (!ctx.preparation.privateMessageAcceptsArtifacts ||
           message.artifacts.some(isSensitiveFilePath))
@@ -78,7 +92,11 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
       return {
         decision: 'ask',
         deferredApproval: message.deferApproval,
-        summary: privateMessageApprovalSummary(message, channel),
+        summary:
+          privateMessageApprovalSummary(message, channel) +
+          (ctx.preparation.privateMessageDocument
+            ? `\nDocument: ${ctx.preparation.privateMessageDocument.filename}\nSource SHA-256: ${ctx.preparation.privateMessageDocument.sha256}`
+            : ''),
       };
     },
     execute: async (message, ctx): Promise<ToolResult> => {

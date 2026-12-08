@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { configurableToolSchema } from './identity.js';
 import { workspacePathSchema } from './sandbox.js';
 import type { WorkNotificationResult } from './work-notifications.js';
 
@@ -16,6 +17,12 @@ export const privateMessageArtifactsSchema = z
 
 export const sendMessageParametersSchema = z
   .object({
+    responsePromptId: z
+      .uuid()
+      .describe(
+        'Attach the immutable document from this completed assistant response in the current session; do not regenerate it.',
+      )
+      .optional(),
     sendAt: z.iso.datetime().optional(),
     deferApproval: z.literal(true).optional(),
     artifacts: privateMessageArtifactsSchema
@@ -27,7 +34,10 @@ export const sendMessageParametersSchema = z
       .max(1000)
       .refine((text) => text.trim().length > 0),
   })
-  .strict();
+  .strict()
+  .refine((message) => !(message.responsePromptId && message.artifacts?.length), {
+    message: 'Choose either a committed response document or workspace artifacts.',
+  });
 export type SendMessageParameters = z.infer<typeof sendMessageParametersSchema>;
 
 export function privateMessageApprovalSummary(
@@ -38,7 +48,10 @@ export function privateMessageApprovalSummary(
   const files = message.artifacts?.length
     ? `\n\nAttach the latest files at delivery:\n${message.artifacts.map((path) => `- ${path}`).join('\n')}`
     : '';
-  return `Send to your private ${channel} chat${when}:\n\n${message.text}${files}`;
+  const response = message.responsePromptId
+    ? `\n\nAttach the committed report from response request ${message.responsePromptId}.`
+    : '';
+  return `Send to your private ${channel} chat${when}:\n\n${message.text}${files}${response}`;
 }
 
 /** Scheduled owner messages have a one-hour dispatch window before intent expiry. */
@@ -64,6 +77,7 @@ export type ReplyDocument = z.infer<typeof replyDocumentSchema>;
 
 /** Model-authored response content, independent of its delivery destination. */
 export const responseOutputSchema = z.strictObject({
+  requiredTools: z.array(configurableToolSchema).max(4).optional(),
   text: z.string().min(1).max(1_000_000),
   document: z
     .strictObject({
@@ -119,6 +133,10 @@ export type PrivateMessageSender = (
 ) => Promise<WorkNotificationResult>;
 
 export interface PrivateMessageOutbox {
+  responseDocument?(
+    source: PrivateMessageSource,
+    promptId: string,
+  ): Promise<{ filename: string; sha256: string } | null>;
   destination(
     source: PrivateMessageSource,
   ): Promise<

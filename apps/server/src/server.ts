@@ -1,3 +1,5 @@
+import { registerMessagingApi } from './messaging-api.js';
+import type { ManualMessagePort, CapabilityChangePort } from '@trinity-harness/contracts';
 import {
   registerTelegramIntegration,
   type TelegramIntegrationDependencies,
@@ -576,6 +578,11 @@ function mediaOf(
 /** SessionEvent (log replay / stream) → wire events, for SSE with seq ids. */
 export function logEventToServerEvent(sessionId: string, event: SessionEvent): ServerEvent | null {
   switch (event.type) {
+    case 'message/delivery':
+      return { type: 'message/delivery', sessionId, delivery: event.delivery };
+    case 'capability/requested':
+    case 'capability/decided':
+      return { type: 'session/capability', sessionId, promptId: event.promptId };
     case 'message/removed':
       return { type: 'message/removed', sessionId, promptId: event.promptId, role: event.role };
     case 'model/usage':
@@ -737,6 +744,8 @@ export interface ServerAuthDeps {
 }
 
 export interface ServerDeps {
+  manualMessages?: ManualMessagePort | undefined;
+  capabilityChanges?: CapabilityChangePort | undefined;
   llmConfiguration?: LlmConfigurationPort | undefined;
   llmOperations?: LlmProviderOperationsPort | undefined;
   llmProbeGateway?: LLMPort | undefined;
@@ -2501,6 +2510,7 @@ export async function buildServer(
     const revision = body.data.revision;
     let revisionEvents: SessionEvent[] = [];
     let expectedLastSeq: number | undefined;
+    let telegramReply = false;
     const promptId = revision?.operationId ?? newId();
     let content = promptContent(body.data.text, body.data.attachments);
     if (attachments) {
@@ -2598,6 +2608,7 @@ export async function buildServer(
         )
       )
         return reply.code(409).send({ error: 'This request was removed or replaced.' });
+      telegramReply = source.telegramReply === true;
       content =
         revision.kind === 'retry'
           ? source.content
@@ -2702,6 +2713,7 @@ export async function buildServer(
             surfaceOp: 'append',
             content,
             ...(revision ? { revision: { promptId: revision.promptId, kind: revision.kind } } : {}),
+            ...(telegramReply ? { telegramReply: true as const } : {}),
             ...(body.data.delivery ? { delivery: body.data.delivery } : {}),
           },
         ],
@@ -2734,6 +2746,7 @@ export async function buildServer(
           surfaceOp: 'append',
           content,
           ...(revision ? { revision: { promptId: revision.promptId, kind: revision.kind } } : {}),
+          ...(telegramReply ? { telegramReply: true as const } : {}),
           ...(body.data.delivery ? { delivery: body.data.delivery } : {}),
         },
       ],
@@ -3167,6 +3180,34 @@ export async function buildServer(
     return speechPreferencesSchema.parse(saved ?? DEFAULT_SPEECH_PREFERENCES);
   };
 
+  registerMessagingApi(app, {
+    manual: deps.manualMessages,
+    capabilities: deps.capabilityChanges,
+    authorize: async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      if (!req.identity || !auth) {
+        await reply.code(401).send({ error: 'Authentication required.' });
+        return null;
+      }
+      const sessionId = await sessionIdOf(req, reply);
+      if (!sessionId) return null;
+      const granted = await authorizeSession(sessionId, req.identity, reply);
+      if (!granted) return null;
+      if (
+        !granted.meta ||
+        granted.meta.scope !== 'personal' ||
+        granted.meta.userId !== req.identity.userId ||
+        req.identity.role === 'viewer' ||
+        granted.meta.closedAt
+      ) {
+        await reply
+          .code(403)
+          .send({ error: 'An active personal conversation owned by this account is required.' });
+        return null;
+      }
+      return { sessionId, tenantId: req.identity.tenantId, userId: req.identity.userId };
+    },
+  });
   registerTelegramIntegration(app, deps.telegramIntegration);
 
   app.get('/api/me/tool-preferences', async (req, reply) => {

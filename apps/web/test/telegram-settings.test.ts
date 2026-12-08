@@ -61,7 +61,7 @@ it('switches between channels and disconnects only after confirmation', async ()
     );
     await act(async () => toolOptions?.click());
     expect(button('Run commands').disabled).toBe(true);
-    expect(button('Send private channel messages').disabled).toBe(true);
+    expect(button('Send private channel messages').disabled).toBe(false);
     await act(async () => button('Read workspace files').click());
     expect(save).toHaveBeenLastCalledWith({
       ...preferences,

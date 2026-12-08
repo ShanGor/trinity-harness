@@ -129,6 +129,16 @@ export class PgWorkNotificationStore {
       const [notice] = await tx
         .select({
           status: notices.status,
+          deliveryOnly: sql<boolean>`exists (select 1 from session_events terminal
+            join session_events completion on completion.session_id=terminal.session_id
+              and completion.type='task/completion' and completion.seq < terminal.seq
+              and completion.payload->>'promptId'=terminal.payload->>'promptId'
+            join session_events outcome on outcome.session_id=completion.session_id
+              and outcome.type='task/outcome' and outcome.seq < completion.seq
+              and outcome.payload->>'eventId'=completion.payload->>'outcomeId'
+            where terminal.session_id=${notices.sessionId} and terminal.type='turn/end'
+              and terminal.payload->>'eventId'=${notices.noticeId}::text
+              and outcome.payload->>'deliveryOnly'='true')`,
           sessionId: notices.sessionId,
           timezone: users.historyTimezone,
         })
@@ -160,7 +170,7 @@ export class PgWorkNotificationStore {
         await tx.update(deliveries).set({ state: 'cancelled' }).where(key);
         return;
       }
-      if (kind.data === 'completed') {
+      if (kind.data === 'completed' || (kind.data === 'partial' && notice.deliveryOnly)) {
         // A successful Work turn can have one completion notification per destination.
         // Its immediate approved message takes precedence over the generic notice.
         const sends = await tx
@@ -178,6 +188,7 @@ export class PgWorkNotificationStore {
           .where(
             and(
               eq(messages.sessionId, notice.sessionId),
+              isNull(messages.manualSource),
               eq(messages.tenantId, target.tenantId),
               eq(messages.userId, target.userId),
               eq(messages.destination, target.agentMessageDestination ?? target.destination),

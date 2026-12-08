@@ -548,3 +548,13 @@ Record the operator, date, revision and outcome alongside each deployment's evid
   rejects forced tool choice (HTTP 400) and accepts automatic choice. Gateway
   regression tests pass; verify a fresh Telegram conversation turn after the
   worker loads the updated adapter. Historical failed turns are not replayed.
+
+## Messaging and permission continuity — 2026-12-08
+
+- [x] Deterministic regressions, authenticated API boundary checks and rendered Web fixture checks cover Send to IM, scoped permission decisions, immutable reports/uploads, reply lineage, deduplication, current-policy/source revocation and unknown-effect fences. Full suite: 2,228 passed. Isolated PostgreSQL integration: 121 passed, 43 opt-in checks skipped; migration chain through 0046 verified. Typecheck, changed-file ESLint/formatting, Web build and whitespace checks passed.
+- [x] Local Podman rollout on 2026-12-08: backed up `trinity_harness`, applied migrations 0045–0046, and deployed matching server, agent-worker, control-worker and Web/gateway images after confirming zero active turns or unresolved queued prompts. All six configured containers run; API and control-worker health checks pass. The server exceeded its 60-second graceful-stop window and was force-stopped before its replacement became healthy. Existing shared workspace/blob storage and the durable prompt dispatcher remain configured. No browser binary or guest rootfs rebuild was needed.
+- [ ] On an explicitly authorized Telegram test destination, verify inbound report delivery independently of agent-message permission, provider failure → Web retry → one original-destination reply, manual forwarding of a report/upload, and Chat/Work agent sends with exact approvals. Record provider acceptance separately from physical-device receipt.
+- [ ] Verify Keep disabled and scoped Enable and continue across refresh, concurrent settings edits (including disable/restore), cancellation and worker restart; original task/date/budget/artifacts must survive without repeated effects. Test revocation/reconnect, rate limits, lost acknowledgements and process loss after dispatch claim on matching deployed services.
+- [ ] Verify multiple destinations/default-unavailable behavior and explicit WeChat attachment unavailability; confirm that no content or recipient identifiers enter status diagnostics.
+
+Rollback constraints: retain migration data and append-only history. Replacement reply records have nullable update IDs and a prompt primary key; restoring the previous primary key would discard valid new delivery lineage. Old readers also reject the new events. Use a compatible reader/forward fix, stop incompatible writers, and never replay uncertain outbox records or automatically undo audited policy changes.

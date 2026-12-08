@@ -242,3 +242,19 @@ export type {
 export * from './telegram-settings.js';
 
 export { renderReplyDocument } from './reply-document.js';
+
+export {
+  capabilityRequestSchema,
+  capabilityDecisionSchema,
+  deliveryViewSchema,
+  manualSendSchema,
+  messagePreviewSchema,
+} from '@trinity-harness/contracts';
+export type {
+  CapabilityRequest,
+  CapabilityDecision,
+  DeliveryView,
+  ManualSend,
+  MessagePreview,
+  MessageSource,
+} from '@trinity-harness/contracts';

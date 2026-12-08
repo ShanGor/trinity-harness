@@ -182,3 +182,20 @@ it('restores exact pasted user-text provenance for tools while model messages ke
   );
   expect(original).toBe(`Read this paste\n${new TextDecoder().decode(input.data)}`);
 });
+
+it('forwards only verified immutable upload originals and rejects another session handle', async () => {
+  const { service, make } = await fixture();
+  const input = make();
+  const uploaded = await service.upload(input);
+  const description = await service.describe(input.sessionId, uploaded.uri);
+  expect(description).toMatchObject({
+    filename: input.filename,
+    size: input.data.length,
+    mimeType: input.mimeType,
+  });
+  expect(description?.sha256).toMatch(/^[a-f0-9]{64}$/);
+  const artifact = await service.read(input.sessionId, uploaded.uri, new AbortController().signal);
+  expect(new Uint8Array(await artifact!.document.arrayBuffer())).toEqual(input.data);
+  expect(await service.describe(randomUUID(), uploaded.uri)).toBeNull();
+  expect(await service.read(randomUUID(), uploaded.uri, new AbortController().signal)).toBeNull();
+});

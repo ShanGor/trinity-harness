@@ -1,3 +1,4 @@
+import { MessageDelivery } from './message-delivery';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { App, Button, Dropdown, Input, Modal } from 'antd';
 import { MoreOutlined } from '@ant-design/icons';
@@ -24,6 +25,7 @@ export function MessageControls({
   onEvent?: (event: ServerEvent) => void;
 }): ReactElement {
   const { message } = App.useApp();
+  const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
@@ -117,8 +119,14 @@ export function MessageControls({
               trigger={['click']}
               disabled={pending}
               menu={{
-                items: [{ key: 'delete', label: 'Delete', danger: true }],
+                items: [
+                  ...(!item.removed && !item.streaming && (item.role === 'user' || item.final)
+                    ? [{ key: 'im', label: 'Send to IM' }]
+                    : []),
+                  { key: 'delete', label: 'Delete', danger: true },
+                ],
                 onClick: ({ key }) => {
+                  if (key === 'im') setSending(true);
                   if (key === 'delete') void remove();
                 },
               }}
@@ -133,6 +141,17 @@ export function MessageControls({
           </>
         )}
       </ResponseActions>
+      {available && !item.removed && !item.streaming && (
+        <MessageDelivery
+          client={client}
+          sessionId={sessionId!}
+          promptId={promptId!}
+          role={item.role}
+          revision={item.messagingRevision}
+          open={sending}
+          onClose={() => setSending(false)}
+        />
+      )}
       <Modal
         title="Edit message"
         open={editing}

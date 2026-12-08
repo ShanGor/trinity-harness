@@ -62,7 +62,9 @@ it.skipIf(!url)(
     expect(before.map((event) => event.type)).toEqual([
       'session/created',
       'prompt/queued',
+      'message/delivery',
       'prompt/queued',
+      'message/delivery',
     ]);
     expect(before[1]).toMatchObject({
       telegramReply: true,
@@ -135,12 +137,9 @@ it.skipIf(!url)(
       .where(eq(sessions.id, row.sessionId));
     await store.admit(replacement, first, now);
     const [repaired] = await db.select().from(sessions).where(eq(sessions.id, row.sessionId));
-    expect(parsePermissionPolicy(repaired!.policy!).tools).toEqual({
-      '*': 'denied',
-      prompt: 'allowed',
-    });
+    expect(parsePermissionPolicy(repaired!.policy!).tools).toEqual({ '*': 'denied' });
     const [audit] = await db.select().from(auditLog).where(eq(auditLog.sessionId, row.sessionId));
-    expect(audit).toMatchObject({ action: 'session/policy', userId: 'system' });
+    expect(audit).toBeUndefined(); // No provenance: matching-looking policies are never rewritten at admission.
     await store.admit(
       {
         ...replacement,
@@ -157,12 +156,14 @@ it.skipIf(!url)(
       .select()
       .from(sessions)
       .where(eq(sessions.id, row.sessionId));
-    expect(parsePermissionPolicy(researchEnabled!.policy!).tools).toEqual({
-      '*': 'denied',
-      prompt: 'allowed',
-      browser: 'allowed',
-      read_file: 'allowed',
-      bash: 'ask',
+    expect(parsePermissionPolicy(researchEnabled!.policy!).tools).toEqual({ '*': 'denied' });
+    const channelInput = (await eventStore.load(row.sessionId)).findLast(
+      (event) => event.type === 'prompt/queued',
+    );
+    expect(channelInput).toMatchObject({
+      policy: {
+        tools: { browser: 'allowed', read_file: 'allowed', bash: 'ask', send_message: 'ask' },
+      },
     });
     expect(await store.toolSettingsForSession(row.sessionId)).toEqual({
       allowPublicResearch: false,

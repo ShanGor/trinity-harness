@@ -20,7 +20,6 @@ export function privateMessageArtifacts(
     if (
       !meta?.workspaceUri ||
       meta.closedAt ||
-      meta.kind !== 'work' ||
       meta.scope !== 'personal' ||
       meta.userId !== source.userId ||
       meta.tenantId !== source.tenantId

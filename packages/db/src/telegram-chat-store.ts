@@ -1,6 +1,7 @@
-import { and, desc, eq, gt, gte, isNull, lt, lte, notExists, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import {
   hasCapability,
+  deliveryViewSchema,
   roleSchema,
   reportDelivery,
   sessionEventSchema,
@@ -8,7 +9,6 @@ import {
   telegramPreferencesSchema,
   telegramToolPolicy,
   type TelegramPreferences,
-  type PermissionPolicy,
   type SessionEvent,
   type TelegramChatInput,
   type TelegramChatStore,
@@ -18,7 +18,6 @@ import {
 import { newId } from '@trinity-harness/shared';
 import type { Db } from './client.js';
 import {
-  auditLog,
   sessionEvents as events,
   sessions,
   telegramChatTurns as turns,
@@ -27,11 +26,6 @@ import {
 } from './schema.js';
 import { PgSessionStore } from './session-store.js';
 
-const legacyChatPolicy: PermissionPolicy = {
-  onAsk: 'deny',
-  tools: { '*': 'denied' },
-  allowWorkspaceInternalBash: false,
-};
 const day = 86_400_000;
 const failureText =
   'Trinity could not finish this reply. You can see this conversation in the web app.';
@@ -147,53 +141,6 @@ export class PgTelegramChatStore implements TelegramChatStore {
           .where(and(eq(sessions.id, sessionId), isNull(sessions.closedAt)))
           .for('update');
         if (!open) return;
-        // Repair only the original generated default. An explicit Web policy stays authoritative.
-        const [repaired] = await tx
-          .update(sessions)
-          .set({ policy: JSON.stringify(policy) })
-          .where(
-            and(
-              eq(sessions.id, sessionId),
-              sql`${sessions.policy} <> ${JSON.stringify(policy)}`,
-              or(
-                eq(sessions.policy, JSON.stringify(legacyChatPolicy)),
-                eq(sessions.policy, JSON.stringify(telegramToolPolicy({}))),
-                eq(
-                  sessions.policy,
-                  JSON.stringify(telegramToolPolicy({ allowPublicResearch: true })),
-                ),
-                sql`exists (select 1 from ${auditLog} where
-                  ${auditLog.sessionId} = ${sessionId}
-                  and ${auditLog.userId} = 'system' and ${auditLog.target} = 'telegram-chat-default'
-                  and ${auditLog.detail}->'policy' = ${sessions.policy}::jsonb)`,
-              ),
-              notExists(
-                tx
-                  .select({ id: auditLog.id })
-                  .from(auditLog)
-                  .where(
-                    and(
-                      eq(auditLog.sessionId, sessionId),
-                      eq(auditLog.action, 'session/policy'),
-                      sql`not (${auditLog.userId} = 'system' and ${auditLog.target} = 'telegram-chat-default')`,
-                    ),
-                  ),
-              ),
-            ),
-          )
-          .returning({ id: sessions.id });
-        if (repaired) {
-          await tx.insert(auditLog).values({
-            id: newId(),
-            tenantId: connection.tenantId,
-            userId: 'system',
-            sessionId,
-            action: 'session/policy',
-            target: 'telegram-chat-default',
-            result: 'ok',
-            detail: { policy },
-          });
-        }
       }
       const promptId = newId();
       const time = at.toISOString();
@@ -208,7 +155,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
           kind: 'chat',
           sessionRole: 'side',
           workspaceUri: null,
-          policy: JSON.stringify(policy),
+          policy: 'workspace-write',
         });
         journal.push({
           type: 'session/created',
@@ -237,17 +184,114 @@ export class PgTelegramChatStore implements TelegramChatStore {
         tenantId: connection.tenantId,
         policy,
         telegramReply: true,
+        telegramOrigin: true,
         content: [{ kind: 'text', text: input.text }],
       });
       await new PgSessionStore(tx).append(sessionId, journal, { actor: connection.userId });
+      await this.journal(tx, { sessionId, promptId }, 'pending');
     });
   }
 
+  private async journal(
+    db: Db,
+    row: { sessionId: string; promptId: string },
+    state: string,
+  ): Promise<void> {
+    await new PgSessionStore(db).append(
+      row.sessionId,
+      [
+        {
+          type: 'message/delivery',
+          eventId: newId(),
+          at: new Date().toISOString(),
+          delivery: deliveryViewSchema.parse({
+            deliveryId: row.promptId,
+            promptId: row.promptId,
+            channel: 'telegram',
+            kind: 'reply',
+            state: state === 'pending' ? 'queued' : state,
+          }),
+        },
+      ],
+      { actor: 'control-worker' },
+    );
+  }
+
+  /** The replayable replacement event is the durable intent; a lost API acknowledgement cannot lose delivery. */
+  private async replacements(connection: TelegramConnection, at: Date): Promise<void> {
+    const candidates = await this.db
+      .select({ sessionId: events.sessionId, payload: events.payload, messageId: turns.messageId })
+      .from(events)
+      .innerJoin(
+        turns,
+        and(
+          eq(turns.connectionId, connection.id),
+          eq(turns.sessionId, events.sessionId),
+          sql`${turns.promptId}::text = coalesce(${events.payload}->'revision'->>'promptId', ${events.payload}->'capabilityContinuation'->>'rootPromptId')`,
+        ),
+      )
+      .innerJoin(sessions, eq(sessions.id, events.sessionId))
+      .where(
+        and(
+          ownedChat(connection),
+          isNull(sessions.closedAt),
+          eq(events.actor, connection.userId),
+          sql`${events.type} in ('message/user', 'prompt/queued')`,
+          sql`${events.payload}->>'telegramReply' = 'true'`,
+          gte(turns.admittedAt, new Date(+at - day)),
+          sql`not exists (select 1 from telegram_chat_turns copied where copied.prompt_id::text = ${events.payload}->>'eventId')`,
+        ),
+      )
+      .orderBy(events.seq)
+      .limit(16);
+    for (const candidate of candidates) {
+      const event = sessionEventSchema.parse(candidate.payload);
+      if (event.type !== 'message/user' && event.type !== 'prompt/queued') continue;
+      await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${candidate.sessionId}))`);
+        const [added] = await tx
+          .insert(turns)
+          .values({
+            connectionId: connection.id,
+            updateId: null,
+            messageId: candidate.messageId,
+            sessionId: candidate.sessionId,
+            promptId: event.eventId,
+            admittedAt: at,
+            nextAt: at,
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (added) await this.journal(tx, added, 'pending');
+      });
+    }
+  }
+
   async claim(connection: TelegramConnection, at: Date): ReturnType<TelegramChatStore['claim']> {
+    await this.replacements(connection, at);
     return this.db.transaction(async (tx) => {
       const oldest = new Date(+at - day);
+      const stale = await tx
+        .select()
+        .from(turns)
+        .where(
+          and(
+            eq(turns.connectionId, connection.id),
+            eq(turns.state, 'pending'),
+            sql`(${turns.admittedAt} < ${oldest} or exists (select 1 from sessions closed where closed.id = ${turns.sessionId} and closed.closed_at is not null))`,
+          ),
+        )
+        .limit(16);
+      for (const row of stale) {
+        const [cancelled] = await tx
+          .update(turns)
+          .set({ state: 'cancelled' })
+          .where(and(eq(turns.promptId, row.promptId), eq(turns.state, 'pending')))
+          .returning();
+        if (cancelled) await this.journal(tx, cancelled, 'cancelled');
+      }
       // A crash after a durable claim leaves an uncertain send. Never replay it.
-      await tx
+      const uncertain = await tx
         .update(turns)
         .set({ state: 'unknown' })
         .where(
@@ -256,7 +300,10 @@ export class PgTelegramChatStore implements TelegramChatStore {
             eq(turns.state, 'dispatching'),
             lte(turns.nextAt, at),
           ),
-        );
+        )
+        .returning();
+      // Claim recovery is serialized by the connection lock held by the control worker.
+      for (const row of uncertain) await this.journal(tx, row, 'unknown');
       const [candidate] = await tx
         .select({
           promptId: turns.promptId,
@@ -297,6 +344,25 @@ export class PgTelegramChatStore implements TelegramChatStore {
         .limit(1)
         .for('update', { of: turns, skipLocked: true });
       if (!candidate) return null;
+      const [removed] = await tx
+        .select({ seq: events.seq })
+        .from(events)
+        .where(
+          and(
+            eq(events.sessionId, candidate.sessionId),
+            eq(events.type, 'message/removed'),
+            sql`${events.payload}->>'promptId' = ${candidate.promptId}`,
+          ),
+        )
+        .limit(1);
+      if (removed) {
+        await tx
+          .update(turns)
+          .set({ state: 'cancelled' })
+          .where(eq(turns.promptId, candidate.promptId));
+        await this.journal(tx, candidate, 'cancelled');
+        return null;
+      }
       const [start] = await tx
         .select({ seq: events.seq })
         .from(events)
@@ -336,6 +402,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
         .update(turns)
         .set({ state: 'dispatching', nextAt: new Date(+at + 60_000) })
         .where(eq(turns.promptId, candidate.promptId));
+      await this.journal(tx, candidate, 'dispatching');
       return {
         promptId: candidate.promptId,
         messageId: candidate.messageId,
@@ -354,9 +421,16 @@ export class PgTelegramChatStore implements TelegramChatStore {
             nextAt: new Date(+at + Math.min(day, Math.max(1000, result.retryAfterSeconds * 1000))),
           }
         : { state: result.status };
-    await this.db
-      .update(turns)
-      .set(outcome)
-      .where(and(eq(turns.promptId, promptId), eq(turns.state, 'dispatching')));
+    await this.db.transaction(async (tx) => {
+      const [row] = await tx.select().from(turns).where(eq(turns.promptId, promptId));
+      if (!row) return;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${row.sessionId}))`);
+      const [settled] = await tx
+        .update(turns)
+        .set(outcome)
+        .where(and(eq(turns.promptId, promptId), eq(turns.state, 'dispatching')))
+        .returning();
+      if (settled) await this.journal(tx, settled, outcome.state);
+    });
   }
 }

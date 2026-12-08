@@ -13,8 +13,13 @@ const failureSchema = z.object({
 const providerDataSchema = z.object({
   code: z.union([z.string(), z.number()]).optional(),
   type: z.string().optional(),
+  param: z.string().optional(),
   error: z
-    .object({ code: z.union([z.string(), z.number()]).optional(), type: z.string().optional() })
+    .object({
+      code: z.union([z.string(), z.number()]).optional(),
+      type: z.string().optional(),
+      param: z.string().optional(),
+    })
     .optional(),
 });
 const permanentQuotaCodes = new Set([
@@ -47,6 +52,33 @@ function refusalFailure(error: unknown): boolean {
         ? [parsed.data.code, parsed.data.type, parsed.data.error?.code, parsed.data.error?.type]
         : []),
     ].some((code) => refusalCodes.has(String(code).toLowerCase()));
+  });
+}
+
+function requestFormatFailure(error: unknown): boolean {
+  return failures(error).some((failure) => {
+    const data = providerDataSchema.safeParse(failure.data);
+    const codes = [
+      failure.code,
+      ...(data.success
+        ? [data.data.code, data.data.type, data.data.error?.code, data.data.error?.type]
+        : []),
+    ];
+    const parameter = data.success ? (data.data.error?.param ?? data.data.param) : undefined;
+    return (
+      codes.some((code) =>
+        [
+          'provider_request_format',
+          'unsupported_parameter',
+          'invalid_tool_schema',
+          'invalid_json_schema',
+        ].includes(String(code)),
+      ) ||
+      (['tool_choice', 'tools', 'response_format', 'json_schema'].includes(parameter ?? '') &&
+        codes.some((code) =>
+          ['invalid_request_error', 'invalid_request', 'unsupported_value'].includes(String(code)),
+        ))
+    );
   });
 }
 
@@ -226,11 +258,14 @@ export function safeProviderFailure(error: unknown): Error {
       classification === 'overflow'
         ? 'Provider context length exceeded'
         : statusCode === 400
-          ? 'Provider rejected the request (HTTP 400). Check the model ID and provider settings.'
+          ? requestFormatFailure(error)
+            ? 'Provider rejected the tool or response format (HTTP 400). Review provider compatibility.'
+            : 'Provider rejected the request (HTTP 400). Review request format, model ID and provider settings.'
           : 'Provider request failed',
     ),
     {
       ...(statusCode !== undefined ? { statusCode } : {}),
+      ...(requestFormatFailure(error) ? { code: 'provider_request_format' } : {}),
       responseHeaders: headers,
       isRetryable: classification === 'retry',
       ...(independentFallbackFailure(error) && statusCode !== 401

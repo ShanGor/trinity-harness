@@ -49,3 +49,4 @@ export * from './channel-messages.js';
 export * from './deferred-tool-approval.js';
 
 export * from './telegram-integration.js';
+export * from './messaging-continuity.js';

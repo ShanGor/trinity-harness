@@ -1,3 +1,4 @@
+import { configurableToolSchema, resolveToolCapability } from '@trinity-harness/contracts';
 import type { DeferredToolApprovalPort } from '@trinity-harness/contracts';
 import { isDeepStrictEqual } from 'node:util';
 import { independentFallbackFailure, providerFailureStatus } from './model-retry.js';
@@ -351,6 +352,18 @@ export class CoreAgentLoop implements AgentLoop {
         .schemas()
         .filter((tool) => !availableNames.has(tool.name))
         .map((tool) => tool.name);
+      const capabilityReasons = deniedNames.flatMap((name) => {
+        const parsed = configurableToolSchema.safeParse(name);
+        return parsed.success
+          ? [
+              resolveToolCapability({
+                tool: parsed.data,
+                preferences,
+                policy: effectivePolicy ?? parsePermissionPolicy('workspace-write'),
+              }),
+            ]
+          : [];
+      });
       const researchAvailable = gate.schemas().some((tool) => tool.name === 'research');
 
       const throwIfAborted = (): void => {
@@ -1076,14 +1089,29 @@ export class CoreAgentLoop implements AgentLoop {
               [{ ...meta(), type: 'turn/start', promptId, executionVersion: 2 }],
               appendOpts,
             );
-          taskBudget ??= await this.opts.execution?.open(sessionId, promptId, signal, actor);
+          taskBudget ??= await this.opts.execution?.open(
+            sessionId,
+            committedPrompt.capabilityContinuation?.rootPromptId ?? promptId,
+            signal,
+            actor,
+          );
           if (taskBudget) {
             stepLimit = Math.min(stepLimit, taskBudget.maxSteps ?? Infinity);
             signal = signal ? AbortSignal.any([signal, taskBudget.signal]) : taskBudget.signal;
             ctx.signal = signal;
             ctx.taskBudget = taskBudget;
-            steps = (await store.load(sessionId)).filter(
-              (event) => event.type === 'task/step' && event.promptId === promptId,
+            const budgetHistory = await store.load(sessionId);
+            const root = committedPrompt.capabilityContinuation?.rootPromptId ?? promptId;
+            const budgetPrompts = new Set([
+              root,
+              ...budgetHistory.flatMap((event) =>
+                event.type === 'message/user' && event.capabilityContinuation?.rootPromptId === root
+                  ? [event.eventId]
+                  : [],
+              ),
+            ]);
+            steps = budgetHistory.filter(
+              (event) => event.type === 'task/step' && budgetPrompts.has(event.promptId),
             ).length;
           }
         }
@@ -1514,6 +1542,15 @@ export class CoreAgentLoop implements AgentLoop {
               ? 'During this authorized nightly consolidation, use recall type=facts to inspect accepted archival facts and the current store revision. You may call memory_merge to combine same-kind duplicate facts with equivalent wording, preserving all sources and leaving Persona untouched. Only whitespace and Unicode normalization are allowed; paraphrases, contradictions and new claims require memory_propose and owner review. Respect automatic memory opt-out. The exact merge call is its minimal reference-edit plan; it grants no external-effect permission. Report successful merge IDs and unavailable inputs. Do not retry an uncertain or already successful merge to repair receipts.'
               : undefined,
             conclusion,
+            `Effective unavailable tools (current permission layers): ${JSON.stringify(capabilityReasons)}.`,
+            `Current task delivery receipts: ${JSON.stringify(history.filter((event) => event.type === 'message/delivery' && [promptId, committedPrompt.capabilityContinuation?.rootPromptId].includes(event.delivery.promptId)).slice(-12))}. Accepted means the provider accepted the send, not device delivery. Pending, failed, cancelled or unknown delivery remains incomplete.`,
+            ...(committedPrompt.capabilityContinuation
+              ? [
+                  `Original task request timestamp: ${history.find((event) => event.type === 'message/user' && event.eventId === committedPrompt.capabilityContinuation?.rootPromptId)?.at ?? committedPrompt.at}. Resolve relative dates from the original request; current time does not reset its task deadline. Existing report document reference: responsePromptId=${committedPrompt.capabilityContinuation.rootPromptId}. Use send_message with that reference when forwarding its generated report.`,
+                  'This is an authenticated permission continuation of the original task. Preserve the original objective, corrections and completed artifacts. Inspect existing receipts; never repeat completed or uncertain effects. Continue only the blocked work. Permission enablement is separate from effect approval.',
+                ]
+              : []),
+            'When an explicitly requested deliverable needs a tool listed as denied, put its name in final_response.requiredTools and explain the incomplete deliverable. The application offers an authenticated permission choice; you cannot grant permissions. Do independent work first, reuse completed artifacts and never claim a queued message was delivered.',
             'Honor the requested output format. Complete your answer with final_response when available. Put a requested report or document in document, with a concise summary in text. Set format to the requested file format and sourceFormat to the content language. Use Markdown source for Markdown conversion, or HTML source for an authored HTML document with layout and diagrams. Keep the complete document in content and retain its source links. Never use text markers as delivery instructions. The application renders and delivers the document to the current conversation. For ordinary replies provide text without document. Use send_message only for an explicitly requested message or scheduled delivery under its approval rules.',
             phoneGuidance(committedPrompt.delivery),
           ]
@@ -1802,6 +1839,7 @@ export class CoreAgentLoop implements AgentLoop {
           if (responseText && (truncated || !responseReceived))
             await ctx.reportProgress(responseText);
           let report: ReplyReport | undefined;
+          let requiredTools: string[] = [];
           if (responseReceived && !truncated) {
             const response = responseOutputSchema.safeParse(responseValue);
             if (
@@ -1834,6 +1872,9 @@ export class CoreAgentLoop implements AgentLoop {
               detail = 'The final response contains invalid document output.';
               break;
             }
+            requiredTools = [...new Set(response.data.requiredTools ?? [])].filter((name) =>
+              deniedNames.includes(name),
+            );
             text = response.data.text.trim();
             if (response.data.document) {
               report = {
@@ -1989,9 +2030,66 @@ export class CoreAgentLoop implements AgentLoop {
                 : undefined;
             if (phase !== 'final') report = undefined;
             const completionEvents: SessionEvent[] = [];
+            if (
+              phase === 'final' &&
+              requiredTools.length &&
+              !actor?.startsWith('subagent:') &&
+              !committedPrompt.trigger
+            ) {
+              for (const tool of requiredTools) {
+                const parsed = configurableToolSchema.safeParse(tool);
+                if (parsed.success)
+                  completionEvents.push({
+                    ...meta(),
+                    type: 'capability/requested',
+                    promptId,
+                    tool: parsed.data,
+                  });
+              }
+              completionEvents.push({
+                ...meta(),
+                type: 'task/outcome',
+                promptId,
+                outcome: 'needs-clarification',
+                unresolved: requiredTools.map((tool) => `Permission required: ${tool}`),
+              });
+            }
             if (phase === 'final' && reason === 'completed' && executionVersion === 2) {
               const current = await store.load(sessionId);
-              let outcome = currentTaskOutcome(current, committedPrompt);
+              const latestDeliveries = new Map(
+                current.flatMap((event) =>
+                  event.type === 'message/delivery' &&
+                  event.delivery.promptId === promptId &&
+                  event.delivery.kind === 'agent'
+                    ? [[event.delivery.deliveryId, event.delivery] as const]
+                    : [],
+                ),
+              );
+              const unfinished = [...latestDeliveries.values()].filter(
+                (delivery) => delivery.state !== 'accepted',
+              );
+              const authoredOutcome = currentTaskOutcome(current, committedPrompt);
+              if (unfinished.length && !requiredTools.length)
+                completionEvents.push({
+                  ...meta(),
+                  type: 'task/outcome',
+                  promptId,
+                  outcome: 'partial',
+                  ...(!authoredOutcome || authoredOutcome.outcome === 'fulfilled'
+                    ? { deliveryOnly: true as const, deliveryIds: [...latestDeliveries.keys()] }
+                    : {}),
+                  ...(authoredOutcome?.planId ? { planId: authoredOutcome.planId } : {}),
+                  unresolved: [
+                    ...(authoredOutcome?.unresolved ?? []),
+                    ...unfinished.map(
+                      (delivery) =>
+                        `${delivery.channel} delivery ${delivery.state}: ${delivery.deliveryId}`,
+                    ),
+                  ].slice(0, 32),
+                });
+              let outcome = completionEvents.findLast((event) => event.type === 'task/outcome') as
+                Extract<SessionEvent, { type: 'task/outcome' }> | undefined;
+              outcome ??= currentTaskOutcome(current, committedPrompt);
               if (waitingApproval) {
                 const plan = current.findLast(
                   (e) => e.type === 'task/plan' && e.promptId === promptId,

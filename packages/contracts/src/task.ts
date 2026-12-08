@@ -234,6 +234,8 @@ export const taskEventSchemas = [
   }),
   z.object({
     type: z.literal('task/outcome'),
+    deliveryOnly: z.literal(true).optional(),
+    deliveryIds: z.array(z.uuid()).max(32).optional(),
     promptId: z.uuid(),
     planId: z.uuid().optional(),
     outcome: z.enum(['fulfilled', 'partial', 'needs-clarification']),

@@ -316,6 +316,20 @@
       "when": 1796550696154,
       "tag": "0044_overjoyed_falcon",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796741549648,
+      "tag": "0045_blue_shard",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796744091392,
+      "tag": "0046_foamy_silver_sable",
+      "breakpoints": true
     }
   ]
 }

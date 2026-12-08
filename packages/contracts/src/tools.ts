@@ -31,6 +31,7 @@ export interface ToolPreparation {
   privateMessageDestination?: string;
   privateMessageChannel?: PrivateChannel;
   privateMessageAcceptsArtifacts?: boolean;
+  privateMessageDocument?: { filename: string; sha256: string };
   /** Secret-free prepared route and its initial budget reservation, committed with tool/call. */
   webResearch?: {
     route?: WebResearchRoute;

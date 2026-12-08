@@ -31,7 +31,12 @@ export const TELEGRAM_LIVE_BROWSER = 'telegram.live-browser';
 export function telegramToolPolicy(
   preferences: Pick<TelegramPreferences, 'allowPublicResearch' | 'enabledTools'>,
 ): PermissionPolicy {
-  const tools: PermissionPolicy['tools'] = { '*': 'denied', prompt: 'allowed' };
+  const tools: PermissionPolicy['tools'] = {
+    '*': 'denied',
+    prompt: 'allowed',
+    'telegram.channel-origin': 'allowed',
+    send_message: 'ask',
+  };
   const ordinaryReads = new Set([
     'research',
     'recall',
@@ -45,8 +50,7 @@ export function telegramToolPolicy(
   ]);
   if (preferences.allowPublicResearch) tools.browser = 'allowed';
   for (const name of [...new Set(preferences.enabledTools ?? [])].sort()) {
-    // Proactive external messages are authorized only in personal Work.
-    if (name === 'send_message') continue;
+    // Sending is governed by account/conversation policy and exact effect approval.
     if (name === 'browser') {
       // Browser's typed preflight still governs consequential live actions.
       tools.browser = 'allowed';

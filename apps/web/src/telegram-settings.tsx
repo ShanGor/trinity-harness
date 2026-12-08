@@ -317,32 +317,43 @@ export function TelegramSettings({
                 />
               )}
               {configurableToolSchema.options.map((name) => {
-                const accountDenied = accountTools?.disabledTools.includes(name);
-                const workOnly = name === 'send_message';
+                const accountDenied = accountTools?.disabledTools.includes(name) === true;
                 const enabled = settings.preferences.enabledTools ?? [];
                 return (
                   <Preference
                     key={name}
                     label={toolLabels[name]}
-                    checked={!workOnly && !accountDenied && enabled.includes(name)}
-                    disabled={busy || !accountTools || accountDenied || workOnly}
+                    checked={!accountDenied && (name === 'send_message' || enabled.includes(name))}
+                    disabled={busy || !accountTools || (accountDenied && name !== 'send_message')}
                     description={
-                      workOnly
-                        ? 'Available in Work. Manage Telegram delivery below.'
+                      name === 'send_message'
+                        ? 'Inherits account Tool settings in Chat and Work. Each send needs approval and destination consent.'
                         : accountDenied
                           ? 'Disabled in account Tool settings.'
                           : name === 'browser'
                             ? 'Read and navigate in the configured browser, including signed-in pages.'
                             : ''
                     }
-                    onChange={(allow) =>
+                    onChange={(allow) => {
+                      if (name === 'send_message' && accountTools) {
+                        const next = {
+                          disabledTools: allow
+                            ? accountTools.disabledTools.filter((t) => t !== name)
+                            : [...accountTools.disabledTools, name],
+                        };
+                        void perform(async () => {
+                          await client.setToolPreferences(next);
+                          setAccountTools(next);
+                        });
+                        return;
+                      }
                       save({
                         ...settings.preferences,
                         enabledTools: allow
                           ? [...enabled, name]
                           : enabled.filter((entry) => entry !== name),
-                      })
-                    }
+                      });
+                    }}
                   />
                 );
               })}

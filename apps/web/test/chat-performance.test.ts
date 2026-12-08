@@ -122,6 +122,8 @@ vi.mock('@trinity-harness/client-acp', () => ({
     sendPrompt = fake.sendPrompt;
     reviseMessage = fake.reviseMessage;
     removeMessage = fake.removeMessage;
+    messageDeliveries = async () => [];
+    capabilityRequests = async () => [];
     stopAndWait = fake.stopAndWait;
     cancelTurn = fake.cancelTurn;
     respondApproval = fake.respondApproval;
@@ -488,7 +490,11 @@ describe('chat typing and streaming performance', () => {
     await click(container.querySelector('[aria-label="More response actions"]'));
     expect(fake.removeMessage).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
-    await click(document.querySelector('[role="menuitem"]'));
+    await click(
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === 'Delete',
+      ) ?? null,
+    );
     expect(fake.removeMessage).toHaveBeenCalledWith('s0', promptId, 'assistant');
     expect(container.textContent).not.toContain('Successful answer');
     expect(container.textContent).toContain('Original request');
@@ -499,7 +505,9 @@ describe('chat typing and streaming performance', () => {
       ).not.toBeNull(),
     );
     await click(
-      document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]'),
+      [
+        ...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]'),
+      ].find((item) => item.textContent === 'Delete') ?? null,
     );
     expect(fake.removeMessage).toHaveBeenCalledWith('s0', promptId, 'user');
     expect(container.textContent).not.toContain('Original request');

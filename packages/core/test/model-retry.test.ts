@@ -154,9 +154,24 @@ it('reports a safe actionable HTTP 400 error without leaking provider bodies', (
   });
   const redacted = safeProviderFailure(safeProviderFailure(error));
   expect(redacted.message).toBe(
-    'Provider rejected the request (HTTP 400). Check the model ID and provider settings.',
+    'Provider rejected the request (HTTP 400). Review request format, model ID and provider settings.',
   );
   expect(classifyModelFailure(redacted)).toBe('fatal');
   expect(JSON.stringify(redacted)).not.toContain('private');
   expect(redacted).toMatchObject({ statusCode: 400, isRetryable: false });
+});
+
+it('distinguishes a structured request-format rejection and preserves safe diagnostics across redaction', () => {
+  const error = Object.assign(new Error('private body'), {
+    statusCode: 400,
+    data: {
+      error: { type: 'invalid_request_error', param: 'tool_choice', message: 'private contents' },
+    },
+  });
+  const redacted = safeProviderFailure(safeProviderFailure(error));
+  expect(redacted.message).toBe(
+    'Provider rejected the tool or response format (HTTP 400). Review provider compatibility.',
+  );
+  expect(redacted).toMatchObject({ code: 'provider_request_format', statusCode: 400 });
+  expect(JSON.stringify(redacted)).not.toContain('private');
 });

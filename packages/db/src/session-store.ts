@@ -182,6 +182,16 @@ export class PgSessionStore implements SessionStore {
             await tx.execute(
               sql`delete from personal_work_updates where session_id=${sessionId} and status='needs_approval' and ${noDeferredNotice}`,
             );
+        } else if (event.type === 'message/delivery' && event.delivery.kind === 'agent') {
+          // Delivery is a separate projection. Retain the original notice identity,
+          // timestamp/read state and completion events while refreshing its label.
+          await tx.execute(sql`update personal_work_updates u
+            set status = ${completedWorkStatus(sql`u.session_id`, sql`${event.delivery.promptId}::text`)}
+            from session_events terminal where u.session_id=${sessionId}
+              and terminal.session_id=u.session_id and terminal.type='turn/end'
+              and terminal.payload->>'eventId'=u.notice_id::text
+              and terminal.payload->>'promptId'=${event.delivery.promptId}
+              and terminal.payload->>'reason'='completed'`);
         } else if (event.type === 'message/removed') {
           await tx.execute(sql`delete from personal_work_updates u using session_events notice
             where u.session_id=${sessionId} and notice.session_id=u.session_id and notice.payload->>'eventId'=u.notice_id::text

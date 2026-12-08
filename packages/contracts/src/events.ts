@@ -1,3 +1,5 @@
+import { capabilityContinuationSchema, deliveryViewSchema } from './messaging-continuity.js';
+import { configurableToolSchema } from './identity.js';
 import { llmSessionSettingsSchema, llmRouteReceiptSchema } from './llm-configuration.js';
 import { promptDeliverySchema } from './prompt-delivery.js';
 import { permissionPolicySchema } from './approval.js';
@@ -133,6 +135,8 @@ export const userMessageEventSchema = z.object({
   delivery: promptDeliverySchema.optional(),
   /** Authenticated Telegram admission. Presentation only. */
   telegramReply: z.literal(true).optional(),
+  telegramOrigin: z.literal(true).optional(),
+  capabilityContinuation: capabilityContinuationSchema.optional(),
 });
 
 export const assistantMessageEventSchema = z.object({
@@ -271,6 +275,8 @@ export const queuedPromptEventSchema = z.object({
   clarificationNoticeId: z.uuid().optional(),
   delivery: promptDeliverySchema.optional(),
   telegramReply: z.literal(true).optional(),
+  telegramOrigin: z.literal(true).optional(),
+  capabilityContinuation: capabilityContinuationSchema.optional(),
 });
 export const discardedPromptEventSchema = z.object({
   ...baseFields,
@@ -295,6 +301,27 @@ export const steeringAppliedEventSchema = z.object({
 });
 
 export const sessionEventSchema = z.discriminatedUnion('type', [
+  z.object({ ...baseFields, type: z.literal('message/delivery_retry'), deliveryId: z.uuid() }),
+  z.object({
+    ...baseFields,
+    type: z.literal('capability/requested'),
+    promptId: z.uuid(),
+    tool: configurableToolSchema,
+  }),
+  z.object({
+    ...baseFields,
+    type: z.literal('capability/decided'),
+    continuationPromptId: z.uuid().optional(),
+    settingsRevision: z.string().max(1000).optional(),
+    requestId: z.uuid(),
+    promptId: z.uuid(),
+    tool: configurableToolSchema,
+    decision: z.enum(['keep_disabled', 'enable']),
+    scope: z.enum(['task', 'account']).optional(),
+    policy: z.string().max(4000),
+    preferences: z.string().max(4000),
+  }),
+  z.object({ ...baseFields, type: z.literal('message/delivery'), delivery: deliveryViewSchema }),
   steeringAcceptedEventSchema,
   steeringAppliedEventSchema,
   z.object({

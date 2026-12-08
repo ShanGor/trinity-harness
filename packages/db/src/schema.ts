@@ -276,6 +276,7 @@ export const tenants = pgTable('tenants', {
 export const users = pgTable(
   'users',
   {
+    permissionRevision: bigint('permission_revision', { mode: 'number' }).notNull().default(0),
     id: uuid('id').defaultRandom().primaryKey(),
     tenantId: uuid('tenant_id').notNull(),
     email: text('email').notNull(),
@@ -302,6 +303,7 @@ export const users = pgTable(
 export const sessions = pgTable(
   'sessions',
   {
+    permissionRevision: bigint('permission_revision', { mode: 'number' }).notNull().default(0),
     id: uuid('id').defaultRandom().primaryKey(),
     tenantId: uuid('tenant_id').notNull(),
     userId: uuid('user_id').notNull(),
@@ -834,6 +836,8 @@ export const privateMessageOutbox = pgTable(
     sessionId: uuid('session_id').notNull(),
     promptId: uuid('prompt_id').notNull(),
     callId: text('call_id').notNull(),
+    manualSource: jsonb('manual_source'),
+    channel: text('channel'),
     policy: text('policy').notNull(),
     text: text('text'),
     artifacts: jsonb('artifacts'),
@@ -868,6 +872,7 @@ export const deferredToolApprovals = pgTable(
 export const telegramConnections = pgTable(
   'telegram_connections',
   {
+    permissionRevision: bigint('permission_revision', { mode: 'number' }).notNull().default(0),
     id: uuid('id').primaryKey(),
     tenantId: uuid('tenant_id').notNull(),
     userId: uuid('user_id')
@@ -894,16 +899,16 @@ export const telegramChatTurns = pgTable(
   'telegram_chat_turns',
   {
     connectionId: uuid('connection_id').notNull(),
-    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    updateId: bigint('update_id', { mode: 'number' }),
     messageId: bigint('message_id', { mode: 'number' }).notNull(),
     sessionId: uuid('session_id').notNull(),
-    promptId: uuid('prompt_id').notNull().unique(),
+    promptId: uuid('prompt_id').primaryKey(),
     admittedAt: timestamp('admitted_at', { withTimezone: true }).notNull(),
     state: text('state').notNull().default('pending'),
     nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.connectionId, table.updateId] }),
+    uniqueIndex('telegram_chat_turns_update').on(table.connectionId, table.updateId),
     index('telegram_chat_turns_delivery').on(table.connectionId, table.state, table.nextAt),
   ],
 );

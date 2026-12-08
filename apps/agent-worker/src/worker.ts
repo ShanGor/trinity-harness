@@ -35,6 +35,7 @@ export interface TurnHandlerDeps {
     sessionId: string,
     workspaceRoot: string,
     admittedPolicy?: TurnTask['policy'],
+    promptSeq?: number,
   ) => AgentLoop | Promise<AgentLoop>;
   /** Fallback workspace root when the session has no meta row. */
   defaultWorkspaceRoot: string;
@@ -165,6 +166,7 @@ export function createTurnHandler(
         ordered.sessionId,
         await sessionWorkspaceRoot(meta, deps.defaultWorkspaceRoot, deps.metas),
         ordered.policy,
+        ordered.promptSeq,
       );
       await loop.run(ordered.sessionId, ordered.prompt, sink, {
         contextGuard,

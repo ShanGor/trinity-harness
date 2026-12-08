@@ -82,3 +82,7 @@ flowchart LR
 第一阶段的交付标准是浏览器关闭时仍能把一条获授权的 Work 结果发到已绑定私聊，重复分发不会再发，撤权能拦截尚未发送的消息，未知发送结果可追踪。交付观测先记录排队时延、渠道接受率、未知结果及主动消息量，同时保留 Web/ACP 原有的交互验收。 [控制 worker](../apps/control-worker/src/main.ts) · [架构评审](architecture-review-2026-12-05.md)
 
 本报告基于文章、渠道公开资料与仓库实现。渠道账号资格、个人微信离线主动下发以及真实设备送达均需实测。以下落地边界和验收以进度及发布清单为准。
+
+## 2026-12-08 implementation extension
+
+The coordinated messaging implementation now covers owned personal Chat/Work agent sends, immutable response-document references, manual Send to IM, durable permission choices/continuations and retry reply lineage. It reuses the outbox/control-worker and ACP rather than introducing a new channel framework. Migration 0045 preserves explicit restrictions and changes only audited generated Telegram defaults. Release and real-channel acceptance remain separate; see [design §21.14](design.md#2114-messaging-and-permission-continuity-2026-12-08) and [the implementation plan](improve-plan-2026-12-08.md).

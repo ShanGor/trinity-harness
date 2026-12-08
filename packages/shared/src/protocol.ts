@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   modelUsageSchema,
+  deliveryViewSchema,
   replyDocumentSchema,
   answerCitationListSchema,
   recallReceiptSchema,
@@ -95,6 +96,12 @@ export const promptAcceptedSchema = z.object({
 });
 
 export const serverEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('message/delivery'),
+    sessionId: z.string(),
+    delivery: deliveryViewSchema,
+  }),
+  z.object({ type: z.literal('session/capability'), sessionId: z.string(), promptId: z.uuid() }),
   z.object({
     type: z.literal('session/steering'),
     sessionId: z.string(),

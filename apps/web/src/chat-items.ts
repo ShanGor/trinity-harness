@@ -36,6 +36,7 @@ export type AttachmentView = {
 };
 
 export type ChatItem = {
+  messagingRevision?: number;
   supplements?: { inputId: string; text: string; state: 'waiting' | 'applied' | 'ended' }[];
   messageId?: string;
   at?: string;
@@ -437,6 +438,16 @@ export function mergeRecallSelection(
 
 /** Same ACP projection for bounded pages and the independent detail pane. */
 export function applyTimelineEvent(items: ChatItem[], event: ServerEvent): ChatItem[] {
+  if (event.type === 'session/capability' || event.type === 'message/delivery') {
+    const promptId = event.type === 'message/delivery' ? event.delivery.promptId : event.promptId;
+    const index = items.findIndex((item) => item.role === 'user' && item.messageId === promptId);
+    if (index < 0) return items;
+    return items.map((item, i) =>
+      i === index || (i === index + 1 && item.role === 'assistant')
+        ? { ...item, messagingRevision: (item.messagingRevision ?? 0) + 1 }
+        : item,
+    );
+  }
   if (event.type === 'session/steering')
     return items.map((item) => {
       if (item.role !== 'user' || item.messageId !== event.promptId) return item;

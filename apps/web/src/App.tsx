@@ -374,7 +374,11 @@ export default function App() {
         }
         return;
       }
-      if (event.type === 'session/steering') {
+      if (
+        event.type === 'session/steering' ||
+        event.type === 'session/capability' ||
+        event.type === 'message/delivery'
+      ) {
         setItems((items) => applyTimelineEvent(items, event));
         return;
       }

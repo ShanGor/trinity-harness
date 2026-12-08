@@ -634,3 +634,9 @@ binding. The bot credential and context token stay in the control worker.
 [Tencent pairing instructions](https://github.com/Tencent/openclaw-weixin/blob/main/README.zh_CN.md)
 · [Tencent account storage](https://github.com/Tencent/openclaw-weixin/blob/main/src/auth/accounts.ts)
 · [Tencent iLink protocol](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
+
+### Messaging continuity upgrade (2026-12-08)
+
+Migrations 0045–0046 enable the coordinated Send to IM, permission-continuation and reply-lineage paths described in design §21.14. Deploy compatible server, agent-worker, control-worker and Web together with the migration, draining incompatible readers/writers. The existing durable prompt dispatcher is required for Enable and continue. Control-worker must share the configured workspace/blob storage to deliver verified upload originals; channel credentials stay with it. Destination capability advertisements govern availability, without another feature-enable flag.
+
+The migration changes only Telegram defaults with matching system audit provenance and no explicit policy edit. Ambiguous legacy policies stay restricted. It adds manual-source/channel provenance to the outbox and permits replacement reply receipts without a new inbound update ID. Preserve those receipts on rollback; previous event readers and the old reply primary key are incompatible after new writes. Retain data and use compatible readers or a forward fix. Follow the messaging continuity section of the production checklist for live provider/device acceptance; successful builds and process readiness alone do not establish delivery.

@@ -1,3 +1,4 @@
+import { PgCapabilityChanges } from '@trinity-harness/db';
 import {
   intersectPermissionPolicies,
   parsePermissionPolicy,
@@ -551,8 +552,22 @@ async function main(): Promise<void> {
     schedules: env.SCHEDULING_ENABLED ? new PgScheduleStore(db) : undefined,
     sessionRuns: new PgSessionRuns(runPool),
     defaultWorkspaceRoot: env.WORKSPACE_ROOT,
-    createLoop: async (sessionId, workspaceRoot, admittedPolicy) => {
-      const telegram = await telegramChat.toolSettingsForSession(sessionId);
+    createLoop: async (sessionId, workspaceRoot, admittedPolicy, promptSeq) => {
+      const admitted = promptSeq
+        ? (await store.loadRange(sessionId, { afterSeq: promptSeq - 1, toSeq: promptSeq }))[0]
+            ?.event
+        : undefined;
+      const promptId =
+        admitted?.type === 'message/user'
+          ? admitted.eventId
+          : admitted?.type === 'prompt/queued'
+            ? admitted.promptId
+            : undefined;
+      const capabilities = new PgCapabilityChanges(db);
+      const telegram =
+        admittedPolicy?.tools['telegram.channel-origin'] === 'allowed'
+          ? await telegramChat.toolSettingsForSession(sessionId)
+          : null;
       const liveBrowser = Boolean(
         telegram?.enabledTools?.includes('browser') &&
         admittedPolicy?.tools[TELEGRAM_LIVE_BROWSER] === 'allowed',
@@ -564,9 +579,21 @@ async function main(): Promise<void> {
         resolveToolPreferences: async () => {
           const owner = await metas.get(sessionId);
           if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
-          const sessionPolicy = telegram
+          const basePolicy = telegram
             ? await currentTelegramPolicy(sessionId, owner.policy, liveBrowser)
             : owner.policy;
+          const taskPolicy = promptId
+            ? await capabilities.taskPolicy(
+                sessionId,
+                promptId,
+                parsePermissionPolicy(basePolicy ?? 'workspace-write'),
+              )
+            : undefined;
+          if (taskPolicy === null)
+            throw new Error(
+              'Permission continuation expired or current permissions changed. Review permissions again.',
+            );
+          const sessionPolicy = taskPolicy ? JSON.stringify(taskPolicy) : basePolicy;
           return {
             ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
               disabledTools: [],

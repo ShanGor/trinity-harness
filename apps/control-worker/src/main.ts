@@ -1,3 +1,7 @@
+import path from 'node:path';
+import { AttachmentService, LocalBlobStore } from '@trinity-harness/core';
+import { PgAttachmentCatalog } from '@trinity-harness/db';
+import { telegramReportArtifact } from './telegram-format.js';
 import { createTelegramFetch } from '@trinity-harness/core';
 import { reconcileTelegramIntegrations } from './telegram-integrations.js';
 import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
@@ -197,6 +201,14 @@ async function main(): Promise<void> {
     db,
     env.WORKSPACE_ROOT && (env.EXECUTION_DRIVER === 'local' || guest)
       ? privateMessageArtifacts(metaStore, env.WORKSPACE_ROOT, guest)
+      : undefined,
+    telegramReportArtifact,
+    env.WORKSPACE_ROOT
+      ? new AttachmentService(
+          new LocalBlobStore(path.join(env.WORKSPACE_ROOT, '.trinity', 'blobs')),
+          new PgAttachmentCatalog(db, pool),
+          new PgSessionStore(db),
+        )
       : undefined,
   );
   const outbound = destinations.flatMap(({ target, agentMessages }) =>

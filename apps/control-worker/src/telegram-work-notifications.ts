@@ -227,8 +227,23 @@ export function telegramWorkChannel(
         form.set('media', JSON.stringify(media));
         return send('sendMediaGroup', form, signal, artifacts.length);
       };
-      const sendAgentMessage: PrivateMessageSender = (text, signal, artifacts) =>
-        sendMessage(text, signal, artifacts);
+      const sendAgentMessage: PrivateMessageSender = (text, signal, artifacts) => {
+        if (artifacts?.length) {
+          if (text.length <= 1000) return sendMessage(text, signal, artifacts);
+          if (artifacts.length >= 4) return Promise.resolve({ status: 'failed' });
+          return sendMessage(text.slice(0, 900).replace(/[\uD800-\uDBFF]$/, ''), signal, [
+            ...artifacts,
+            {
+              filename: 'summary.md',
+              document: new Blob([text], { type: 'text/markdown;charset=utf-8' }),
+            },
+          ]);
+        }
+        const reply = prepareTelegramChatReply(text);
+        return reply.kind === 'message'
+          ? sendMessage(text, signal, [], undefined, reply.html)
+          : sendMessage(reply.caption, signal, [reply]);
+      };
       const sendText = (
         text: string,
         signal: AbortSignal,
