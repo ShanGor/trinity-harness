@@ -339,7 +339,10 @@ it.each([true, false])(
         return [
           {
             kind: 'response',
-            value: { text: summary, document: { format: 'html', markdown: body } },
+            value: {
+              text: summary,
+              document: { format: 'html', sourceFormat: 'markdown', content: body },
+            },
           },
           { kind: 'finish', reason: 'stop' },
         ];
@@ -376,7 +379,7 @@ it.each([true, false])(
       (await store.load(owner.id)).find((event) => event.type === 'message/assistant'),
     ).toMatchObject({
       content: [{ kind: 'text', text: report }],
-      report: { bodyOffset: summary.length + 2, format: 'html' },
+      report: { bodyOffset: summary.length + 2, format: 'html', sourceFormat: 'markdown' as const },
     });
     expect(await loop.run(owner.id, 'Hello again.', sink)).toMatchObject({ reason: 'completed' });
     llm.assertExhausted();

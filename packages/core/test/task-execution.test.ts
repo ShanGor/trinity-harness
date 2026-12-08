@@ -6,7 +6,7 @@ import type {
   StreamChunk,
   TaskBudgetScope,
 } from '@trinity-harness/contracts';
-import { taskBudgetSchema } from '@trinity-harness/contracts';
+import { reportDelivery, taskBudgetSchema } from '@trinity-harness/contracts';
 import {
   ContextManager,
   CoreAgentLoop,
@@ -1097,3 +1097,112 @@ it.each(['skill', 'recall'])(
     ).toBe(false);
   },
 );
+
+describe('terminal presentation boundaries', () => {
+  it.each([
+    {
+      format: 'html',
+      sourceFormat: 'html',
+      content:
+        '  <!doctype html><html><style>body{color:navy}</style><svg><text>架构</text></svg></html>\n',
+    },
+    { format: 'html', sourceFormat: 'markdown', content: '# 报告\n\n完整内容。\n' },
+    { format: 'markdown', sourceFormat: 'markdown', content: '# 报告\n\n完整内容。\n' },
+  ] as const)(
+    'preserves $sourceFormat document metadata for provisional $format output',
+    async (document) => {
+      const { loop, store } = harness(
+        new FakeLLM(
+          () =>
+            toolCallThenFinish('plan', 'task', {
+              operation: 'plan',
+              checks: [
+                { id: 'written', requirement: 'Requested file exists', kind: 'observation' },
+              ],
+            }),
+          () => toolCallThenFinish('w', 'write_file', { path: 'a', content: 'x' }),
+          () => [
+            { kind: 'response', value: { text: '报告已生成。', document } },
+            { kind: 'finish', reason: 'stop' },
+          ],
+        ),
+        { verification: true, maxSteps: 3 },
+      );
+      expect((await loop.run('s', 'Implement and report', sink)).reason).toBe('error');
+      const events = await store.load('s');
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn/end',
+        reason: 'error',
+        detail: expect.stringContaining('Task incomplete'),
+      });
+      const final = events.findLast(
+        (event) => event.type === 'message/assistant' && event.phase === 'final',
+      );
+      if (final?.type !== 'message/assistant' || !final.report)
+        throw new Error('Missing document metadata');
+      const text = final.content
+        .flatMap((block) => (block.kind === 'text' ? [block.text] : []))
+        .join('');
+      const delivered = reportDelivery(text, final.report);
+      expect(delivered.text).toContain('this result is provisional');
+      expect(delivered.text).toContain('报告已生成。');
+      expect(delivered.text).not.toContain(document.content);
+      expect(delivered.document).toEqual({
+        filename: document.format === 'html' ? 'full-report.html' : 'full-report.md',
+        sourceFormat: document.sourceFormat,
+        content: document.content,
+      });
+    },
+  );
+
+  it.each([true, false])(
+    'archives preamble before terminal output (streamed: %s)',
+    async (streamed) => {
+      const emitted: { type: string; content?: string; phase?: string; text?: string }[] = [];
+      const { loop, store } = harness(
+        new FakeLLM(() => [
+          { kind: 'text-delta', text: 'Here is the answer. ' },
+          ...(streamed
+            ? [
+                { kind: 'response-text-delta' as const, text: 'The result is 42.' },
+                { kind: 'text-delta' as const, text: 'Trailing commentary.' },
+              ]
+            : []),
+          { kind: 'response', value: { text: 'The result is 42.' } },
+          { kind: 'finish', reason: 'stop' },
+        ]),
+      );
+      expect((await loop.run('s', 'Answer', { emit: (event) => emitted.push(event) })).reason).toBe(
+        'completed',
+      );
+      const boundary = emitted.findIndex(
+        (event) => event.type === 'message/assistant' && event.phase === 'progress',
+      );
+      expect(boundary).toBeGreaterThan(-1);
+      expect(emitted[boundary]).toMatchObject({ content: 'Here is the answer. ' });
+      expect(
+        emitted
+          .slice(boundary + 1)
+          .filter((event) => event.type === 'text-delta')
+          .map((event) => event.text)
+          .join(''),
+      ).toBe(streamed ? 'The result is 42.' : '');
+      expect(
+        emitted.find((event) => event.type === 'message/assistant' && event.phase === 'final')
+          ?.content,
+      ).toBe('The result is 42.');
+      const assistant = (await store.load('s')).filter(
+        (event) => event.type === 'message/assistant',
+      );
+      expect(assistant).toHaveLength(2);
+      expect(assistant[0]).toMatchObject({
+        phase: 'progress',
+        content: [{ kind: 'text', text: 'Here is the answer. ' }],
+      });
+      expect(assistant[1]).toMatchObject({
+        phase: 'final',
+        content: [{ kind: 'text', text: 'The result is 42.' }],
+      });
+    },
+  );
+});

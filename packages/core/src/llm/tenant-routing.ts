@@ -303,7 +303,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
             )))
       )
         continue;
-      if (request.tools.length && !caps.tools) continue;
+      if ((request.tools.length || request.response) && !caps.tools) continue;
       if (request.messages.some((m) => m.blocks?.some((b) => b.kind === 'image')) && !caps.images)
         continue;
       if (request.messages.some((m) => m.blocks?.some((b) => b.kind === 'file')) && !caps.files)

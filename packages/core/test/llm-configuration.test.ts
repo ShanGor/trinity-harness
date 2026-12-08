@@ -346,6 +346,26 @@ describe('tenant routing and recovery', () => {
     });
     await expect(f.routing.admit(f.identity, first)).rejects.toMatchObject({ code: 'UNAVAILABLE' });
   });
+  it('requires terminal-response capability even without executable tools', async () => {
+    const f = fixture();
+    f.deployments[0]!.capabilities.tools = false;
+    const request = {
+      ...f.request,
+      tools: [],
+      response: {
+        name: 'final_response',
+        description: 'Final answer',
+        parameters: { type: 'object' },
+      },
+    };
+    const route = await f.routing.resolve(f.identity, { profileId: f.profile.id }, request, []);
+    expect(route.receipt.deploymentId).toBe(f.deployments[1]!.id);
+    f.deployments[1]!.capabilities.tools = false;
+    await expect(
+      f.routing.resolve(f.identity, { profileId: f.profile.id }, request, []),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+
   it('lets a Member resolve and dispatch bounded reasoning effort without Expert overrides', async () => {
     const f = fixture();
     f.deployments[0]!.capabilities.reasoning = true;

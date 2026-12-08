@@ -101,7 +101,7 @@ it.skipIf(!url)(
         at,
         phase: 'final',
         surfaceOp: 'append',
-        report: { bodyOffset: 10, format: 'markdown' },
+        report: { bodyOffset: 10, format: 'markdown', sourceFormat: 'markdown' as const },
         content: [
           { kind: 'reasoning', text: 'private' },
           { kind: 'text', text: answer },
@@ -113,7 +113,7 @@ it.skipIf(!url)(
       promptId: row.promptId,
       messageId: 11,
       text: 'Summary.',
-      document: { filename: 'full-report.md', markdown: report },
+      document: { filename: 'full-report.md', sourceFormat: 'markdown', content: report },
     });
     expect(await store.claim(connection, new Date(+now + 61_000))).toBeNull();
     const [stored] = await db

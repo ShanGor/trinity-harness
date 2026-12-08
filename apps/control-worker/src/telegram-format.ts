@@ -1,3 +1,4 @@
+import { renderReplyDocument } from '@trinity-harness/shared';
 import type { PrivateMessageArtifact, ReplyDocument } from '@trinity-harness/contracts';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
@@ -125,41 +126,17 @@ type TelegramChatReply =
 
 const richTextLimit = 32_768;
 const summaryLimit = 900;
-const reportMarker = /^<!-- trinity-telegram-report:(markdown|html) -->$/;
 
 function documentReply(
   text: string,
   caption: string,
   format: 'markdown' | 'html' = 'markdown',
 ): Extract<TelegramChatReply, { kind: 'document' }> {
-  if (format === 'html') {
-    // Build passive HTML from Markdown. Never upload arbitrary model-authored HTML.
-    const body = renderMarkdown(text, parseMarkdown(text)) ?? `<pre>${escapeHtml(text)}</pre>`;
-    return {
-      kind: 'document',
-      filename: 'full-report.html',
-      document: new Blob(
-        [
-          '<!doctype html><html><head><meta charset="utf-8">' +
-            '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-            '<title>Trinity report</title><style>' +
-            'body{max-width:72rem;margin:2rem auto;padding:0 1rem;font:1rem/1.65 system-ui}' +
-            'table{display:block;overflow:auto;border-collapse:collapse}' +
-            'th,td{border:1px solid #bbb;padding:.4rem .6rem;text-align:start}' +
-            'pre{padding:1rem;background:#f2f4f5;overflow:auto}' +
-            '</style></head>' +
-            `<body>${body}</body></html>`,
-        ],
-        { type: 'text/html;charset=utf-8' },
-      ),
-      caption,
-    };
-  }
+  const filename = format === 'html' ? 'full-report.html' : 'full-report.md';
   return {
     kind: 'document',
-    filename: 'full-report.md',
-    document: new Blob([text], { type: 'text/markdown;charset=utf-8' }),
     caption,
+    ...telegramReportArtifact({ filename, sourceFormat: 'markdown', content: text }),
   };
 }
 
@@ -175,31 +152,19 @@ function captionBeforeLimit(text: string): string {
 }
 
 export function telegramReportArtifact(report: ReplyDocument): PrivateMessageArtifact {
-  const reply = documentReply(
-    report.markdown,
-    '',
-    report.filename === 'full-report.html' ? 'html' : 'markdown',
-  );
-  return { filename: reply.filename, document: reply.document };
+  return {
+    filename: report.filename,
+    document: new Blob([renderReplyDocument(report)], {
+      type: report.filename.endsWith('.html')
+        ? 'text/html;charset=utf-8'
+        : 'text/markdown;charset=utf-8',
+    }),
+  };
 }
 
 export function prepareTelegramChatReply(text: string): TelegramChatReply {
   try {
     const ast = parseMarkdown(text);
-    for (const node of ast.children) {
-      if (node.type !== 'html') continue;
-      const format = reportMarker.exec(node.value)?.[1];
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (!format || start === undefined || end === undefined) continue;
-      const summary = text.slice(0, start).trim();
-      const report = text.slice(end).trim();
-      if (!summary || !report) continue;
-      const caption = captionBeforeLimit(summary);
-      // Keep any summary overflow in the document.
-      const body = caption === summary ? report : `${summary}\n\n${report}`;
-      return documentReply(body, caption, format === 'html' ? 'html' : 'markdown');
-    }
 
     if (text.length <= richTextLimit) {
       const html = renderMarkdown(text, ast);

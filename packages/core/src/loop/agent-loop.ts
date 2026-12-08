@@ -464,7 +464,7 @@ export class CoreAgentLoop implements AgentLoop {
         sink.emit({ type: 'model/usage', usage });
       };
       ctx.recordUsage = (usage) => persistUsage({ ...usage, promptId, purpose: 'subagent' });
-      ctx.reportProgress = async (content) => {
+      const reportProgress = async (content: string): Promise<void> => {
         if (signal?.aborted || (await checkCancellation())) return;
         await store.append(
           sessionId,
@@ -481,6 +481,7 @@ export class CoreAgentLoop implements AgentLoop {
         );
         sink.emit({ type: 'message/assistant', phase: 'progress', content });
       };
+      ctx.reportProgress = reportProgress;
       const recordUsage = async (
         model: string,
         purpose: ModelUsage['purpose'],
@@ -623,7 +624,6 @@ export class CoreAgentLoop implements AgentLoop {
           request = {
             ...request,
             model: route.receipt.pricingKey,
-            response: route.deployment.capabilities.tools ? request.response : undefined,
             maxOutputTokens: route.receipt.maxOutputTokens,
             estimatedInputTokens: undefined,
           };
@@ -788,12 +788,18 @@ export class CoreAgentLoop implements AgentLoop {
                 ((chunk.kind === 'text-delta' && chunk.text.length > 0) ||
                   (chunk.kind === 'reasoning-delta' && chunk.text.length > 0) ||
                   chunk.kind === 'tool-call' ||
-                  chunk.kind === 'response')
+                  chunk.kind === 'response' ||
+                  chunk.kind === 'response-draft' ||
+                  chunk.kind === 'response-text-delta')
               ) {
                 firstOutput = true;
                 recordLatency('first_output');
               }
-              if (!firstText && chunk.kind === 'text-delta' && chunk.text.length > 0) {
+              if (
+                !firstText &&
+                (chunk.kind === 'text-delta' || chunk.kind === 'response-text-delta') &&
+                chunk.text.length > 0
+              ) {
                 firstText = true;
                 recordLatency('first_text');
               }
@@ -801,7 +807,9 @@ export class CoreAgentLoop implements AgentLoop {
                 chunk.kind === 'text-delta' ||
                 chunk.kind === 'reasoning-delta' ||
                 chunk.kind === 'tool-call' ||
-                chunk.kind === 'response'
+                chunk.kind === 'response' ||
+                chunk.kind === 'response-draft' ||
+                chunk.kind === 'response-text-delta'
               ) {
                 routeOutput = true;
                 if (lastRoute) lastRoute.output = true;
@@ -1506,7 +1514,7 @@ export class CoreAgentLoop implements AgentLoop {
               ? 'During this authorized nightly consolidation, use recall type=facts to inspect accepted archival facts and the current store revision. You may call memory_merge to combine same-kind duplicate facts with equivalent wording, preserving all sources and leaving Persona untouched. Only whitespace and Unicode normalization are allowed; paraphrases, contradictions and new claims require memory_propose and owner review. Respect automatic memory opt-out. The exact merge call is its minimal reference-edit plan; it grants no external-effect permission. Report successful merge IDs and unavailable inputs. Do not retry an uncertain or already successful merge to repair receipts.'
               : undefined,
             conclusion,
-            'Honor the requested output format. When final_response is available, use it for a report or document with a concise summary in text and the complete Markdown source in document. Choose html when an HTML document is requested. Keep the report body in the document field and retain its source links. The application renders and delivers the document to the current conversation. For ordinary replies use normal text. Use send_message only for an explicitly requested message or scheduled delivery under its approval rules.',
+            'Honor the requested output format. Complete your answer with final_response when available. Put a requested report or document in document, with a concise summary in text. Set format to the requested file format and sourceFormat to the content language. Use Markdown source for Markdown conversion, or HTML source for an authored HTML document with layout and diagrams. Keep the complete document in content and retain its source links. Never use text markers as delivery instructions. The application renders and delivers the document to the current conversation. For ordinary replies provide text without document. Use send_message only for an explicitly requested message or scheduled delivery under its approval rules.',
             phoneGuidance(committedPrompt.delivery),
           ]
             .filter((value) => value !== undefined)
@@ -1630,6 +1638,35 @@ export class CoreAgentLoop implements AgentLoop {
           let failure: unknown;
           let responseValue: unknown;
           let responseReceived = false;
+          let responseDraft: string | undefined;
+          let responseText = '';
+          const preserveResponseDraft = async (advice: string): Promise<void> => {
+            if (responseDraft === undefined) return;
+            await store.append(
+              sessionId,
+              [
+                {
+                  ...meta(),
+                  type: 'response/candidate',
+                  promptId,
+                  text: responseDraft,
+                  failedConditions: [advice],
+                },
+              ],
+              appendOpts,
+            );
+          };
+          let terminalStarted = false;
+          const beginTerminal = async (): Promise<void> => {
+            if (terminalStarted) return;
+            // Separate model commentary from the canonical terminal text using
+            // the existing committed progress boundary consumed by Web/voice.
+            if (text) {
+              await reportProgress(text);
+              text = '';
+            }
+            terminalStarted = true;
+          };
           try {
             if (taskBudget)
               await store.append(
@@ -1641,13 +1678,24 @@ export class CoreAgentLoop implements AgentLoop {
             for await (const chunk of chunks) {
               throwIfAborted();
               if (chunk.kind === 'text-delta') {
-                text += chunk.text;
-                sink.emit({ type: 'text-delta', text: chunk.text });
+                // After terminal output starts, only its text field owns the
+                // visible reply; trailing provider commentary cannot amend it.
+                if (!terminalStarted) {
+                  text += chunk.text;
+                  sink.emit({ type: 'text-delta', text: chunk.text });
+                }
               } else if (chunk.kind === 'reasoning-delta') {
                 if (chunk.signature !== undefined) reasoningSignature = chunk.signature;
                 reasoningText += chunk.text;
                 if (chunk.text) sink.emit({ type: 'reasoning-delta', text: chunk.text });
+              } else if (chunk.kind === 'response-text-delta') {
+                await beginTerminal();
+                responseText += chunk.text;
+                sink.emit({ type: 'text-delta', text: chunk.text });
+              } else if (chunk.kind === 'response-draft') {
+                responseDraft = chunk.text;
               } else if (chunk.kind === 'response') {
+                await beginTerminal();
                 responseValue = chunk.value;
                 responseReceived = true;
               } else if (chunk.kind === 'tool-call') toolCalls.push(chunk.call);
@@ -1667,10 +1715,16 @@ export class CoreAgentLoop implements AgentLoop {
           finalizationStartedAt = toolCalls.length === 0 ? performance.now() : undefined;
           if (failure !== undefined) {
             if (signal?.aborted || isAbortError(failure)) throw failure;
+            const terminalInterrupted = responseDraft !== undefined || responseText.length > 0;
+            await preserveResponseDraft(
+              'Terminal output was interrupted. Return one complete replacement final_response, including the entire document from the beginning. Never submit only a continuation or tail, or repeat executed effects.',
+            );
+            if (responseText) await reportProgress(responseText);
             // Never execute calls from an incomplete response, or replay side effects on retry.
             const classification = classifyModelFailure(failure);
             if (
               classification === 'overflow' &&
+              !terminalInterrupted &&
               !text &&
               !reasoningText &&
               (await recover(
@@ -1684,6 +1738,7 @@ export class CoreAgentLoop implements AgentLoop {
             if (
               (classification === 'retry' ||
                 (!!lastRoute && independentFallbackFailure(failure))) &&
+              !terminalInterrupted &&
               !text &&
               !reasoningText &&
               !reasoningSignature &&
@@ -1699,15 +1754,18 @@ export class CoreAgentLoop implements AgentLoop {
               continue;
             if (
               classification === 'retry' &&
-              (text || reasoningText) &&
+              (text || terminalInterrupted || reasoningText) &&
               !toolCalls.length &&
               (await recover(
                 'interrupted',
-                'The previous model response was interrupted. Continue from the recorded partial response without repeating it. Inspect state before retrying effects.',
+                terminalInterrupted
+                  ? 'The terminal response was interrupted. Return one complete replacement final_response, with the entire requested document. Never return only a continuation or repeat executed effects.'
+                  : 'The previous model response was interrupted. Continue from the recorded partial response without repeating it. Inspect state before retrying effects.',
                 2,
                 failure,
               ))
             ) {
+              if (terminalInterrupted) continue;
               await store.append(
                 sessionId,
                 [
@@ -1734,6 +1792,15 @@ export class CoreAgentLoop implements AgentLoop {
           if (pendingSteering(await store.load(sessionId), promptId).length) continue;
 
           const truncated = finish === 'length';
+          if (truncated && responseDraft !== undefined) {
+            await preserveResponseDraft(
+              'Terminal output was truncated. Replace it with one complete final_response, including the entire document from the beginning. Never submit only a continuation or tail. Use a smaller complete document if needed.',
+            );
+          }
+          // Archive provisional terminal text before a retry so live projections
+          // start a fresh step; it must never become a completed answer prefix.
+          if (responseText && (truncated || !responseReceived))
+            await ctx.reportProgress(responseText);
           let report: ReplyReport | undefined;
           if (responseReceived && !truncated) {
             const response = responseOutputSchema.safeParse(responseValue);
@@ -1741,10 +1808,14 @@ export class CoreAgentLoop implements AgentLoop {
               !response.success ||
               toolCalls.length ||
               !response.data.text.trim() ||
-              (response.data.document && !response.data.document.markdown.trim())
+              (response.data.document &&
+                (!response.data.document.content.trim() ||
+                  (response.data.document.sourceFormat === 'html' &&
+                    response.data.document.format !== 'html')))
             ) {
+              if (responseText) await ctx.reportProgress(responseText);
               const advice =
-                'Submit final_response alone with nonempty text and, when requested, a document containing format and nonempty Markdown. Use recorded evidence and honor the current request.';
+                'Submit final_response alone with nonempty text and, when requested, a document containing format, sourceFormat and nonempty content. HTML source requires HTML output. Use recorded evidence and honor the current request.';
               await store.append(
                 sessionId,
                 [
@@ -1765,8 +1836,12 @@ export class CoreAgentLoop implements AgentLoop {
             }
             text = response.data.text.trim();
             if (response.data.document) {
-              report = { bodyOffset: text.length + 2, format: response.data.document.format };
-              text += `\n\n${response.data.document.markdown.trim()}`;
+              report = {
+                bodyOffset: text.length + 2,
+                format: response.data.document.format,
+                sourceFormat: response.data.document.sourceFormat,
+              };
+              text += `\n\n${response.data.document.content}`;
             }
           }
           const needsVerification =
@@ -1849,11 +1924,13 @@ export class CoreAgentLoop implements AgentLoop {
             if (!repairCompletion) {
               reason = 'error';
               detail = `Task incomplete: ${assessment.pending.join('; ').slice(0, 1400)}`;
-              text =
+              const qualification =
                 executionVersion === 2
-                  ? `Required verification remains incomplete; this result is provisional.\n\n${text}`
-                  : `Task verification is incomplete. ${assessment.pending.join('; ')}\n\n${text}`;
-              report = undefined;
+                  ? 'Required verification remains incomplete; this result is provisional.\n\n'
+                  : `Task verification is incomplete. ${assessment.pending.join('; ')}\n\n`;
+              text = qualification + text;
+              if (report)
+                report = { ...report, bodyOffset: report.bodyOffset + qualification.length };
             }
           } else if (needsVerification)
             await store.append(
@@ -2007,7 +2084,9 @@ export class CoreAgentLoop implements AgentLoop {
               concluding ||
               !(await recover(
                 'length',
-                'The previous response hit its output limit. Continue without repeating content. Reissue any unexecuted tool calls with complete, smaller arguments.',
+                responseDraft !== undefined
+                  ? 'The previous response hit its output limit. Return a complete replacement final_response, with the entire document from the beginning. Never return only a continuation or tail. Use a smaller complete document if necessary; do not repeat executed effects.'
+                  : 'The previous response hit its output limit. Continue without repeating content. Reissue any unexecuted tool calls with complete, smaller arguments.',
                 2,
               ))
             ) {

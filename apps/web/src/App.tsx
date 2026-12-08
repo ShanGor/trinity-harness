@@ -1,3 +1,4 @@
+import { renderReplyDocument } from '@trinity-harness/shared';
 import { PersonalCalendar } from './personal-calendar';
 import { sidebarConversations } from './history-sidebar';
 import { workspaceLinkPath, openWorkspaceDocument } from './workspace-links';
@@ -61,7 +62,6 @@ import {
   DesktopOutlined,
 } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
-import { renderWorkspaceMarkdown } from './workspace-document';
 import type { ReplyDocument } from '@trinity-harness/shared';
 import remarkGfm from 'remark-gfm';
 
@@ -2630,13 +2630,7 @@ function ReplyDocumentDownload({ report }: { report: ReplyDocument }): ReactElem
       type="link"
       onClick={() => {
         const html = report.filename.endsWith('.html');
-        const content = html
-          ? '<!doctype html><html><head><meta charset="utf-8">' +
-            '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;">' +
-            '<title>Trinity report</title></head><body>' +
-            renderWorkspaceMarkdown(report.markdown, false) +
-            '</body></html>'
-          : report.markdown;
+        const content = renderReplyDocument(report);
         const url = URL.createObjectURL(
           new Blob([content], {
             type: html ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8',

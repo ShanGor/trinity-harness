@@ -1,3 +1,4 @@
+import { ResponseTextStream } from './response-stream.js';
 import './provider-log-policy.js';
 import type {
   LlmResolvedRoute,
@@ -12,7 +13,7 @@ import { z } from 'zod';
 import { sumTokenUsage } from '@trinity-harness/shared';
 import { tokenUsageSchema } from '@trinity-harness/contracts';
 import type { LanguageModel, ModelMessage, ToolResultPart } from 'ai';
-import { jsonSchema, streamText } from 'ai';
+import { jsonSchema, streamText, ToolChoiceViolationError } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createHash } from 'node:crypto';
@@ -292,10 +293,11 @@ export class AiSdkGateway implements LLMPort {
                 fetch: this.opts.providerFetch,
               }).languageModel(modelId),
       };
+      if (req.response && !deployment.capabilities.tools)
+        throw new Error('Selected model does not support required terminal output');
       try {
         const stream = await new AiSdkGateway(providers, deployment.settings).stream({
           ...req,
-          response: deployment.capabilities.tools ? req.response : undefined,
           model: `${connection.adapter}/${deployment.modelId}`,
         });
         return (async function* (): AsyncIterable<StreamChunk> {
@@ -366,7 +368,14 @@ export class AiSdkGateway implements LLMPort {
       model: factory(modelId),
       ...(req.system !== undefined ? { system: req.system } : {}),
       messages: await toAiMessages(req.messages, req.resolveBlob),
-      toolChoice: declarations.length === 0 ? 'none' : 'auto',
+      // Anthropic thinking modes may reject forced calls or skip reasoning.
+      // The terminal contract is enforced below even with provider choice auto.
+      toolChoice:
+        req.response && providerName !== 'anthropic'
+          ? 'required'
+          : declarations.length === 0
+            ? 'none'
+            : 'auto',
       tools: Object.fromEntries(
         declarations.map((t) => [
           t.name,
@@ -395,71 +404,124 @@ export class AiSdkGateway implements LLMPort {
     void Promise.resolve(finishReasonPromise).catch(() => {});
 
     return (async function* (): AsyncIterable<StreamChunk> {
-      for await (const chunk of result.stream) {
-        if (chunk.type === 'error') {
-          // Aggregate promises can replace this with NoOutputGeneratedError.
-          // Preserve the provider failure for the loop's durable recovery policy.
-          throw chunk.error;
-        } else if (chunk.type === 'text-delta') {
-          yield { kind: 'text-delta', text: chunk.text };
-        } else if (chunk.type === 'reasoning-delta') {
-          // The Anthropic provider delivers the thinking-block signature as
-          // providerMetadata on a separate (empty-text) reasoning-delta.
-          const signature = (
-            chunk.providerMetadata as { anthropic?: { signature?: string } } | undefined
-          )?.anthropic?.signature;
-          yield {
-            kind: 'reasoning-delta',
-            // v7 stream chunks carry reasoning text in `text` (v3 used `delta`).
-            text: chunk.text ?? '',
-            ...(signature !== undefined ? { signature } : {}),
-          };
+      let responseViolation: ToolChoiceViolationError | undefined;
+      let terminalId: string | undefined;
+      let terminalInput = '';
+      let terminalOverflow = false;
+      const textStream = new ResponseTextStream();
+      try {
+        for await (const chunk of result.stream) {
+          if (chunk.type === 'error') {
+            if (req.response && ToolChoiceViolationError.isInstance(chunk.error)) {
+              // Drain the stream so completed-call usage survives schema recovery.
+              responseViolation = chunk.error;
+              continue;
+            }
+            // Aggregate promises can replace this with NoOutputGeneratedError.
+            // Preserve the provider failure for the loop's durable recovery policy.
+            throw chunk.error;
+          } else if (
+            chunk.type === 'tool-input-start' &&
+            chunk.toolName === req.response?.name &&
+            terminalId === undefined
+          ) {
+            terminalId = chunk.id;
+          } else if (chunk.type === 'tool-input-delta' && chunk.id === terminalId) {
+            // Bound candidate storage to the terminal schema's combined source limit.
+            const room = 2_100_000 - terminalInput.length;
+            terminalInput += chunk.delta.slice(0, Math.max(0, room));
+            terminalOverflow ||= chunk.delta.length > room;
+            const text = textStream.append(chunk.delta);
+            if (text) yield { kind: 'response-text-delta', text };
+          } else if (chunk.type === 'text-delta') {
+            yield { kind: 'text-delta', text: chunk.text };
+          } else if (chunk.type === 'reasoning-delta') {
+            // The Anthropic provider delivers the thinking-block signature as
+            // providerMetadata on a separate (empty-text) reasoning-delta.
+            const signature = (
+              chunk.providerMetadata as { anthropic?: { signature?: string } } | undefined
+            )?.anthropic?.signature;
+            yield {
+              kind: 'reasoning-delta',
+              // v7 stream chunks carry reasoning text in `text` (v3 used `delta`).
+              text: chunk.text ?? '',
+              ...(signature !== undefined ? { signature } : {}),
+            };
+          }
         }
-      }
-      const [steps, usage, finishReason] = await Promise.all([
-        stepsPromise,
-        usagePromise,
-        finishReasonPromise,
-      ]);
-      const calls = steps.flatMap((step) => step.toolCalls);
-      const response = req.response && calls.find((call) => call.toolName === req.response!.name);
-      if (response) {
-        // Terminal output must be complete and exclusive before any effects can run.
-        if (finishReason !== 'length')
-          yield { kind: 'response', value: calls.length === 1 ? response.input : undefined };
-      } else {
-        for (const tc of calls) {
-          yield {
-            kind: 'tool-call',
-            call: { id: tc.toolCallId, name: tc.toolName, args: tc.input },
-          };
+        const [steps, usage, sdkFinishReason] = await Promise.all([
+          stepsPromise,
+          usagePromise,
+          finishReasonPromise,
+        ]);
+        const finishReason = responseViolation?.finishReason ?? sdkFinishReason;
+        const calls = steps.flatMap((step) => step.toolCalls);
+        if (finishReason === 'length' && req.response) {
+          const terminal = calls.find((call) => call.toolName === req.response!.name);
+          const input = terminalInput || (terminal ? JSON.stringify(terminal.input) : '');
+          const draft = input.slice(0, 2_100_000);
+          if (draft)
+            yield {
+              kind: 'response-draft',
+              text:
+                draft +
+                (terminalOverflow || input.length > draft.length
+                  ? '\n[Candidate storage limit reached]'
+                  : ''),
+            };
         }
-      }
-      // SDK aggregate usage discards raw details; per-step usage retains cache TTLs.
-      const samples = (steps.length ? steps.map((step) => step.usage) : [usage]).map((sample) => {
-        const raw = z
-          .object({
-            cache_creation: z
-              .object({ ephemeral_1h_input_tokens: z.number().int().nonnegative() })
-              .optional(),
-          })
-          .safeParse(sample.raw);
-        return tokenUsageSchema.parse({
-          inputTokens: sample.inputTokens,
-          outputTokens: sample.outputTokens,
-          uncachedInputTokens: sample.inputTokenDetails.noCacheTokens,
-          cacheReadTokens: sample.inputTokenDetails.cacheReadTokens,
-          cacheWriteTokens: sample.inputTokenDetails.cacheWriteTokens,
-          ...(raw.success && raw.data.cache_creation
-            ? { cacheWrite1hTokens: raw.data.cache_creation.ephemeral_1h_input_tokens }
-            : sample.inputTokenDetails.cacheWriteTokens === 0
-              ? { cacheWrite1hTokens: 0 }
-              : {}),
-          reasoningTokens: sample.outputTokenDetails.reasoningTokens,
+        const response = req.response && calls.find((call) => call.toolName === req.response!.name);
+        if (response) {
+          // Terminal output must be complete and exclusive before any effects can run.
+          if (finishReason !== 'length')
+            yield { kind: 'response', value: calls.length === 1 ? response.input : undefined };
+        } else if (req.response && calls.length === 0 && finishReason !== 'length') {
+          // Providers can violate required tool choice. Route missing output through
+          // the Loop's bounded schema recovery instead of completing with prose.
+          yield { kind: 'response', value: undefined };
+        } else {
+          for (const tc of calls) {
+            yield {
+              kind: 'tool-call',
+              call: { id: tc.toolCallId, name: tc.toolName, args: tc.input },
+            };
+          }
+        }
+        // SDK aggregate usage discards raw details; per-step usage retains cache TTLs.
+        const samples = (steps.length ? steps.map((step) => step.usage) : [usage]).map((sample) => {
+          const raw = z
+            .object({
+              cache_creation: z
+                .object({ ephemeral_1h_input_tokens: z.number().int().nonnegative() })
+                .optional(),
+            })
+            .safeParse(sample.raw);
+          return tokenUsageSchema.parse({
+            inputTokens: sample.inputTokens,
+            outputTokens: sample.outputTokens,
+            uncachedInputTokens: sample.inputTokenDetails.noCacheTokens,
+            cacheReadTokens: sample.inputTokenDetails.cacheReadTokens,
+            cacheWriteTokens: sample.inputTokenDetails.cacheWriteTokens,
+            ...(raw.success && raw.data.cache_creation
+              ? { cacheWrite1hTokens: raw.data.cache_creation.ephemeral_1h_input_tokens }
+              : sample.inputTokenDetails.cacheWriteTokens === 0
+                ? { cacheWrite1hTokens: 0 }
+                : {}),
+            reasoningTokens: sample.outputTokenDetails.reasoningTokens,
+          });
         });
-      });
-      yield { kind: 'usage', ...sumTokenUsage(samples) };
-      yield { kind: 'finish', reason: mapFinishReason(finishReason) };
+        yield { kind: 'usage', ...sumTokenUsage(samples) };
+        yield { kind: 'finish', reason: mapFinishReason(finishReason) };
+      } catch (error) {
+        // Keep generated document source available to durable recovery even if
+        // the stream or its aggregate promises fail before a finish reason.
+        if (terminalInput)
+          yield {
+            kind: 'response-draft',
+            text: terminalInput + (terminalOverflow ? '\n[Candidate storage limit reached]' : ''),
+          };
+        throw error;
+      }
     })();
   }
 }

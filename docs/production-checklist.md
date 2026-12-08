@@ -456,7 +456,9 @@ See the [Steering specification](in-flight-steering-gap-analysis.md#9-implementa
       Telegram client. Check that the summary appears with the file, ordinary
       replies stay inline, and an oversized reply retains its full text.
       Verify channel-neutral structured report output on configured providers,
-      including an HTML request in Chinese and the same request in Web.
+      including an HTML request in Chinese and the same request in Web. Verify
+      authored HTML/CSS/SVG bytes survive delivery, Markdown converts to HTML,
+      and a provider ignoring required terminal output enters bounded recovery.
 - [ ] Apply migration 0044, upgrade the control worker, then deploy the matching
       server and agent worker. Approve a scheduled `send_message` with two
       workspace documents, edit one before delivery, and verify the updated
@@ -535,3 +537,9 @@ are historical totals and do not indicate current work.
 | Local integration              | Disposable PostgreSQL 18 with pgvector and Redis. No deployment revision.                                                                                        | Measure idle SSE reconciliation query volume and Redis connections at representative fan-out.                                                                                                                       |
 
 Record the operator, date, revision and outcome alongside each deployment's evidence. Close the channel gates with a verified enrollment and a physical device.
+
+- [ ] Verify terminal-output route capability enforcement, usage retention during schema recovery, token-limit continuation, embedded-image document conversion and long-summary document-group delivery with emoji at caption boundaries on the target Telegram deployment. Real-model tests must verify requested document format selection as well as schema validity.
+
+- [ ] Validate Anthropic thinking with the mandatory terminal contract, complete-document recovery after output limits and transport interruptions (including document-first streams), and typed-answer streaming/first-sentence phone playback on deployed real-provider sessions.
+
+- [ ] Verify provisional reports retain their requested attachments and incomplete task status, and preamble-to-terminal transitions remain separate in deployed Web/phone streams.

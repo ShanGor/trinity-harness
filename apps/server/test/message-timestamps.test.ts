@@ -95,11 +95,15 @@ describe('message timestamps on the browser wire', () => {
 
 it('projects a committed report into the same summary and document for live and replayed messages', () => {
   const content = '摘要。\n\n# 报告\n\n完整正文。';
-  const report = { bodyOffset: 5, format: 'markdown' as const };
+  const report = { bodyOffset: 5, format: 'markdown' as const, sourceFormat: 'markdown' as const };
   const expected = {
     role: 'assistant',
     content: '摘要。',
-    document: { filename: 'full-report.md', markdown: '# 报告\n\n完整正文。' },
+    document: {
+      filename: 'full-report.md',
+      sourceFormat: 'markdown',
+      content: '# 报告\n\n完整正文。',
+    },
   };
   const live = toServerEvent('session', {
     type: 'message/assistant',

@@ -1471,22 +1471,21 @@ escaped text. The committed assistant answer remains in its original format.
 Private Telegram chat admission marks the queued prompt for Telegram delivery.
 Promotion preserves that marker for delivery routing. All assistant requests
 receive the same channel-neutral final-response schema. The model interprets
-the requested output and can provide text plus a Markdown document with an
-explicit Markdown or HTML output format. Ordinary answers use normal text.
+the requested output and can provide text plus a document with explicit source and output formats. Markdown source is rendered for HTML output; authored HTML source is delivered unchanged as a downloadable artifact. Ordinary answers use the same terminal schema with text and no document.
 The AI SDK adapter exposes the terminal schema through provider function calling
 and returns typed response content to the Loop. Terminal output cannot be
 combined with executable tool calls. The Loop validates the response and commits
 its content and document metadata together. Malformed structured output receives
-bounded schema recovery. Plain-text answers follow ordinary completion.
-The response schema is included in request snapshots and token estimates.
+bounded schema recovery. The terminal schema is mandatory in Trinity. Providers supporting forced tool choice use it; the Anthropic adapter uses automatic choice to preserve thinking compatibility, with missing terminal output still rejected by Trinity. Missing terminal output follows the same bounded schema recovery; prose cannot silently bypass document delivery.
+Terminal text is projected incrementally from tool-input chunks onto the existing live text stream, without exposing document JSON or granting effects. Completion and attachments still require the complete validated response. Model preambles are committed as progress before terminal text begins, including providers returning a complete terminal call without input deltas. Once terminal text starts, trailing provider prose cannot amend its live projection. Provisional terminal text is archived as progress before recovery. Truncated or interrupted terminal input is retained as a bounded rejected candidate before recovery, including document-first streams; recovery requests one complete replacement, including the entire document, rather than concatenating a tail. Truncated executable tool calls retain their ordinary recovery path.
+The response schema is included in request snapshots and token estimates. Routing treats it as a required provider tool capability, even without executable tools; unsupported models cannot silently downgrade to prose. Schema recovery preserves completed-call usage and the original token-limit finish reason.
 
 Web and Telegram project the summary and document from the same committed
-response. Channel adapters own Markdown rendering, HTML document conversion and
-attachment serialization. The Telegram adapter supplies documents to the sender
+response. When verification cannot finish, the final summary carries the provisional notice and task status remains incomplete. Document metadata is preserved with its body offset adjusted for the notice; attachment bytes and requested format are unchanged. Channel adapters own Markdown rendering, HTML document conversion and
+attachment serialization. Web and Telegram share the downloadable Markdown-to-HTML converter, separate from Telegram rich-message markup. Converted HTML retains image sources and alternative text, permits embedded data images, and blocks remote resources and scripts. Authored HTML remains unchanged. Telegram truncates captions at complete Unicode code points and preserves summaries exceeding caption capacity in a separate Markdown attachment in the same document-group dispatch, without modifying the report. The Telegram adapter supplies documents to the sender
 shared with approved `send_message` workspace artifacts. Inbound replies use
 their existing durable claim and original reply target. Approved Work sends use
-their owner-approved outbox intent. Historical markers and Rich Message capacity
-fallback remain supported. Report output grants no workspace or sending
+their owner-approved outbox intent. Text markers carry no delivery semantics. Rich Message capacity fallback remains supported. Report output grants no workspace or sending
 authority. Deploy compatible recovery-event readers before the updated Loop.
 No database migration is required.
 

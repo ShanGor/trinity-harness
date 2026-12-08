@@ -85,6 +85,10 @@ export interface ToolSchema {
 export type StreamChunk =
   | { kind: 'text-delta'; text: string }
   | { kind: 'response'; value: unknown }
+  /** Ephemeral terminal text; never authorizes completion or tool effects. */
+  | { kind: 'response-text-delta'; text: string }
+  /** Incomplete terminal JSON, retained only as a rejected candidate. */
+  | { kind: 'response-draft'; text: string }
   | { kind: 'reasoning-delta'; text: string; signature?: string | undefined }
   | { kind: 'tool-call'; call: ModelToolCall }
   | ({ kind: 'usage' } & TokenUsage)

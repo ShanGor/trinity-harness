@@ -50,13 +50,15 @@ export function isPrivateMessageTimeAllowed(sendAt: string | undefined, now: Dat
 
 export const replyReportSchema = z.object({
   bodyOffset: z.number().int().min(0),
+  sourceFormat: z.enum(['markdown', 'html']),
   format: z.enum(['markdown', 'html']),
 });
 export type ReplyReport = z.infer<typeof replyReportSchema>;
 
 export const replyDocumentSchema = z.object({
   filename: z.enum(['full-report.md', 'full-report.html']),
-  markdown: z.string().min(1),
+  sourceFormat: z.enum(['markdown', 'html']),
+  content: z.string().min(1),
 });
 export type ReplyDocument = z.infer<typeof replyDocumentSchema>;
 
@@ -66,7 +68,8 @@ export const responseOutputSchema = z.strictObject({
   document: z
     .strictObject({
       format: z.enum(['markdown', 'html']),
-      markdown: z.string().min(1).max(1_000_000),
+      sourceFormat: z.enum(['markdown', 'html']),
+      content: z.string().min(1).max(1_000_000),
     })
     .optional(),
 });
@@ -80,13 +83,12 @@ export function reportDelivery(
   document: ReplyDocument;
 } {
   const summary = text.slice(0, report.bodyOffset).trim();
-  const caption = (summary || text.trim()).split(/\r?\n[ \t]*\r?\n/, 1)[0] ?? '';
-  const body = text.slice(report.bodyOffset).trim();
   return {
-    text: caption.length <= 900 ? caption : '',
+    text: summary,
     document: {
       filename: report.format === 'html' ? 'full-report.html' : 'full-report.md',
-      markdown: summary === caption && caption.length <= 900 && body ? body : text,
+      sourceFormat: report.sourceFormat,
+      content: text.slice(report.bodyOffset),
     },
   };
 }

@@ -184,6 +184,9 @@ importers:
       '@trinity-harness/memory':
         specifier: '*'
         version: link:../../packages/memory
+      '@trinity-harness/shared':
+        specifier: '*'
+        version: link:../../packages/shared
       dotenv:
         specifier: ^18.0.4
         version: 18.0.4
@@ -601,6 +604,21 @@ importers:
       '@trinity-harness/contracts':
         specifier: 0.0.0
         version: link:../contracts
+      rehype-stringify:
+        specifier: ^10.0.1
+        version: 10.0.1
+      remark-gfm:
+        specifier: ^4.0.1
+        version: 4.0.1(supports-color@7.1.0)
+      remark-parse:
+        specifier: ^11.0.0
+        version: 11.0.0(supports-color@7.1.0)
+      remark-rehype:
+        specifier: ^11.1.2
+        version: 11.1.2
+      unified:
+        specifier: ^11.0.0
+        version: 11.0.0
       zod:
         specifier: ^4.6.5
         version: 4.6.5

@@ -13,6 +13,7 @@
     "@trinity-harness/core": "*",
     "@trinity-harness/db": "*",
     "@trinity-harness/memory": "*",
+    "@trinity-harness/shared": "*",
     "dotenv": "^18.0.4",
     "fastify": "^5.12.5",
     "mdast-util-from-markdown": "2.0.3",

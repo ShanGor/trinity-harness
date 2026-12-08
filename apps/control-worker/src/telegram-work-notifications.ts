@@ -245,9 +245,20 @@ export function telegramWorkChannel(
       if (managed?.chat?.chatId === chatId) {
         replyToChat = async (text, messageId, signal, document) => {
           const parameters = { message_id: messageId, allow_sending_without_reply: true };
-          if (document)
-            return sendMessage(text, signal, [telegramReportArtifact(document)], parameters);
-          // Older committed answers and Telegram rich-message limits still need a fallback.
+          if (document) {
+            // Preserve long summaries in the same claimed document-group send.
+            // Separate sends could leave a partially delivered reply on retry.
+            const artifacts = [telegramReportArtifact(document)];
+            // The UTF-16 cutoff must not leave half of an astral code point.
+            const caption = text.slice(0, 900).replace(/[\uD800-\uDBFF]$/, '');
+            if (text.length > 900)
+              artifacts.push({
+                filename: 'summary.md',
+                document: new Blob([text], { type: 'text/markdown;charset=utf-8' }),
+              });
+            return sendMessage(caption, signal, artifacts, parameters);
+          }
+          // Ordinary replies use rich messages, with a document for capacity overflow.
           const reply = prepareTelegramChatReply(text);
           return reply.kind === 'message'
             ? sendMessage(text, signal, [], parameters, reply.html)

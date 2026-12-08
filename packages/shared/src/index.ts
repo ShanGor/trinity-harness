@@ -240,3 +240,5 @@ export type {
 } from '@trinity-harness/contracts';
 
 export * from './telegram-settings.js';
+
+export { renderReplyDocument } from './reply-document.js';

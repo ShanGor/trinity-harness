@@ -1402,3 +1402,37 @@ its subscription has no configured per-token monetary rate.
 - Zendriver MCP tests: 10 passed. Workspace typecheck, lint and formatting checks
   passed. The change is in source only; deployed Browser Runtime and guest images
   were not restarted or rebuilt.
+
+### 2026-12-08 — Response delivery cleanup
+
+- Removed legacy Telegram report marker parsing. Delivery is driven by typed document metadata.
+- Required terminal response function calling when supported, with bounded schema recovery for providers returning prose instead. Ordinary replies use the same response contract without a document.
+- Separated document source format and requested file format. Markdown conversion remains available; authored HTML/CSS/SVG is preserved as a downloadable attachment in Web and Telegram. Summary text is never prepended to HTML source.
+- Verification: full suite passed 2,193 tests (94 skipped); final content-preservation changes passed 45 focused tests (one skipped). Repository typecheck, changed-file ESLint and diff whitespace checks passed. Deployment and real-provider/device acceptance remain pending for this revision.
+
+### 2026-12-08 — Response delivery review fixes
+
+- Terminal schemas participate in route capability negotiation; unsupported routes cannot silently discard the response contract.
+- Required-tool-choice recovery drains the completed provider stream, retaining usage and the original truncation reason.
+- Web and Telegram use one downloadable document renderer, distinct from rich-message rendering. Markdown images, alternative text, tables and links survive conversion; converted documents allow embedded data images and block remote resources/scripts.
+- Long Telegram summaries are preserved as a separate Markdown attachment in the existing claimed document-group send. Authored HTML bytes remain unchanged.
+- Validation: 2,199 tests passed (94 skipped); repository typecheck, changed-file ESLint, frozen offline dependency installation and diff whitespace checks passed. Deployment and real-provider/device acceptance remain pending.
+
+### 2026-12-08 — Terminal response recovery and streaming
+
+- Anthropic uses automatic provider tool choice to preserve thinking compatibility. Trinity still requires the terminal contract and recovers missing output; other adapters retain forced choice.
+- Truncated terminal JSON is retained as a bounded rejected candidate. Recovery requests a complete document replacement, while truncated executable calls keep their existing recovery path.
+- Terminal text streams through the existing live projection with incremental JSON-string decoding, split Unicode handling and no document-source projection. Committed responses and attachment delivery still require full validation; retries archive provisional text as progress.
+- Validation: full suite passed 2,208 tests (94 skipped); final focused checks passed 41 tests. Repository typecheck, changed-file ESLint, formatting and diff whitespace checks passed. Deployment, real-provider and phone/device acceptance remain pending.
+
+### 2026-12-08 — Provisional documents and terminal stream boundaries
+
+- Preserved document format/source metadata when adding verification-incomplete notices, adjusting the body offset without modifying attachment source. Task status remains incomplete.
+- Model preambles use the existing committed progress boundary before terminal text begins, including complete-call providers. Trailing provider prose cannot amend the terminal reply stream.
+- Validation: full suite passed 2,213 tests (94 skipped); 171 focused tests passed, including document preservation, live/committed stream boundaries, Telegram delivery and the voice controller. Repository typecheck, changed-file ESLint, formatting and diff whitespace checks passed. Deployment and real-provider/device acceptance remain pending.
+
+### 2026-12-08 — Interrupted document recovery and Unicode captions
+
+- Retain bounded terminal document drafts when provider streams or aggregate promises fail. The Loop persists the rejected candidate before recovery and requests a complete replacement, including when the document arrives before summary text. Provisional summaries use progress boundaries rather than continuation prefixes; retry limits and effect fences remain in force.
+- Telegram caption truncation preserves complete Unicode code points. Long summaries remain unchanged in their separate Markdown attachment, within the existing document-group dispatch.
+- Validation: 309 focused and regression tests passed, covering provider interruption, document-first recovery, replay, Telegram captions, routing, Web and voice behavior. Repository typecheck, changed-file ESLint, formatting and diff whitespace checks passed. This revision is not deployed; real-provider/device acceptance remains pending.

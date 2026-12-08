@@ -54,12 +54,12 @@ function fakeModel(parts: object[], captured: CapturedCall): LanguageModel {
 }
 
 const FINISH_STOP = {
-  type: 'finish',
+  type: 'finish' as const,
   // LanguageModelV4FinishReason / LanguageModelV4Usage shapes.
   finishReason: { unified: 'stop', raw: 'stop' },
   usage: {
-    inputTokens: { total: 1, noCache: 1 },
-    outputTokens: { total: 2, reasoning: 1 },
+    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 2, reasoning: 1, text: 1 },
   },
 };
 
@@ -72,11 +72,170 @@ const MINIMAL_OUTPUT = [
 ];
 
 describe('AiSdkGateway configuration', () => {
+  it('routes prose that violates required response output to schema recovery', async () => {
+    const captured: CapturedCall = {};
+    const gateway = new AiSdkGateway({ fake: () => fakeModel(MINIMAL_OUTPUT, captured) });
+    const chunks = [];
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'fake/model',
+      response: responseOutput,
+      messages: [{ role: 'user', content: 'Reply' }],
+    }))
+      chunks.push(chunk);
+    expect(captured.options?.toolChoice).toEqual({ type: 'required' });
+    expect(chunks).toContainEqual({ kind: 'response', value: undefined });
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ kind: 'usage', inputTokens: 1, outputTokens: 2 }),
+    );
+  });
+
+  it('preserves usage and truncation when required tool choice is unmet at the token limit', async () => {
+    const parts = [
+      ...MINIMAL_OUTPUT.slice(0, -1),
+      {
+        ...FINISH_STOP,
+        finishReason: { unified: 'length', raw: 'length' },
+      },
+    ];
+    const gateway = new AiSdkGateway({ fake: () => fakeModel(parts, {}) });
+    const chunks = [];
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'fake/model',
+      response: responseOutput,
+      messages: [{ role: 'user', content: 'Reply' }],
+    }))
+      chunks.push(chunk);
+    expect(chunks).toContainEqual({ kind: 'finish', reason: 'length' });
+    expect(chunks.some((chunk) => chunk.kind === 'response')).toBe(false);
+    expect(chunks).toContainEqual(
+      expect.objectContaining({ kind: 'usage', inputTokens: 1, outputTokens: 2 }),
+    );
+  });
+
+  it('keeps Anthropic thinking compatible while enforcing terminal output internally', async () => {
+    const captured: CapturedCall = {};
+    const gateway = new AiSdkGateway(
+      { anthropic: () => fakeModel(MINIMAL_OUTPUT, captured) },
+      { reasoningBudgetTokens: 1024 },
+    );
+    const chunks = [];
+    for await (const chunk of await gateway.stream({
+      ...baseRequest,
+      model: 'anthropic/claude-test',
+      response: responseOutput,
+      messages: [{ role: 'user', content: 'Reply' }],
+    }))
+      chunks.push(chunk);
+    expect(captured.options?.toolChoice).toEqual({ type: 'auto' });
+    expect(captured.options?.providerOptions).toMatchObject({
+      anthropic: { thinking: { type: 'enabled', budgetTokens: 1024 } },
+    });
+    expect(chunks).toContainEqual({ kind: 'response', value: undefined });
+    expect(chunks).toContainEqual(expect.objectContaining({ kind: 'usage', inputTokens: 1 }));
+  });
+
+  it('projects terminal text before completion without streaming document content', async () => {
+    let allowFinish: (() => void) | undefined;
+    const finished = new Promise<void>((resolve) => {
+      allowFinish = resolve;
+    });
+    const value = {
+      text: 'Hello. Second sentence.',
+      document: { format: 'html', sourceFormat: 'html', content: 'PRIVATE_DOCUMENT' },
+    };
+    const input = JSON.stringify(value);
+    const model = fakeModel([], {});
+    if (typeof model === 'string' || model.specificationVersion !== 'v4')
+      throw new Error('Expected model');
+    model.doStream = async () => ({
+      stream: new ReadableStream({
+        async start(controller) {
+          controller.enqueue({
+            type: 'tool-input-start',
+            id: 'answer',
+            toolName: 'final_response',
+          });
+          controller.enqueue({ type: 'tool-input-delta', id: 'answer', delta: input });
+          await finished;
+          controller.enqueue({ type: 'tool-input-end', id: 'answer' });
+          controller.enqueue({
+            type: 'tool-call',
+            toolCallId: 'answer',
+            toolName: 'final_response',
+            input,
+          });
+          controller.enqueue({
+            ...FINISH_STOP,
+            finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+          });
+          controller.close();
+        },
+      }),
+    });
+    const gateway = new AiSdkGateway({ fake: () => model });
+    const iterator = (
+      await gateway.stream({
+        ...baseRequest,
+        model: 'fake/test',
+        response: responseOutput,
+        messages: [{ role: 'user', content: 'Reply' }],
+      })
+    )[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.value).toEqual({ kind: 'response-text-delta', text: value.text });
+    allowFinish!();
+    const tail = [];
+    for (let next = await iterator.next(); !next.done; next = await iterator.next())
+      tail.push(next.value);
+    expect(tail).toContainEqual({ kind: 'response', value });
+    expect(tail.filter((c) => c.kind === 'response-text-delta')).toEqual([]);
+  });
+
+  it.each(['length', 'interrupted'])(
+    'retains %s document JSON for complete-replacement recovery',
+    async (ending) => {
+      const partial =
+        '{"text":"Summary","document":{"format":"html","sourceFormat":"html","content":"LOST_PREFIX';
+      const failure = new Error('socket closed');
+      const model = fakeModel(
+        [
+          { type: 'tool-input-start', id: 'answer', toolName: 'final_response' },
+          { type: 'tool-input-delta', id: 'answer', delta: partial },
+          ending === 'length'
+            ? { ...FINISH_STOP, finishReason: { unified: 'length', raw: 'length' } }
+            : { type: 'error', error: failure },
+        ],
+        {},
+      );
+      const gateway = new AiSdkGateway({ fake: () => model });
+      const chunks = [];
+      let error: unknown;
+      try {
+        for await (const chunk of await gateway.stream({
+          ...baseRequest,
+          model: 'fake/test',
+          response: responseOutput,
+          messages: [{ role: 'user', content: 'Report' }],
+        }))
+          chunks.push(chunk);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBe(ending === 'length' ? undefined : failure);
+      expect(chunks).toContainEqual({ kind: 'response-draft', text: partial });
+      if (ending === 'length') expect(chunks).toContainEqual({ kind: 'finish', reason: 'length' });
+      else expect(chunks.some((c) => c.kind === 'finish')).toBe(false);
+      expect(chunks.some((c) => c.kind === 'tool-call' || c.kind === 'response')).toBe(false);
+    },
+  );
+
   it('returns a document through the response port without executing it as a tool', async () => {
     const captured: CapturedCall = {};
     const value = {
       text: '报告已完成。',
-      document: { format: 'html', markdown: '# 报告\n\n正文。' },
+      document: { format: 'html', sourceFormat: 'markdown', content: '# 报告\n\n正文。' },
     };
     const gateway = new AiSdkGateway({
       fake: () =>
@@ -109,7 +268,10 @@ describe('AiSdkGateway configuration', () => {
   it.each(['mixed', 'truncated'])(
     'withholds %s terminal output before any tool dispatch',
     async (mode) => {
-      const value = { text: 'Done', document: { format: 'html', markdown: '# Report' } };
+      const value = {
+        text: 'Done',
+        document: { format: 'html', sourceFormat: 'markdown', content: '# Report' },
+      };
       const gateway = new AiSdkGateway({
         fake: () =>
           fakeModel(
@@ -307,7 +469,18 @@ describe('AiSdkGateway configuration', () => {
       let attempts = 0;
       let now = Date.parse('2026-10-22T03:00:00Z');
       const waits: number[] = [];
-      const model = fakeModel(MINIMAL_OUTPUT, {});
+      const model = fakeModel(
+        [
+          {
+            type: 'tool-call',
+            toolCallId: 'answer',
+            toolName: 'final_response',
+            input: JSON.stringify({ text: 'ok' }),
+          },
+          { ...FINISH_STOP, finishReason: { unified: 'tool-calls', raw: 'tool_calls' } },
+        ],
+        {},
+      );
       if (typeof model === 'string' || model.specificationVersion !== 'v4')
         throw new Error('Expected an in-memory v4 provider model');
       const succeed = model.doStream.bind(model);
@@ -732,5 +905,101 @@ it.each(['anthropic', 'openai', 'fake'])(
     if (provider === 'anthropic')
       expect(options?.anthropic).toMatchObject({ cacheControl: { type: 'ephemeral' } });
     else expect(options?.anthropic).toBeUndefined();
+  },
+);
+
+it.each(['length', 'interrupted', 'document-first-interrupted'])(
+  'replays a %s terminal candidate and commits only its complete replacement',
+  async (ending) => {
+    let attempts = 0;
+    const partial =
+      ending === 'document-first-interrupted'
+        ? '{"document":{"format":"html","sourceFormat":"html","content":"LOST_PREFIX'
+        : '{"text":"Summary","document":{"format":"html","sourceFormat":"html","content":"LOST_PREFIX';
+    const value = {
+      text: 'Complete report attached.',
+      document: {
+        format: 'html',
+        sourceFormat: 'html',
+        content: '<html>Complete report from beginning to end.</html>',
+      },
+    };
+    const gateway = new AiSdkGateway({
+      fake: () => {
+        const first = attempts++ === 0;
+        const model = fakeModel(
+          first
+            ? [
+                { type: 'tool-input-start', id: 'answer', toolName: 'final_response' },
+                { type: 'tool-input-delta', id: 'answer', delta: partial },
+                ending === 'length'
+                  ? { ...FINISH_STOP, finishReason: { unified: 'length', raw: 'length' } }
+                  : { type: 'error', error: new Error('socket closed') },
+              ]
+            : [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'answer',
+                  toolName: 'final_response',
+                  input: JSON.stringify(value),
+                },
+                { ...FINISH_STOP, finishReason: { unified: 'tool-calls', raw: 'tool_calls' } },
+              ],
+          {},
+        );
+        if (typeof model === 'string' || model.specificationVersion !== 'v4')
+          throw new Error('Expected model');
+        const doStream = model.doStream.bind(model);
+        model.doStream = async (options) => {
+          if (!first) {
+            const prompt = JSON.stringify(options.prompt);
+            expect(prompt).toContain('LOST_PREFIX');
+            expect(prompt).toContain('complete replacement final_response');
+            expect(prompt).not.toContain('Continue without repeating content');
+          }
+          return doStream(options);
+        };
+        return model;
+      },
+    });
+    const store = new MemorySessionStore();
+    const live: string[] = [];
+    const loop = new CoreAgentLoop({
+      llm: gateway,
+      model: 'fake/model',
+      store,
+      tools: new CoreToolRegistry(new FakeSandbox()),
+      workspaceRoot: '/ws',
+      wait: async () => undefined,
+    });
+    expect(
+      (
+        await loop.run('terminal-recovery', 'Write an HTML report', {
+          emit: (event) => {
+            if (event.type === 'text-delta') live.push(event.text);
+          },
+        })
+      ).reason,
+    ).toBe('completed');
+    expect(live.includes('Summary')).toBe(ending !== 'document-first-interrupted');
+    const events = await store.load('terminal-recovery');
+    expect(events.find((event) => event.type === 'response/candidate')).toMatchObject({
+      text: partial,
+    });
+    if (ending !== 'length') {
+      expect(events.find((event) => event.type === 'task/recovery')).toMatchObject({
+        kind: 'interrupted',
+      });
+      expect(events.some((event) => event.type === 'message/assistant' && event.continuation)).toBe(
+        false,
+      );
+    }
+    const final = events.filter(
+      (event) => event.type === 'message/assistant' && event.phase === 'final',
+    );
+    expect(final).toHaveLength(1);
+    expect(final[0]).toMatchObject({ report: { format: 'html', sourceFormat: 'html' } });
+    expect(JSON.stringify(final[0])).not.toContain('LOST_PREFIX');
+    expect(JSON.stringify(final[0])).toContain(value.document.content);
   },
 );
