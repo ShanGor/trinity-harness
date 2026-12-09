@@ -90,7 +90,7 @@ it.each(['workspace-write', 'read-only'])(
       { policy: parsePermissionPolicy(policy) },
     );
     expect(llm.requests[0]!.tools?.map((tool) => tool.name)).toEqual(['write_file', 'browser']);
-    expect(llm.requests[0]!.system).toContain('ad-hoc Chat');
+    expect(llm.requests[0]!.system).toContain('professional conversation');
     expect(JSON.stringify(llm.requests[0]!.messages)).toContain('Current workspace context');
     expect(prepare).toHaveBeenCalled();
     expect(augmented).toHaveBeenCalled();

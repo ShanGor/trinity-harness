@@ -1,3 +1,4 @@
+import { companionEpisodes } from './schema.js';
 import { completedWorkStatus } from './work-status.js';
 import { createHash } from 'node:crypto';
 
@@ -169,7 +170,7 @@ export class PgSessionStore implements SessionStore {
               ${event.at}::timestamptz,case when p.subscription is not null and p.preferences->>'pushEnabled'='true'
                 and p.preferences->>'taskUpdatesEnabled'='true' then ${event.at}::timestamptz end
             from sessions s left join personal_calendar_preferences p on p.tenant_id=s.tenant_id and p.user_id=s.user_id
-            where s.id=${sessionId} and s.kind='work' and s.scope='personal' and s.closed_at is null
+            where s.id=${sessionId} and coalesce(s.profile,'professional')='professional' and s.session_role is distinct from 'main' and s.scope='personal' and s.closed_at is null
               and (${event.type === 'approval/requested'} or not exists(select 1 from session_events e where e.session_id=s.id
                 and e.type in ('message/user','prompt/queued') and e.payload->'trigger'->>'kind'='schedule'
                 and (${terminalPrompt}::text is null
@@ -210,7 +211,7 @@ export class PgSessionStore implements SessionStore {
             .from(sessions)
             .where(eq(sessions.id, sessionId))
             .limit(1);
-          if (owner?.kind && owner.scope === 'personal') {
+          if (owner && owner.scope === 'personal') {
             const [source] = await tx
               .select()
               .from(sessionEvents)
@@ -240,6 +241,15 @@ export class PgSessionStore implements SessionStore {
               if (
                 user.type === 'message/user' &&
                 !user.trigger?.consolidation &&
+                !(
+                  owner.profile === 'companion' &&
+                  /^(forget|忘记)\s*[:：]/iu.test(
+                    user.content
+                      .flatMap((block) => (block.kind === 'text' ? [block.text] : []))
+                      .join('\n')
+                      .trim(),
+                  )
+                ) &&
                 final?.type === 'message/assistant' &&
                 final.phase !== 'progress'
               ) {
@@ -248,16 +258,21 @@ export class PgSessionStore implements SessionStore {
                     .filter((block) => block.kind === 'text')
                     .map((block) => (block.kind === 'text' ? block.text : ''))
                     .join('\n');
+                const episodeTable =
+                  owner.profile === 'companion' ? companionEpisodes : conversationEpisodes;
                 const prior = await tx
                   .select()
-                  .from(conversationEpisodes)
+                  .from(episodeTable)
                   .where(
                     and(
-                      eq(conversationEpisodes.tenantId, owner.tenantId),
-                      eq(conversationEpisodes.userId, owner.userId),
+                      eq(episodeTable.tenantId, owner.tenantId),
+                      eq(episodeTable.userId, owner.userId),
+                      ...(owner.profile === 'companion'
+                        ? [eq(companionEpisodes.space, owner.companionSpace!)]
+                        : []),
                     ),
                   )
-                  .orderBy(desc(conversationEpisodes.id))
+                  .orderBy(desc(episodeTable.id))
                   .limit(12);
                 const supplementRows = await tx
                   .select()
@@ -315,10 +330,11 @@ export class PgSessionStore implements SessionStore {
                   excluded: false,
                 });
                 await tx
-                  .insert(conversationEpisodes)
+                  .insert(episodeTable)
                   .values({
                     tenantId: owner.tenantId,
                     userId: owner.userId,
+                    ...(owner.profile === 'companion' ? { space: owner.companionSpace! } : {}),
                     sessionId,
                     promptId: user.eventId,
                     payload: episode,

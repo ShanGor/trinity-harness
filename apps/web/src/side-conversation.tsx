@@ -91,7 +91,8 @@ export function SideConversation({
     <aside className="side-conversation" hidden={!visible} aria-label="Side conversation">
       <Flex align="center" gap={8} className="side-conversation-header">
         <Typography.Text strong>
-          {session.kind === 'work' ? 'Work' : 'Chat'} · {session.title || 'Untitled'}
+          {session.profile === 'companion' ? 'Companion' : 'Professional'} ·{' '}
+          {session.title || 'Untitled'}
         </Typography.Text>
         <WorkspaceBrowser
           key={session.sessionId}
@@ -106,7 +107,7 @@ export function SideConversation({
       </Flex>
       {session.workspaceUri && (
         <Typography.Text type="secondary" title={session.workspaceUri}>
-          {session.kind === 'chat'
+          {session.workspaceMode === 'auto'
             ? 'Session workspace'
             : session.scope === 'team'
               ? 'Shared team workspace'

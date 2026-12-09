@@ -222,6 +222,7 @@ export class PgMemoryStore implements MemoryStorePort {
                 eq(sessions.tenantId, identity.tenantId),
                 eq(sessions.userId, identity.userId),
                 eq(sessions.scope, 'personal'),
+                sql`coalesce(${sessions.profile},'professional') = 'professional'`,
               ),
             )
             .limit(1);
@@ -283,6 +284,7 @@ export class PgMemoryStore implements MemoryStorePort {
                 eq(sessions.tenantId, identity.tenantId),
                 eq(sessions.userId, identity.userId),
                 eq(sessions.scope, 'personal'),
+                sql`coalesce(${sessions.profile},'professional') = 'professional'`,
               ),
             )
             .limit(1);
@@ -590,6 +592,7 @@ export class PgConversationIndex implements ConversationIndexPort {
           eq(conversationEpisodes.tenantId, identity.tenantId),
           eq(conversationEpisodes.userId, identity.userId),
           eq(sessions.scope, 'personal'),
+          sql`coalesce(${sessions.profile},'professional') = 'professional'`,
           sql`${sessions.closedAt} is null`,
           sql`not exists (select 1 from ${sessionEvents} removed where removed.session_id = ${conversationEpisodes.sessionId} and removed.type = 'message/removed' and removed.payload->>'promptId' = ${conversationEpisodes.payload}->>'promptId')`,
           sql`${conversationEpisodes.payload}->>'episodeId' = ${episodeId}`,
@@ -635,6 +638,7 @@ export class PgConversationIndex implements ConversationIndexPort {
           eq(conversationEpisodes.tenantId, identity.tenantId),
           eq(conversationEpisodes.userId, identity.userId),
           eq(sessions.scope, 'personal'),
+          sql`coalesce(${sessions.profile},'professional') = 'professional'`,
           sql`${sessions.closedAt} is null`,
           sql`not exists (select 1 from ${sessionEvents} removed where removed.session_id = ${conversationEpisodes.sessionId} and removed.type = 'message/removed' and removed.payload->>'promptId' = ${conversationEpisodes.payload}->>'promptId')`,
           query.minPolicyRevision === undefined

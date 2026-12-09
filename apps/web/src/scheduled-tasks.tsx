@@ -450,7 +450,13 @@ export function ScheduledTasks({
           >
             <Select
               options={sessions
-                .filter((s) => s.kind === 'work' && s.scope === 'personal' && !s.scheduledRun)
+                .filter(
+                  (s) =>
+                    s.profile !== 'companion' &&
+                    s.sessionRole !== 'main' &&
+                    s.scope === 'personal' &&
+                    !s.scheduledRun,
+                )
                 .map((s) => ({ value: s.sessionId, label: s.title }))}
             />
           </Form.Item>

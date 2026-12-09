@@ -26,3 +26,4 @@ export * from './personal-assistant/calendar-push.js';
 
 export { createSendMessageTool } from './personal-assistant/send-message-tool.js';
 export { createTelegramFetch } from './telegram-transport.js';
+export * from './profile-tools.js';

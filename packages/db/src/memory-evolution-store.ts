@@ -132,7 +132,7 @@ function sourceFence(
 ): ReturnType<typeof sql> {
   return sql`exists (select 1 from conversation_episodes e join sessions s on s.id = e.session_id
     where e.tenant_id = ${owner.tenantId} and e.user_id = ${owner.userId}
-    and s.tenant_id = e.tenant_id and s.user_id = e.user_id and s.scope = 'personal' and s.closed_at is null
+    and s.tenant_id = e.tenant_id and s.user_id = e.user_id and s.scope = 'personal' and coalesce(s.profile,'professional')='professional' and s.closed_at is null
     and e.payload->>'episodeId' = (${source})->>'sourceEpisodeId'
     and e.payload->>'promptId' = (${source})->>'sourceEventId'
     and e.session_id::text = (${source})->>'sourceSessionId'
@@ -157,6 +157,7 @@ async function sourceAllowed(
         eq(sessions.id, source.sourceSessionId),
         scope(sessions, owner),
         eq(sessions.scope, 'personal'),
+        sql`coalesce(${sessions.profile},'professional')='professional'`,
       ),
     );
   if (!session || session.closedAt) return false;
@@ -259,6 +260,7 @@ async function auditConsolidation(
         eq(sessions.id, journal.sessionId),
         scope(sessions, owner),
         eq(sessions.scope, 'personal'),
+        sql`coalesce(${sessions.profile},'professional')='professional'`,
       ),
     );
   if (!origin || origin.closedAt) fail();

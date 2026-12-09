@@ -225,7 +225,8 @@ export class PgScheduleStore implements ScheduleStore {
       if (
         !source ||
         source.closedAt ||
-        source.kind !== 'work' ||
+        source.profile === 'companion' ||
+        source.sessionRole === 'main' ||
         source.scope !== 'personal' ||
         !source.workspaceUri ||
         !owner ||
@@ -685,8 +686,10 @@ export class PgScheduleStore implements ScheduleStore {
               userId: schedule.userId,
               title: definition.title,
               workspaceUri: source.workspaceUri,
-              kind: 'work',
-              sessionRole: 'task',
+              kind: 'chat',
+              profile: 'professional',
+              workspaceMode: 'selected',
+              sessionRole: 'side',
               creationOperationId: attempt > 1 ? promptId : id,
               originSessionId: source.id,
               scope: 'personal',
@@ -698,8 +701,10 @@ export class PgScheduleStore implements ScheduleStore {
               eventId: randomUUID(),
               at: at.toISOString(),
               workspaceUri: source.workspaceUri,
-              kind: 'work',
-              sessionRole: 'task',
+              kind: 'chat',
+              profile: 'professional',
+              workspaceMode: 'selected',
+              sessionRole: 'side',
               creationOperationId: attempt > 1 ? promptId : id,
               originSessionId: source.id,
             },

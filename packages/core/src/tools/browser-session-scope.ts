@@ -9,7 +9,14 @@ export async function authorizeGuestBrowserSession(
 ): Promise<boolean> {
   signal?.throwIfAborted();
   const session = await metas.get(sessionId);
-  if (!session?.kind || !session.workspaceUri || session.closedAt || session.scope !== 'personal')
+  if (
+    !session ||
+    (!session.profile && !session.kind) ||
+    session.profile === 'companion' ||
+    !session.workspaceUri ||
+    session.closedAt ||
+    session.scope !== 'personal'
+  )
     return false;
   const user = await users.findById(session.userId);
   signal?.throwIfAborted();
@@ -29,14 +36,21 @@ export class PersonalBrowserSessionScope implements BrowserSessionScope {
   async resolve(sessionId: string, signal?: AbortSignal): Promise<string | null> {
     signal?.throwIfAborted();
     const source = await this.metas.get(sessionId);
-    if (!source?.kind || source.closedAt || source.scope === 'team') return null;
+    if (
+      !source ||
+      (!source.profile && !source.kind) ||
+      source.profile === 'companion' ||
+      source.closedAt ||
+      source.scope === 'team'
+    )
+      return null;
     const main = await this.metas.getMain?.(source.tenantId, source.userId);
     signal?.throwIfAborted();
     if (
       !main ||
       main.closedAt ||
       main.scope === 'team' ||
-      main.kind !== 'chat' ||
+      (main.profile ? main.profile === 'companion' : main.kind !== 'chat') ||
       main.sessionRole !== 'main' ||
       main.userId !== source.userId ||
       main.tenantId !== source.tenantId

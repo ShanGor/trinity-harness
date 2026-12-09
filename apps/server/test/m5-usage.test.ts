@@ -135,7 +135,7 @@ async function makeApp(usage: FakeUsage) {
     {
       store,
       workspaceRoot: WS_DIR,
-      createLoop: () =>
+      createLoop: (_sessionId, workspaceRoot) =>
         new CoreAgentLoop({
           llm: new FakeLLM(() => [
             { kind: 'usage', inputTokens: 100, outputTokens: 50 },
@@ -144,7 +144,7 @@ async function makeApp(usage: FakeUsage) {
           model: 'fake/model',
           tools: new CoreToolRegistry(new FakeSandbox()),
           store,
-          workspaceRoot: WS_DIR,
+          workspaceRoot,
           usage,
         }),
       auth: {

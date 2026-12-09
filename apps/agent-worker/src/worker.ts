@@ -117,7 +117,7 @@ export function createTurnHandler(
             action: 'tool/call',
             target: loopEvent.call.name,
             result: 'ok',
-            ...(loopEvent.call.name === 'send_message'
+            ...(meta?.profile === 'companion' || loopEvent.call.name === 'send_message'
               ? {}
               : { detail: { argsPreview: JSON.stringify(loopEvent.call.args).slice(0, 500) } }),
           });

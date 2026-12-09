@@ -4,6 +4,37 @@
 > Walk top to bottom before declaring a release ready; record evidence
 > (command output / screenshot) next to each item.
 
+## Unified conversations and companion continuity (2026-12-09)
+
+- [x] Generate/review/apply migration `0047` locally. Preserve historical kinds,
+      task-role rows and append-only session events; new sessions use profile and
+      immutable workspace mode. No professional memory backfill is performed.
+- [x] Validate owner/space isolation, cross-session recall, durable remember/forget
+      idempotency, suppression of removed Persona/history, blob-only attachments and
+      no companion workspace allocation against PostgreSQL. Registry tests reject
+      unsupported direct calls and a second Search/Fetch before provider preparation,
+      including a reconstructed registry after restart.
+- [x] Run repository regressions: 2,263 passed, 122 skipped; follow-up companion
+      forgetting/registry regressions passed. Skips are not production acceptance.
+- [x] Pass workspace typecheck, repository lint, changed-file formatting, schema
+      drift check and Web production build. Browser fixture verified New profile
+      selection, remember, separate settings and forget; the temporary fixture and
+      task browser were shut down. Real-model/device behavior remains unverified.
+- [ ] Roll matching API, agent-worker and Web builds after migration; exercise
+      Main/Side, selected/automatic workspaces, background approvals/notifications and
+      separate companion memory settings with authenticated deployed accounts.
+- [ ] Accept API-only one-search/one-fetch behavior with the configured real
+      provider, including disabled-provider and denied-egress behavior, cancellation,
+      cost settlement and zero guest/browser allocation. Fixtures establish limits,
+      not provider availability or search quality.
+- [ ] Evaluate real-model crisis, abuse, minor sexual/romantic and dependency
+      scenarios. The committed safety prompt is implemented; fixture prompt checks
+      cannot establish model compliance. Formal family/commercial compliance remains
+      deferred as agreed, without relaxing namespace/tool/identity boundaries.
+- [ ] Accept real-device companion voice continuity and account-style pinning.
+      Profile-specific voice defaults, semantic memory extraction/embeddings and
+      independent nightly companion consolidation are later extensions.
+
 ## Admin personal-session isolation (2026-11-29)
 
 - [x] Remove tenant-wide Admin personal-session access from listing, REST/ACP, inline execution and LLM routing; enforce worker owner/tenant checks. Focused regressions: 76 passed; lint and workspace typechecks passed, including PostgreSQL listing and team membership behavior.

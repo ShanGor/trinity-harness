@@ -172,6 +172,8 @@ export interface ConversationIndexPort {
   ): Promise<void>;
 }
 export const recallReceiptSchema = z.object({
+  namespace: z.enum(['professional', 'companion']).optional(),
+  space: z.string().max(64).optional(),
   version: z.union([z.literal(2), z.literal(3)]).optional(),
   recallMode: z.enum(['lexical', 'hybrid']).optional(),
   evolutionRevision: z.number().int().nonnegative().optional(),

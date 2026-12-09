@@ -57,7 +57,24 @@ export const userSchema = z.object({
 export type User = z.infer<typeof userSchema>;
 export type AuthenticatedUser = User & { credentialVersion?: string };
 
+export const executionProfileSchema = z.enum(['professional', 'companion']);
+export const workspaceModeSchema = z.enum(['auto', 'selected', 'none']);
+export const profileSnapshotSchema = z.object({
+  promptVersion: z.string().min(1).max(100),
+  allowlistVersion: z.string().min(1).max(100),
+  personaRevision: z.number().int().nonnegative().optional(),
+  systemPrompt: z.string().max(24000),
+});
+export type ProfileSnapshot = z.infer<typeof profileSnapshotSchema>;
+
 export const sessionMetaSchema = z.object({
+  profile: executionProfileSchema.optional(),
+  workspaceMode: workspaceModeSchema.optional(),
+  companionSpace: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,64}$/)
+    .optional(),
+  profileSnapshot: profileSnapshotSchema.optional(),
   id: z.uuid(),
   tenantId: z.uuid(),
   userId: z.uuid(),
@@ -107,6 +124,9 @@ export const sessionSummarySchema = sessionMetaSchema
     workspaceUri: true,
     scope: true,
     scopeId: true,
+    profile: true,
+    workspaceMode: true,
+    companionSpace: true,
     kind: true,
     sessionRole: true,
     originSessionId: true,

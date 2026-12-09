@@ -81,7 +81,7 @@ export class TenantLlmRouting implements LlmRoutingPort {
       return { identity, settings: { profileId: creation.llmProfileId } };
     if (
       creation?.type === 'session/created' &&
-      creation.kind === 'work' &&
+      creation.profile !== 'companion' &&
       creation.originSessionId
     ) {
       const origin = await this.metas.get(creation.originSessionId);

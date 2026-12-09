@@ -63,7 +63,7 @@ export function createPersonaTool(deps: {
       });
       ctx.signal?.throwIfAborted();
       const meta = await deps.metas.get(ctx.sessionId);
-      if (!meta || meta.closedAt || meta.scope !== 'personal')
+      if (!meta || meta.closedAt || meta.scope !== 'personal' || meta.profile === 'companion')
         return unavailable('Personal memory is unavailable in this scope.');
       const user = await deps.users.findById(meta.userId);
       if (!user || user.tenantId !== meta.tenantId || user.role === 'viewer')

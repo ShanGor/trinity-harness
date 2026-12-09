@@ -71,7 +71,7 @@ describe.skipIf(!reachable)('explicit conversation memory commands', () => {
 });
 
 describe.skipIf(!reachable)('personal assistant creation API', () => {
-  it('reconciles concurrent creation, preserves the selected kind, and allocates unselected Work workspaces', async () => {
+  it('reconciles concurrent creation, preserves immutable profile, and supports automatic or selected workspaces', async () => {
     const workspaceRoot = await mkdtemp(path.join(tmpdir(), 'trinity-personal-'));
     const metas = new PgSessionMetaStore(db);
     const store = new PgSessionStore(db);
@@ -155,7 +155,7 @@ describe.skipIf(!reachable)('personal assistant creation API', () => {
         headers,
         payload: { kind: 'chat', workspace: { scope: 'personal' } },
       });
-      expect(wrong.statusCode).toBe(400);
+      expect(wrong.statusCode).toBe(201);
       const retry = await app.inject({
         method: 'POST',
         url: '/api/sessions',

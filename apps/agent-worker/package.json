@@ -15,6 +15,7 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
+    "@trinity-harness/companion": "*",
     "@opentelemetry/api": "^1.9.1",
     "@trinity-harness/contracts": "*",
     "@trinity-harness/core": "*",

@@ -14,7 +14,8 @@ export const personalFoldersResponseSchema = z.object({ folders: z.array(z.strin
 export const pendingCreationSchema = z
   .object({
     operationId: z.uuid(),
-    kind: z.enum(['chat', 'work']),
+    kind: z.enum(['chat', 'work']).optional(),
+    profile: z.enum(['professional', 'companion']).optional(),
     policy: z.string().min(1).max(4000),
     workspace: workspaceSelectionSchema.optional(),
     title: z.string().max(200).optional(),

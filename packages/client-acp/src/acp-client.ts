@@ -1,3 +1,4 @@
+import type { CompanionMemoryChange } from '@trinity-harness/shared';
 import {
   capabilityRequestSchema,
   capabilityDecisionSchema,
@@ -417,7 +418,10 @@ export class AcpClient {
     policy?: string,
     workspace?: WorkspaceSelection,
     options?: {
-      kind: 'chat' | 'work';
+      kind?: 'chat' | 'work';
+      profile?: 'professional' | 'companion';
+      workspaceMode?: 'auto' | 'selected' | 'none';
+      companionSpace?: string;
       sessionRole?: 'main' | 'side' | 'task';
       creationOperationId: string;
       originSessionId?: string;
@@ -833,6 +837,36 @@ export class AcpClient {
   }
   async savePersona(change: PersonaChange): Promise<Persona> {
     return personaSchema.parse(await this.assistantRequest('/api/persona', 'PUT', change));
+  }
+  async getCompanionMemory(space = 'default'): Promise<MemorySnapshot> {
+    return memorySnapshotSchema.parse(
+      await this.assistantRequest(`/api/companion/memory?${new URLSearchParams({ space })}`),
+    );
+  }
+  async changeCompanionMemory(
+    change: CompanionMemoryChange,
+    space = 'default',
+  ): Promise<MemorySnapshot> {
+    return memorySnapshotSchema.parse(
+      await this.assistantRequest(
+        `/api/companion/memory?${new URLSearchParams({ space })}`,
+        'POST',
+        change,
+      ),
+    );
+  }
+  async saveCompanionPersona(
+    content: string,
+    expectedRevision: number,
+    space = 'default',
+  ): Promise<Persona> {
+    return personaSchema.parse(
+      await this.assistantRequest(
+        `/api/companion/persona?${new URLSearchParams({ space })}`,
+        'PUT',
+        { content, expectedRevision },
+      ),
+    );
   }
   async getMemory(): Promise<MemorySnapshot> {
     return memorySnapshotSchema.parse(await this.assistantRequest('/api/memory'));

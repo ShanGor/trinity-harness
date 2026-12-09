@@ -88,7 +88,7 @@ export class PgWorkClarificationStore implements WorkClarificationInbox {
             eq(sessions.tenantId, binding.tenantId),
             eq(sessions.userId, binding.userId),
             eq(sessions.scope, 'personal'),
-            eq(sessions.kind, 'work'),
+            sql`coalesce(${sessions.profile},'professional') = 'professional'`,
             isNull(sessions.closedAt),
           ),
         )

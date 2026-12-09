@@ -209,7 +209,7 @@ describe.skipIf(!hasInfra)('M3 approvals over the distributed topology', () => {
           model: 'fake/model',
           tools,
           store,
-          workspaceRoot: WS_DIR,
+          workspaceRoot: (await metas.get(task.sessionId))!.workspaceUri!,
           approvals: new RedisApprovalRequester(redis),
           approvalStore,
         }).run(task.sessionId, task.prompt, sink, {

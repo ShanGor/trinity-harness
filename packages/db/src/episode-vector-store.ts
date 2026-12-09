@@ -23,7 +23,7 @@ function hash(episode: TopicEpisode): string {
 /** Exact same ownership/deletion/exclusion/policy fences as lexical retrieval, before ranking. */
 function eligibility(owner: Identity, query: HistoryQuery): ReturnType<typeof sql> {
   return sql`e.tenant_id = ${owner.tenantId} and e.user_id = ${owner.userId}
-    and s.tenant_id = e.tenant_id and s.user_id = e.user_id and s.scope = 'personal' and s.closed_at is null
+    and s.tenant_id = e.tenant_id and s.user_id = e.user_id and s.scope = 'personal' and coalesce(s.profile,'professional')='professional' and s.closed_at is null
     and not coalesce((e.payload->>'excluded')::boolean, false)
     and not coalesce((select (c.payload->>'excluded')::boolean from episode_changes c where c.tenant_id = e.tenant_id and c.user_id = e.user_id and c.episode_id = e.payload->>'episodeId' order by c.id desc limit 1), false)
     and not exists (select 1 from session_events removed where removed.session_id = e.session_id and removed.type = 'message/removed' and removed.payload->>'promptId' = e.payload->>'promptId')
@@ -78,7 +78,7 @@ export class PgEpisodeVectorStore implements EpisodeVectorPort {
         await tx.execute(sql`select e.payload, e.tenant_id, e.user_id from conversation_episodes e join sessions s on s.id = e.session_id
         left join episode_embeddings v on v.episode_id = (e.payload->>'episodeId')::uuid and v.embedding_model = ${model}
         left join user_personas p on p.tenant_id = e.tenant_id and p.user_id = e.user_id
-        where s.tenant_id = e.tenant_id and s.user_id = e.user_id and s.scope = 'personal' and s.closed_at is null
+        where s.tenant_id = e.tenant_id and s.user_id = e.user_id and s.scope = 'personal' and coalesce(s.profile,'professional')='professional' and s.closed_at is null
         and not coalesce((e.payload->>'excluded')::boolean, false)
         and not coalesce((select (c.payload->>'excluded')::boolean from episode_changes c where c.tenant_id = e.tenant_id and c.user_id = e.user_id and c.episode_id = e.payload->>'episodeId' order by c.id desc limit 1), false)
         and not exists (select 1 from session_events r where r.session_id = e.session_id and r.type = 'message/removed' and r.payload->>'promptId' = e.payload->>'promptId')

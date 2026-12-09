@@ -455,7 +455,7 @@ export function AssistantTasks({
     <section className="assistant-page">
       <Typography.Title level={2}>Tasks</Typography.Title>
       <Typography.Paragraph type="secondary">
-        Open Work to view its recorded execution, approvals and results.
+        Open a conversation to view its recorded execution, approvals and results.
       </Typography.Paragraph>
       <Select
         aria-label="Task workspace filter"
@@ -484,7 +484,7 @@ export function AssistantTasks({
                 session.taskState ?? '',
               )),
         )}
-        locale={{ emptyText: 'No Work tasks yet. Choose New → Work to start one.' }}
+        locale={{ emptyText: 'No tasks yet. Choose New to start a professional conversation.' }}
         renderItem={(session) => (
           <List.Item
             actions={[

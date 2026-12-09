@@ -1,10 +1,12 @@
 > Execution/artifact update (2026-12-09): [Runtime-owned TaskContract design](improve-2026-12-09.md) supersedes task-plan artifact binding and mandatory model bookkeeping for new v3 turns; older descriptions remain historical context.
+>
+> Conversation-model update (2026-12-09): [Unify conversations and add a companion profile](refactor-20261209.md) replaces the Chat/Work creation choice and kind-based capability tiers with role (main/side), profile (professional/companion), workspace (auto/selected/none) and trigger. §1 reflects the target model; later sections retain the historical Chat/Work description.
 
 # Refactor Trinity as a personal assistant
 
-Status: **Assistant foundations and primary flows implemented. Current behavior and remaining rollout work are recorded in §13.**  
+Status: **Assistant foundations and primary flows implemented; conversation-profile unification and companion text/continuity MVP are implemented; deployment acceptance remains open.** Current behavior and remaining rollout work are recorded in §13.
 Date: 2026-10-21
-Revision: Chat is a fully capable ad-hoc task with an automatic workspace; Task can bind to a selected workspace, otherwise it receives its own automatic session folder. This supersedes the earlier conversation-only Chat boundary. Runtime workspace and tool alignment is implemented; see §13.
+Revision: The 2026-12-09 target replaces the Chat/Work product split. A conversation has a role (Main or Side), a profile (professional or companion), an optional workspace and a trigger. Work is no longer a kind; a delegated or scheduled task is a Side professional conversation with a background trigger. Chat and Work remain persisted for replay only. See [refactor-20261209.md](refactor-20261209.md).
 
 This document records the approved product direction and supporting architecture. The implementation now includes durable session kinds, Main chat, independent conversations/work, history and scoped memory. `docs/design.md` §11.5/§21 describes the runtime and persistence changes. Detailed research and future capabilities below remain design guidance where §13 identifies a narrower initial implementation.
 
@@ -14,18 +16,29 @@ This document records the approved product direction and supporting architecture
 
 Trinity opens into **Main chat**, an ongoing personal conversation with the assistant. It remains the same conversation across days. Topic episodes organize its history, dates provide an alternate browsing view, and scoped durable memory retains relevant facts and decisions without resetting the conversation.
 
-The sidebar has one **New** action. It opens a fresh creation screen with **Chat / Work** choices in the main pane. The choice is available only before the new conversation starts. After creation, its kind is immutable and its header displays that kind rather than a switch.
+The sidebar has one **New** action. It creates a Side conversation. The creation panel offers an optional workspace (default: automatic) and a profile (default: professional). It does not ask the user to choose Chat or Work. Role, profile and workspace are persisted before the first turn and are immutable after creation.
 
-**Chat** creates an ad-hoc session with an automatic workspace. **Task** binds to a selected personal or team workspace for coding, long-running research, or other ongoing work. The current UI/API calls this kind **Work** (`work`); that implementation name does not define a different capability tier. Both can be linked to Main chat while keeping their detailed histories separate.
+A conversation is described by four axes:
 
-| Surface        | Purpose                                                            | Workspace                                            | Lifetime                                                                              |
-| -------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Main chat      | Everyday questions, coordination, decisions, and returning results | Automatic durable session workspace                  | One ongoing conversation per user within a tenant; topic history and date browsing    |
-| Side chat      | An ad-hoc request, research, file processing, or troubleshooting   | Automatic durable session workspace                  | Multiple turns; user can archive or reopen it                                         |
-| Work task      | Execute a defined request and produce a result                     | Explicit personal root/subfolder or team space       | Queued/running through a terminal outcome; follow-up runs remain attached to the task |
-| Scheduled task | Define future or recurring Work                                    | Workspace and permissions captured in its definition | A persistent schedule with independently tracked runs                                 |
+| Axis      | Values                          | Meaning                                                            |
+| --------- | ------------------------------- | ------------------------------------------------------------------ |
+| role      | main / side                     | endless personal identity; focused conversation                    |
+| profile   | professional / companion        | prompt, tool projection, memory store, model tier                  |
+| workspace | auto / selected / none          | automatic session folder, chosen personal/team folder, or no files |
+| trigger   | interactive / scheduled / event | current turn, background run, or event-driven run                  |
 
-**Recommendation:** default entry is Main chat; default choice on New is Chat. Work remains a deliberate choice. “Side” describes a conversation's relationship to Main chat, not an internal model subagent.
+**Professional** covers everyday questions, research, coding, file work and delegated tasks, using the full configured tool set subject to policy. **Companion** is a separate product contract: warm conversation and light learning, no workspace or sandbox, no file/shell/browser tools, at most one web search per turn, and its own `companion_*` long-term memory store. It is not a weaker professional mode.
+
+There is no separate Work kind. A delegated or scheduled task is a Side professional conversation with a selected (or automatic) workspace and a background trigger; it appears under Tasks through its execution state, not its kind.
+
+| Surface                  | Purpose                                                            | Workspace                                  | Lifetime                                                                              |
+| ------------------------ | ------------------------------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Main chat                | Everyday questions, coordination, decisions, and returning results | Automatic or explicitly chosen             | One ongoing conversation per user within a tenant; topic history and date browsing    |
+| Side chat (professional) | An ad-hoc request, research, coding, file processing, or task      | Automatic or selected personal/team folder | Multiple turns; user can archive or reopen it                                         |
+| Side chat (companion)    | Company, light conversation and incidental learning                | None                                       | One continuing conversation per owner/space; separate companion memory                |
+| Background run           | Execute a defined or scheduled request and produce a result        | Inherited from its Side conversation       | Queued/running through a terminal outcome; follow-up runs remain attached to the task |
+
+**Recommendation:** default entry is Main chat; default New is a professional Side conversation with an automatic workspace. "Side" describes a conversation's relationship to Main chat, not an internal model subagent. Companion is entered through its own space, not by choosing a mode on every new conversation. See [refactor-20261209.md](refactor-20261209.md) for the full target design.
 
 ## 2. References and what we take from them
 

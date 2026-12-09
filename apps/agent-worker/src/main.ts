@@ -1,3 +1,6 @@
+import { Companion } from '@trinity-harness/companion';
+import { PgCompanionStore } from '@trinity-harness/db';
+import { noWorkspaceSandbox, createCompanionRecallTool } from '@trinity-harness/core';
 import { PgCapabilityChanges } from '@trinity-harness/db';
 import {
   type PermissionPolicy,
@@ -151,6 +154,8 @@ async function main(): Promise<void> {
   });
   const metas = new PgSessionMetaStore(db);
   const memory = new PgMemoryStore(db);
+  const companionMemory = new PgCompanionStore(db);
+  const companion = new Companion(companionMemory, companionMemory, store);
   const calendar = env.SCHEDULING_ENABLED
     ? new PgCalendarStore(db, createCalendarPush(process.env))
     : undefined;
@@ -581,7 +586,28 @@ async function main(): Promise<void> {
         admittedPolicy?.tools[TELEGRAM_LIVE_BROWSER] === 'allowed',
       );
       const publicResearchOnly = telegram !== null && !liveBrowser;
-      const assembly = assemblyFor(workspaceRoot, sessionId, publicResearchOnly);
+      const owner = await metas.get(sessionId);
+      const isCompanion = owner?.profile === 'companion';
+      let assembly: { registry: CoreToolRegistry; skills?: SkillRuntime; lsp?: LspService | null };
+      if (isCompanion) {
+        const registry = new CoreToolRegistry(noWorkspaceSandbox);
+        registry.register(createReadBlobTool(blobStore, attachmentReader, store));
+        registry.register(createCompanionRecallTool({ companion, memory: companionMemory, metas }));
+        registry.register(
+          createBrowserTool({
+            publicResearchOnly: true,
+            now: () => new Date(),
+            store,
+            blobs: blobStore,
+            webResearch: {
+              provider: webResearchProvider,
+              limiter: webResearchLimiter,
+              resolvePreference: async () => 'api',
+            },
+          }),
+        );
+        assembly = { registry };
+      } else assembly = assemblyFor(workspaceRoot, sessionId, publicResearchOnly);
       return new CoreAgentLoop({
         resolveClockTimezone: () => resolveClockTimezone(sessionId),
         resolveToolPreferences: async () => {
@@ -611,9 +637,10 @@ async function main(): Promise<void> {
             ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
               disabledTools: [],
             }),
-            webResearchPreference: publicResearchOnly
-              ? 'api'
-              : await webResearchPreferenceForSession(sessionId),
+            webResearchPreference:
+              isCompanion || publicResearchOnly
+                ? 'api'
+                : await webResearchPreferenceForSession(sessionId),
             ...(sessionPolicy !== undefined ? { sessionPolicy } : {}),
           };
         },
@@ -643,7 +670,8 @@ async function main(): Promise<void> {
         ),
         systemPrompt: env.SYSTEM_PROMPT,
         tools: assembly.registry,
-        personalContext,
+        companion,
+        personalContext: isCompanion ? companion : personalContext,
         stableContextSegments: env.CONTEXT_SEGMENTS_ENABLED,
         sessionMetas: metas,
         skills: assembly.skills,

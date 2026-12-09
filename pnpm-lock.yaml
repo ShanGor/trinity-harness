@@ -81,6 +81,9 @@ importers:
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
+      '@trinity-harness/companion':
+        specifier: '*'
+        version: link:../../packages/companion
       '@trinity-harness/contracts':
         specifier: '*'
         version: link:../../packages/contracts
@@ -269,6 +272,9 @@ importers:
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
+      '@trinity-harness/companion':
+        specifier: '*'
+        version: link:../../packages/companion
       '@trinity-harness/contracts':
         specifier: '*'
         version: link:../../packages/contracts
@@ -419,6 +425,15 @@ importers:
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+
+  packages/companion:
+    dependencies:
+      '@trinity-harness/contracts':
+        specifier: '*'
+        version: link:../contracts
+      zod:
+        specifier: ^4.6.5
+        version: 4.6.5
 
   packages/contracts:
     dependencies:

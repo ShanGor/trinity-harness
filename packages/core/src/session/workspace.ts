@@ -31,7 +31,13 @@ export async function sessionWorkspaceRoot(
   metas?: SessionMetaStore,
 ): Promise<string> {
   if (meta?.closedAt) throw new Error('Session closed');
-  if (meta?.kind !== 'chat') return meta?.workspaceUri ?? deploymentRoot;
+  if (meta?.profile === 'companion') {
+    if (meta.workspaceUri !== null || meta.workspaceMode !== 'none')
+      throw new Error('Invalid companion workspace');
+    return '';
+  }
+  if (meta?.workspaceUri && (meta.profile || meta.kind !== 'chat')) return meta.workspaceUri;
+  if (!meta) return deploymentRoot;
   const directory = await chatWorkspaceDir(deploymentRoot, meta.userId, meta.id);
   if (meta.workspaceUri !== null) {
     if (meta.workspaceUri !== directory) throw new Error('Chat workspace binding mismatch');

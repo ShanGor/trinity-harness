@@ -1,3 +1,4 @@
+import { CompanionMemory } from './companion-memory';
 import { renderReplyDocument } from '@trinity-harness/shared';
 import { PersonalCalendar } from './personal-calendar';
 import { sidebarConversations } from './history-sidebar';
@@ -162,7 +163,10 @@ function workspaceValue(ws: WorkspaceSelection): string {
 }
 
 function workspaceLabel(s: SessionSummary, teams: TeamView[]): string {
-  if (s.kind === 'chat' || s.workspaceUri?.endsWith(`/sessions/${s.userId}/${s.sessionId}`))
+  if (
+    s.workspaceMode === 'auto' ||
+    s.workspaceUri?.endsWith(`/sessions/${s.userId}/${s.sessionId}`)
+  )
     return 'Session workspace';
   if (s.scope !== 'team') {
     const marker = `/${s.userId}/`;
@@ -198,7 +202,8 @@ export default function App() {
     () => window.matchMedia('(max-width: 600px)').matches,
   );
   const [historyWidthRatio, setHistoryWidthRatio] = useState(0.18);
-  const [mode, setMode] = useState<'chat' | 'work'>('chat');
+  const [mode, setMode] = useState<'professional' | 'companion'>('professional');
+  const [memoryProfile, setMemoryProfile] = useState<'professional' | 'companion'>('professional');
   const [page, setPage] = useState<
     | 'conversation'
     | 'tasks'
@@ -680,18 +685,19 @@ export default function App() {
           `trinity.pendingCreation:${user.id}`,
           JSON.stringify({
             operationId: creationOperation.current,
-            kind: mode,
-            policy: mode === 'chat' ? 'workspace-write' : policy,
-            ...(mode === 'work' && workspaceChosen ? { workspace } : {}),
+            profile: mode,
+            policy: mode === 'companion' ? 'workspace-write' : policy,
+            ...(mode === 'professional' && workspaceChosen ? { workspace } : {}),
             ...(title ? { title } : {}),
           }),
         );
       const pending = client.createSession(
         title,
-        mode === 'chat' ? 'workspace-write' : policy,
-        mode === 'work' && workspaceChosen ? workspace : undefined,
+        mode === 'companion' ? 'workspace-write' : policy,
+        mode === 'professional' && workspaceChosen ? workspace : undefined,
         {
-          kind: mode,
+          kind: 'chat',
+          profile: mode,
           creationOperationId: creationOperation.current,
           ...((draftOrigin ?? mainSessionId)
             ? { originSessionId: (draftOrigin ?? mainSessionId)! }
@@ -787,7 +793,7 @@ export default function App() {
     setBusy(false);
     sessionRef.current = null;
     setSessionId(null);
-    setMode('chat');
+    setMode('professional');
     setDraftModelSettings(undefined);
     pendingModelSettings.current = undefined;
     setDraftOrigin(null);
@@ -817,7 +823,7 @@ export default function App() {
           if (saved.success) {
             setCreationPending(true);
             creationOperation.current = saved.data.operationId;
-            setMode(saved.data.kind);
+            setMode(saved.data.profile ?? 'professional');
             setPolicy(saved.data.policy);
             if (saved.data.workspace) {
               setWorkspace(saved.data.workspace);
@@ -827,7 +833,11 @@ export default function App() {
               saved.data.title,
               saved.data.policy,
               saved.data.workspace,
-              { kind: saved.data.kind, creationOperationId: saved.data.operationId },
+              {
+                kind: 'chat',
+                profile: saved.data.profile ?? 'professional',
+                creationOperationId: saved.data.operationId,
+              },
             );
             sessionStorage.removeItem(`trinity.pendingCreation:${user.id}`);
             const draft = sessionStorage.getItem(`trinity.draft:${user.id}:new`);
@@ -1206,7 +1216,8 @@ export default function App() {
         .filter(
           (entry) =>
             entry.originSessionId === mainSessionId &&
-            entry.kind === 'work' &&
+            entry.profile !== 'companion' &&
+            entry.sessionRole !== 'main' &&
             ['queued', 'running', 'needs_approval'].includes(entry.taskState ?? ''),
         )
         .slice(0, 12)
@@ -1236,7 +1247,7 @@ export default function App() {
   const activeSession = sessions.find((s) => s.sessionId === sessionId);
   const activeTitle = activeSession?.title;
   const isMain = !!sessionId && sessionId === mainSessionId;
-  const effectiveMode = activeSession?.kind ?? mode;
+  const effectiveMode = activeSession?.profile ?? (sessionId ? 'professional' : mode);
 
   const chatPanel = (
     <div className="chat-panel" hidden={page !== 'conversation'}>
@@ -1244,21 +1255,21 @@ export default function App() {
         <div className="empty-chat-state">
           <img src="/branding/trinity-logo.png" alt="Trinity logo" />
           <span className="eyebrow">
-            {effectiveMode === 'chat' ? 'A LITTLE CLARITY, A NEW IDEA' : 'FROM IDEA TO DONE'}
+            {effectiveMode === 'companion' ? 'A LITTLE COMPANY, A NEW STORY' : 'FROM IDEA TO DONE'}
           </span>
           <Typography.Title level={2}>
-            {effectiveMode === 'chat'
-              ? 'Where should we begin?'
+            {effectiveMode === 'companion'
+              ? 'What’s on your mind?'
               : 'What would you like to work on?'}
           </Typography.Title>
           <Typography.Text className="empty-chat-description">
-            {effectiveMode === 'chat'
-              ? 'Ask a question, explore an idea, or talk something through.'
+            {effectiveMode === 'companion'
+              ? 'A companion space with its own long-term memory and no workspace.'
               : 'Research a topic, build something, or tackle a task in your workspace.'}
           </Typography.Text>
           <div className="empty-chat-capabilities" aria-label="Things you can work on">
-            {(effectiveMode === 'chat'
-              ? ['Explore an idea', 'Understand a topic', 'Find the right words']
+            {(effectiveMode === 'companion'
+              ? ['Talk together', 'Continue a story', 'Learn through play']
               : ['Research & synthesize', 'Build & refine', 'Review & improve']
             ).map((label) => (
               <span key={label}>{label}</span>
@@ -1289,7 +1300,7 @@ export default function App() {
               key={`${entry.sourceSessionId}-${entry.sourceEventId}`}
               onClick={() => switchSession(entry.sourceSessionId)}
             >
-              {entry.kind === 'work' ? 'Shared Work result' : 'Shared Chat answer'} ↗
+              {'Shared conversation answer'} ↗
             </Button>
           ))}
         </div>
@@ -1297,13 +1308,17 @@ export default function App() {
       {isMain &&
         sessions.some(
           (entry) =>
-            entry.kind === 'work' && !entry.scheduledRun && entry.originSessionId === sessionId,
+            entry.profile !== 'companion' &&
+            entry.sessionRole !== 'main' &&
+            !entry.scheduledRun &&
+            entry.originSessionId === sessionId,
         ) && (
           <div className="linked-work-cards" aria-label="Linked work">
             {sessions
               .filter(
                 (entry) =>
-                  entry.kind === 'work' &&
+                  entry.profile !== 'companion' &&
+                  entry.sessionRole !== 'main' &&
                   !entry.scheduledRun &&
                   entry.originSessionId === sessionId,
               )
@@ -1323,11 +1338,11 @@ export default function App() {
           unless you choose a folder.
         </Typography.Paragraph>
       )}
-      {!sessionId && mode === 'work' && (
+      {!sessionId && mode === 'professional' && (
         <div className="work-setup">
           <Typography.Text strong>Workspace</Typography.Text>
           <Select
-            aria-label="Work workspace"
+            aria-label="Conversation workspace"
             placeholder="Session workspace (automatic)"
             disabled={creationPending}
             value={workspaceChosen ? workspaceValue(workspace) : 'automatic'}
@@ -1365,7 +1380,7 @@ export default function App() {
             </Button>
           )}
           <Select
-            aria-label="Work permissions"
+            aria-label="Conversation permissions"
             value={policy}
             disabled={creationPending}
             onChange={setPolicy}
@@ -1506,7 +1521,9 @@ export default function App() {
                 canQueue={isMain}
                 canSteer={!!sessionId}
                 busy={busy}
-                placeholder={mode === 'chat' ? 'Ask anything…' : 'Describe a task…'}
+                placeholder={
+                  mode === 'companion' ? 'Let’s talk…' : 'Ask anything or describe a task…'
+                }
                 resetVersion={draftResetVersion}
                 voiceTranscribe={transcribeSpeechAudio}
                 onStartVoiceCall={startVoiceCall}
@@ -1616,7 +1633,8 @@ export default function App() {
               <AppstoreOutlined aria-hidden="true" /> Tasks{' '}
               {sessions.filter(
                 (entry) =>
-                  entry.kind === 'work' &&
+                  entry.profile !== 'companion' &&
+                  entry.sessionRole !== 'main' &&
                   ['queued', 'running', 'needs_approval', 'needs_input'].includes(
                     entry.taskState ?? '',
                   ),
@@ -1688,7 +1706,10 @@ export default function App() {
                 { key: 'sign-out', label: 'Sign out', danger: true },
               ],
               onClick: ({ key }) => {
-                if (key === 'memory') setPage('memory');
+                if (key === 'memory') {
+                  setMemoryProfile(activeSession?.profile ?? 'professional');
+                  setPage('memory');
+                }
                 if (key === 'integrations') setIntegrationSettingsOpen(true);
                 if (key === 'tools') setToolSettingsOpen(true);
                 if (key === 'voice') setSpeechSettingsOpen(true);
@@ -1771,8 +1792,8 @@ export default function App() {
             )}
             <div className="workspace-heading">
               {!sessionId && page === 'conversation' ? (
-                <nav className="mode-tabs" aria-label="New conversation type">
-                  {(['chat', 'work'] as const).map((value) => (
+                <nav className="mode-tabs" aria-label="Execution profile">
+                  {(['professional', 'companion'] as const).map((value) => (
                     <Button
                       key={value}
                       disabled={creationPending}
@@ -1783,7 +1804,7 @@ export default function App() {
                         setPage('conversation');
                       }}
                     >
-                      {value === 'chat' ? 'Chat' : 'Work'}
+                      {value === 'professional' ? 'Professional' : 'Companion'}
                     </Button>
                   ))}
                 </nav>
@@ -1794,11 +1815,9 @@ export default function App() {
                       ? 'Main chat'
                       : activeSession?.scheduledRun
                         ? 'Scheduled run'
-                        : activeSession?.kind === 'work'
-                          ? 'Work'
-                          : activeSession?.kind === 'chat'
-                            ? 'Chat'
-                            : 'Existing conversation'
+                        : activeSession?.profile === 'companion'
+                          ? 'Companion'
+                          : 'Side conversation'
                     : page.charAt(0).toUpperCase() + page.slice(1)}
                 </Typography.Text>
               )}
@@ -1850,11 +1869,13 @@ export default function App() {
                       if (user) sessionStorage.setItem(`trinity.draft:${user.id}:new`, brief);
                     }
                     newChat();
-                    setMode(activeSession?.scheduledRun ? 'chat' : 'work');
+                    setMode('professional');
                     setDraftOrigin(source);
                   }}
                 >
-                  {activeSession?.scheduledRun ? 'Discuss this result' : 'Create related Work'}
+                  {activeSession?.scheduledRun
+                    ? 'Discuss this result'
+                    : 'Create related conversation'}
                 </Button>
               )}
               {sessionId &&
@@ -1875,7 +1896,7 @@ export default function App() {
                     Share answer link
                   </Button>
                 )}
-              {sessionId && page === 'conversation' && (
+              {sessionId && page === 'conversation' && activeSession?.workspaceUri && (
                 <WorkspaceBrowser
                   key={sessionId}
                   client={client}
@@ -1989,18 +2010,37 @@ export default function App() {
             <AssistantTasks
               client={client}
               sessions={sessions.filter(
-                (session) => session.kind === 'work' && !session.scheduledRun,
+                (session) =>
+                  session.profile !== 'companion' &&
+                  session.sessionRole !== 'main' &&
+                  !session.scheduledRun,
               )}
               onOpen={switchSession}
             />
           )}
           {page === 'history' && <AssistantHistory client={client} onOpen={switchSession} />}
           {page === 'memory' && (
-            <AssistantMemory
-              client={client}
-              sessionId={sessionId}
-              onOpenScheduled={() => setPage('scheduled')}
-            />
+            <>
+              <Select
+                aria-label="Memory space"
+                style={{ width: 220, margin: '24px 28px 0' }}
+                value={memoryProfile}
+                onChange={setMemoryProfile}
+                options={[
+                  { value: 'professional', label: 'Professional memory' },
+                  { value: 'companion', label: 'Companion memory' },
+                ]}
+              />
+              {memoryProfile === 'companion' ? (
+                <CompanionMemory client={client} />
+              ) : (
+                <AssistantMemory
+                  client={client}
+                  sessionId={sessionId}
+                  onOpenScheduled={() => setPage('scheduled')}
+                />
+              )}
+            </>
           )}
 
           {page === 'calendar' && (
@@ -2180,11 +2220,9 @@ const RecentConversations = memo(function RecentConversations({
                     title={workspaceLabel(s, teams)}
                     style={{ fontSize: 11, lineHeight: '14px' }}
                   >
-                    {s.kind === 'chat'
-                      ? 'Chat'
-                      : s.kind === 'work'
-                        ? `Work · ${s.taskState?.replaceAll('_', ' ') ?? 'draft'}`
-                        : 'Existing conversation'}
+                    {s.profile === 'companion'
+                      ? 'Companion'
+                      : `Professional · ${s.taskState?.replaceAll('_', ' ') ?? 'draft'}`}
                   </Tag>
                 </Flex>
               }

@@ -1,3 +1,6 @@
+import { Companion } from '@trinity-harness/companion';
+import { PgCompanionStore } from '@trinity-harness/db';
+import { noWorkspaceSandbox, createCompanionRecallTool } from '@trinity-harness/core';
 import { PgMessageForwarding, PgCapabilityChanges } from '@trinity-harness/db';
 import { createTelegramFetch } from '@trinity-harness/core';
 import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
@@ -444,6 +447,7 @@ async function main(): Promise<void> {
   const m4LoopExtras = (
     workspaceRoot: string,
     sessionId: string,
+    companionRegistry?: CoreToolRegistry,
   ): ConstructorParameters<typeof CoreAgentLoop>[0] => ({
     resolveClockTimezone: () => resolveClockTimezone(sessionId),
     resolveToolPreferences: async () => {
@@ -456,7 +460,8 @@ async function main(): Promise<void> {
         ...((await auth?.users.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
           disabledTools: [],
         }),
-        webResearchPreference: await webResearchPreferenceForSession(sessionId),
+        webResearchPreference:
+          owner.profile === 'companion' ? 'api' : await webResearchPreferenceForSession(sessionId),
         ...(owner.policy !== undefined ? { sessionPolicy: owner.policy } : {}),
       };
     },
@@ -485,11 +490,12 @@ async function main(): Promise<void> {
       env.modelPricing,
     ),
     systemPrompt: env.SYSTEM_PROMPT,
-    tools: assemblyFor(workspaceRoot, sessionId).registry,
+    tools: companionRegistry ?? assemblyFor(workspaceRoot, sessionId).registry,
+    companion,
     personalContext,
     stableContextSegments: env.CONTEXT_SEGMENTS_ENABLED,
     sessionMetas: auth?.metas,
-    skills: assemblyFor(workspaceRoot, sessionId).skills,
+    skills: companionRegistry ? undefined : assemblyFor(workspaceRoot, sessionId).skills,
     store,
     workspaceRoot,
     spill: { store: blobStore, thresholdBytes: env.SPILL_THRESHOLD_BYTES },
@@ -507,7 +513,8 @@ async function main(): Promise<void> {
     });
   }
 
-  let createLoop: ((sessionId: string, workspaceRoot: string) => CoreAgentLoop) | undefined = (
+  let createLoop:
+    ((sessionId: string, workspaceRoot: string) => Promise<CoreAgentLoop>) | undefined = async (
     sessionId,
     workspaceRoot,
   ) => {
@@ -521,14 +528,39 @@ async function main(): Promise<void> {
       outputTokens: env.MODEL_OUTPUT_TOKENS,
       summaryWindowTokens: env.COMPACTION_CONTEXT_TOKENS ?? env.MODEL_CONTEXT_TOKENS,
     });
+    const owner = await auth?.metas.get(sessionId);
+    const isCompanion = owner?.profile === 'companion';
+    let companionRegistry: CoreToolRegistry | undefined;
+    if (isCompanion) {
+      if (!companion || !companionMemory || !auth) throw new Error('Companion unavailable');
+      companionRegistry = new CoreToolRegistry(noWorkspaceSandbox);
+      companionRegistry.register(createReadBlobTool(blobStore, attachmentReader, store));
+      companionRegistry.register(
+        createCompanionRecallTool({ companion, memory: companionMemory, metas: auth.metas }),
+      );
+      companionRegistry.register(
+        createBrowserTool({
+          publicResearchOnly: true,
+          now: () => new Date(),
+          store,
+          blobs: blobStore,
+          webResearch: {
+            provider: webResearchProvider,
+            limiter: webResearchLimiter,
+            resolvePreference: async () => 'api',
+          },
+        }),
+      );
+    }
     return new CoreAgentLoop({
-      ...m4LoopExtras(workspaceRoot, sessionId),
+      ...m4LoopExtras(workspaceRoot, sessionId, companionRegistry),
       context,
       // Inline mode keeps turns in-process; diagnostics injection mirrors the
       // worker assembly (docs/design.md §9).
-      augmentSystem: assemblyFor(workspaceRoot, sessionId).lsp
-        ? makeDiagnosticsAugment(assemblyFor(workspaceRoot, sessionId).lsp!, () => store)
-        : undefined,
+      augmentSystem:
+        !isCompanion && assemblyFor(workspaceRoot, sessionId).lsp
+          ? makeDiagnosticsAugment(assemblyFor(workspaceRoot, sessionId).lsp!, () => store)
+          : undefined,
     });
   };
 
@@ -571,6 +603,8 @@ async function main(): Promise<void> {
   let environments: EnvironmentController | undefined;
   let promptDispatcher: PgPromptDispatcher | undefined;
   let deferredTools: PgDeferredToolApprovalStore | undefined;
+  let companionMemory: PgCompanionStore | undefined;
+  let companion: Companion | undefined;
   let memory: PgMemoryStore | undefined;
   let conversationIndex: PgConversationIndex | undefined;
   let personalContext: PersonalContextPort | undefined;
@@ -671,6 +705,8 @@ async function main(): Promise<void> {
       );
     }
     memory = new PgMemoryStore(db);
+    companionMemory = new PgCompanionStore(db);
+    companion = new Companion(companionMemory, companionMemory, store);
     conversationIndex = new PgConversationIndex(db);
     personalContext = new PersonalContext(memory, conversationIndex, store);
     teams = new PgTeamStore(db);
@@ -772,6 +808,8 @@ async function main(): Promise<void> {
               apiAvailable: false,
               unavailableReason: 'DeepSeek web research is not configured or currently available.',
             },
+      companion,
+      companionMemory,
       memory,
       memoryEvolution,
       sessionRuns,

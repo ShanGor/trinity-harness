@@ -1,5 +1,5 @@
 import { completedWorkStatus } from './work-status.js';
-import { parsePermissionPolicy } from '@trinity-harness/contracts';
+import { parsePermissionPolicy, profileSnapshotSchema } from '@trinity-harness/contracts';
 import type {
   Identity,
   PermissionPolicy,
@@ -33,8 +33,18 @@ function toMeta(
     userId: row.userId,
     title: row.title,
     workspaceUri: row.workspaceUri,
+    ...(row.profile ? { profile: row.profile as 'professional' | 'companion' } : {}),
+    ...(row.workspaceMode
+      ? { workspaceMode: row.workspaceMode as 'auto' | 'selected' | 'none' }
+      : {}),
+    ...(row.companionSpace ? { companionSpace: row.companionSpace } : {}),
+    ...(row.profileSnapshot
+      ? { profileSnapshot: profileSnapshotSchema.parse(row.profileSnapshot) }
+      : {}),
     ...(row.kind ? { kind: row.kind as 'chat' | 'work' } : {}),
-    ...(row.sessionRole ? { sessionRole: row.sessionRole as 'main' | 'side' | 'task' } : {}),
+    ...(row.sessionRole
+      ? { sessionRole: row.sessionRole === 'task' ? 'side' : (row.sessionRole as 'main' | 'side') }
+      : {}),
     ...(row.creationOperationId ? { creationOperationId: row.creationOperationId } : {}),
     ...(row.originSessionId ? { originSessionId: row.originSessionId } : {}),
     scope: (row.scope as 'personal' | 'team') ?? 'personal',
@@ -68,6 +78,10 @@ export class PgSessionMetaStore implements SessionMetaStore {
       title: meta.title,
       workspaceUri: meta.workspaceUri,
       kind: meta.kind,
+      profile: meta.profile,
+      workspaceMode: meta.workspaceMode,
+      companionSpace: meta.companionSpace,
+      profileSnapshot: meta.profileSnapshot,
       sessionRole: meta.sessionRole,
       creationOperationId: meta.creationOperationId,
       originSessionId: meta.originSessionId,
@@ -127,7 +141,7 @@ export class PgSessionMetaStore implements SessionMetaStore {
         .from(sessions)
         .where(eq(sessions.id, sessionId))
         .for('update');
-      if (!row || row.closedAt || row.kind !== 'chat' || row.scope !== 'personal')
+      if (!row || row.closedAt || row.profile === 'companion' || row.scope !== 'personal')
         throw new Error('Chat workspace unavailable');
       if (row.workspaceUri !== null) {
         if (row.workspaceUri !== workspaceUri) throw new Error('Chat workspace is immutable');

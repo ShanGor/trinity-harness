@@ -35,13 +35,13 @@ function makeApp(isReady?: () => Promise<boolean>) {
     store,
     isReady,
     workspaceRoot: WS_DIR,
-    createLoop: () =>
+    createLoop: (_sessionId, workspaceRoot) =>
       new CoreAgentLoop({
         llm,
         model: 'fake/model',
         tools,
         store,
-        workspaceRoot: WS_DIR,
+        workspaceRoot,
       }),
   });
 }

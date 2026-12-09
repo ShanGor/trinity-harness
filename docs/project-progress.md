@@ -5,6 +5,46 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Unified conversations and companion continuity MVP — 2026-12-09
+
+- New REST, ACP, Telegram and scheduled sessions write `kind=chat` and immutable
+  professional/companion profile plus workspace mode. Main remains professional;
+  automatic directories retain the owner/session path and selected personal/team
+  directories are supported. Historical Work rows/events are unchanged; old task
+  roles project as Side. Tasks, origin routing, approvals and notifications use
+  runtime state/profile rather than new kind-based capability tiers.
+- `packages/companion` owns the safety/persona prompt snapshot, capability
+  projection and bounded continuity selection through contracts-only dependencies.
+  Both inline and distributed roots assemble a denied workspace port, attachment
+  reads, companion-only recall and API-only search/fetch. A durable per-prompt
+  journal limits search/fetch to one each before provider reservation; direct
+  forbidden calls also fail closed. No Sandbox, guest, folder, skill, delegation,
+  calendar or IM tool is allocated to companion turns.
+- Migration `0047` was generated, reviewed and applied to the local development
+  database. Six physically separate `companion_*` shelves retain explicit facts,
+  personas, append-only revisions and indexed completed turns by owner/space.
+  Selection receipts are replayable and revalidated before dispatch; forgetting,
+  Persona removals, source removal and closed sources fence later recall.
+  Forget commands cannot resurrect their text through indexed history/dialogue.
+  Professional memory/consolidation queries exclude companion sources.
+- Web has one New entry with Professional/Companion selection and optional
+  professional workspace controls, separate memory settings, profile labels and
+  request-usage reporting. Existing account TTS style and active-call pinning are
+  reused; no new voice protocol or model-routing profile is introduced.
+- Validation: repository suite passed **2,263 tests** (122 environment/opt-in
+  skips), including legacy approvals, distributed execution and memory policies;
+  the subsequent forget-command regression passed with the companion/registry
+  tests. Workspace typecheck, repository lint, changed-file formatting, schema drift
+  check and the Web production build passed. The build retains its existing large
+  chunk warning. A disposable authenticated browser fixture verified profile
+  creation, a committed remember command, companion memory settings and forgetting;
+  it issued no real-provider requests and was shut down afterwards.
+- Open release gates: matching server/worker/Web rollout, real-provider search,
+  real-model child/crisis/abuse/dependency tone and real-device voice continuity.
+  Semantic extraction, embeddings and independent nightly companion consolidation
+  remain later extensions; episodic memory and explicit remember/forget work
+  independently of `MEMORY_EVOLUTION_ENABLED` today. No commit or push was made.
+
 ### PostgreSQL 18, release checks, and Telegram Work pilot — 2026-12-05
 
 - Adopted PostgreSQL 18 with pgvector for the deployment baseline and repository CI workflow. CI checks extension availability, migrates disposable baseline, LLM and memory databases independently, and gates the Web build and Helm render.

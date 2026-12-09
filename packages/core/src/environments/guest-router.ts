@@ -145,7 +145,8 @@ export class FirecrackerGuestRouter implements GuestRequestPort {
       !meta?.workspaceUri ||
       meta.closedAt ||
       meta.scope === 'team' ||
-      !meta.kind ||
+      meta.profile === 'companion' ||
+      (!meta.profile && !meta.kind) ||
       !user ||
       user.tenantId !== meta.tenantId ||
       user.role === 'viewer'

@@ -309,6 +309,10 @@ export const sessions = pgTable(
     userId: uuid('user_id').notNull(),
     title: text('title').notNull().default(''),
     workspaceUri: text('workspace_uri'),
+    profile: text('profile'),
+    workspaceMode: text('workspace_mode'),
+    companionSpace: text('companion_space'),
+    profileSnapshot: jsonb('profile_snapshot'),
     kind: text('kind'),
     sessionRole: text('session_role'),
     creationOperationId: uuid('creation_operation_id'),
@@ -331,7 +335,7 @@ export const sessions = pgTable(
   (t) => [
     check(
       'sessions_kind_workspace_check',
-      sql`((kind is null and session_role is null and workspace_uri is not null) or (kind = 'chat' and session_role in ('main', 'side') and scope = 'personal' and scope_id is null) or (kind = 'work' and session_role = 'task' and workspace_uri is not null)) is true`,
+      sql`((profile is null and ((kind is null and session_role is null and workspace_uri is not null) or (kind = 'chat' and session_role in ('main', 'side') and scope = 'personal' and scope_id is null) or (kind = 'work' and session_role = 'task' and workspace_uri is not null))) or (kind = 'chat' and profile in ('professional','companion') and session_role in ('main','side') and ((profile = 'professional' and workspace_mode in ('auto','selected') and workspace_uri is not null and companion_space is null) or (profile = 'companion' and session_role = 'side' and workspace_mode = 'none' and workspace_uri is null and scope = 'personal' and scope_id is null and companion_space ~ '^[a-zA-Z0-9_-]{1,64}$' and profile_snapshot is not null)))) is true`,
     ),
     index('sessions_scope_idx').on(t.scope, t.scopeId),
     uniqueIndex('sessions_operation_key').on(t.tenantId, t.userId, t.creationOperationId),
@@ -910,5 +914,93 @@ export const telegramChatTurns = pgTable(
   (table) => [
     uniqueIndex('telegram_chat_turns_update').on(table.connectionId, table.updateId),
     index('telegram_chat_turns_delivery').on(table.connectionId, table.state, table.nextAt),
+  ],
+);
+
+/** Physically isolated companion shelves. No professional memory table is reused. */
+export const companionMemoryOwners = pgTable(
+  'companion_memory_owners',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    space: text('space').notNull(),
+    revision: integer('revision').notNull().default(0),
+    suppressionRevision: integer('suppression_revision').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.userId, t.space] })],
+);
+export const companionMemories = pgTable(
+  'companion_memories',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    space: text('space').notNull(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [index('companion_memories_owner_idx').on(t.tenantId, t.userId, t.space)],
+);
+export const companionMemoryEvents = pgTable(
+  'companion_memory_events',
+  {
+    operationId: uuid('operation_id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    space: text('space').notNull(),
+    revision: integer('revision').notNull(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [
+    uniqueIndex('companion_memory_events_revision_key').on(
+      t.tenantId,
+      t.userId,
+      t.space,
+      t.revision,
+    ),
+  ],
+);
+export const companionPersonas = pgTable(
+  'companion_personas',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    space: text('space').notNull(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.userId, t.space] })],
+);
+export const companionPersonaEvents = pgTable(
+  'companion_persona_events',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    space: text('space').notNull(),
+    revision: integer('revision').notNull(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [
+    uniqueIndex('companion_persona_events_revision_key').on(
+      t.tenantId,
+      t.userId,
+      t.space,
+      t.revision,
+    ),
+  ],
+);
+export const companionEpisodes = pgTable(
+  'companion_episodes',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    tenantId: uuid('tenant_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    space: text('space').notNull(),
+    sessionId: uuid('session_id').notNull(),
+    promptId: uuid('prompt_id').notNull(),
+    payload: jsonb('payload').notNull(),
+  },
+  (t) => [
+    uniqueIndex('companion_episodes_prompt_key').on(t.sessionId, t.promptId),
+    index('companion_episodes_owner_idx').on(t.tenantId, t.userId, t.space, t.id),
   ],
 );

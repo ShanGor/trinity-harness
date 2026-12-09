@@ -95,9 +95,14 @@ export class AttachmentService implements AttachmentReader {
       input.sessionId,
       async (signal) => {
         signal.throwIfAborted();
-        const baseSandbox: SandboxPort = input.sandbox ?? new LocalSandbox(input.workspaceRoot);
-        const sandbox = baseSandbox.withSignal?.(signal) ?? baseSandbox;
         const history = await this.events.load(input.sessionId);
+        const blobOnly = history.some(
+          (event) => event.type === 'session/created' && event.profile === 'companion',
+        );
+        const baseSandbox: SandboxPort | undefined = blobOnly
+          ? undefined
+          : (input.sandbox ?? new LocalSandbox(input.workspaceRoot));
+        const sandbox = baseSandbox?.withSignal?.(signal) ?? baseSandbox;
         if (history.some((event) => event.type === 'session/closed'))
           throw new Error('Session closed');
         let record = await this.catalog.find(input.sessionId, input.operationId);
@@ -137,9 +142,11 @@ export class AttachmentService implements AttachmentReader {
         await this.blobs.putImmutable!(poolKey(record), input.data);
         await this.catalog.ready(sha256, size);
         signal.throwIfAborted();
-        if (record.writeStarted) {
+        if (blobOnly) {
+          // Immutable blob handle only; no companion file or guest is created.
+        } else if (record.writeStarted) {
           // Unknown writes are never repeated. Reconcile the exact reserved path or fail closed.
-          if (!(await this.matches(sandbox, record)))
+          if (!(await this.matches(sandbox!, record)))
             throw Object.assign(
               new Error(
                 'Upload workspace write is uncertain; inspect the reserved file before retrying',

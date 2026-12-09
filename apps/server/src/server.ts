@@ -1,3 +1,11 @@
+import { registerCompanionApi } from './companion-api.js';
+import {
+  executionProfileSchema,
+  workspaceModeSchema,
+  type CompanionPort,
+  type CompanionMemoryStore,
+  type CompanionPersonaStore,
+} from '@trinity-harness/contracts';
 import { registerMessagingApi } from './messaging-api.js';
 import type { ManualMessagePort, CapabilityChangePort } from '@trinity-harness/contracts';
 import {
@@ -182,6 +190,12 @@ export const NIL_TENANT = '00000000-0000-0000-0000-000000000000';
 
 /** Inbound payload validation at the HTTP boundary (AGENTS.md §5). */
 const createSessionSchema = z.object({
+  profile: executionProfileSchema.optional(),
+  workspaceMode: workspaceModeSchema.optional(),
+  companionSpace: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,64}$/)
+    .optional(),
   kind: z.enum(['chat', 'work']).optional(),
   sessionRole: z.enum(['main', 'side', 'task']).optional(),
   creationOperationId: z.uuid().optional(),
@@ -771,6 +785,8 @@ export interface ServerDeps {
   environmentMaintenance?: EnvironmentMaintenancePort;
   firecrackerMaintenanceToken?: string;
   sessionRuns?: SessionRunPort | undefined;
+  companion?: CompanionPort;
+  companionMemory?: CompanionMemoryStore & CompanionPersonaStore;
   memory?: MemoryStorePort | undefined;
   memoryEvolution?: MemoryEvolutionStorePort | undefined;
   conversationIndex?: ConversationIndexPort | undefined;
@@ -778,7 +794,7 @@ export interface ServerDeps {
   workspaceRoot: string;
   workspaceSandbox?: (sessionId: string, root: string) => SandboxPort;
   /** Inline mode (M1/tests): runs the Loop in this process, sandboxed to the session workspace. */
-  createLoop?: (sessionId: string, workspaceRoot: string) => AgentLoop;
+  createLoop?: (sessionId: string, workspaceRoot: string) => AgentLoop | Promise<AgentLoop>;
   /** Distributed mode (M2): enqueue turns for agent-worker. */
   queue?: AgentTaskQueue;
   /** Distributed SSE: durable session-event replay + live deltas. */
@@ -1306,9 +1322,11 @@ export async function buildServer(
               const meta = await auth?.metas.get(ordered.sessionId);
               if (!meta || meta.closedAt || meta.sessionRole !== 'main')
                 throw new Error('Main chat unavailable');
-              await deps.createLoop!(
-                ordered.sessionId,
-                await workspaceRootFor(meta, ordered.sessionId),
+              await (
+                await deps.createLoop!(
+                  ordered.sessionId,
+                  await workspaceRootFor(meta, ordered.sessionId),
+                )
               ).run(ordered.sessionId, ordered.prompt, sinkFor(ordered.sessionId), {
                 signal,
                 actor: ordered.actor,
@@ -1499,7 +1517,8 @@ export async function buildServer(
     const creation = (await deps.store.loadRange(sessionId, { afterSeq: 0, toSeq: 1 }))[0]?.event;
     if (creation?.type === 'session/created') {
       if (creation.workspaceUri) return creation.workspaceUri;
-      if (creation.kind === 'chat') throw new Error('Chat workspace unavailable');
+      if (creation.profile === 'companion') return '';
+      throw new Error('Session workspace unavailable');
     }
     return deps.workspaceRoot;
   };
@@ -1586,21 +1605,18 @@ export async function buildServer(
           deps.store,
           task,
           async (ordered) => {
-            await deps.createLoop!(meta.id, await workspaceRootFor(meta, ordered.sessionId)).run(
-              meta.id,
-              ordered.prompt,
-              sinkFor(meta.id),
-              {
-                signal,
-                actor: ordered.actor,
-                tenantId: ordered.tenantId,
-                policy: ordered.policy,
-                promptSeq: ordered.promptSeq,
-                cancellationSeq: ordered.cancellationSeq,
-                contextGuard: executionGuard(ordered.sessionId, ordered.actor),
-                content: ordered.content,
-              },
-            );
+            await (
+              await deps.createLoop!(meta.id, await workspaceRootFor(meta, ordered.sessionId))
+            ).run(meta.id, ordered.prompt, sinkFor(meta.id), {
+              signal,
+              actor: ordered.actor,
+              tenantId: ordered.tenantId,
+              policy: ordered.policy,
+              promptSeq: ordered.promptSeq,
+              cancellationSeq: ordered.cancellationSeq,
+              contextGuard: executionGuard(ordered.sessionId, ordered.actor),
+              content: ordered.content,
+            });
           },
           signal,
         ),
@@ -1786,6 +1802,9 @@ export async function buildServer(
           createdAt: m.createdAt,
           workspaceUri: m.workspaceUri,
           kind: m.kind,
+          profile: m.profile ?? 'professional',
+          workspaceMode: m.workspaceMode,
+          companionSpace: m.companionSpace,
           sessionRole: m.sessionRole,
           taskState: m.taskState,
           scheduledRun: m.scheduledRun,
@@ -1970,6 +1989,7 @@ export async function buildServer(
     }
   }
 
+  registerCompanionApi(app, deps.companionMemory);
   registerMemoryEvolutionApi(app, { evolution: deps.memoryEvolution, memory: deps.memory });
   app.get('/api/persona/history', async (req, reply) => {
     if (!req.identity || !deps.memory?.personaHistory)
@@ -2137,18 +2157,28 @@ export async function buildServer(
     }
     let sessionId = newId();
     const identity = req.identity;
-    const kind = body.data.kind;
-    const sessionRole =
-      body.data.sessionRole ?? (kind === 'chat' ? 'side' : kind === 'work' ? 'task' : undefined);
+    const kind = 'chat' as const;
+    const profile = body.data.profile ?? 'professional';
+    const sessionRole = body.data.sessionRole === 'main' ? 'main' : 'side';
+    const workspaceMode =
+      body.data.workspaceMode ??
+      (profile === 'companion' ? 'none' : body.data.workspace ? 'selected' : 'auto');
+    const companionSpace =
+      profile === 'companion' ? (body.data.companionSpace ?? 'default') : undefined;
     if (identity && !hasCapability(identity.role, 'assistant.run'))
       return reply.code(403).send({ error: 'viewer role is read-only' });
     if (
-      (kind === 'chat' && (body.data.workspace || sessionRole === 'task')) ||
-      (kind === 'work' && sessionRole !== 'task') ||
-      (!kind && sessionRole) ||
-      (sessionRole === 'main' && kind !== 'chat')
+      (profile === 'companion' &&
+        (sessionRole === 'main' || body.data.workspace || workspaceMode !== 'none' || !identity)) ||
+      (profile === 'professional' &&
+        (workspaceMode === 'none' ||
+          body.data.companionSpace ||
+          (workspaceMode === 'auto' && body.data.workspace) ||
+          (workspaceMode === 'selected' && !body.data.workspace)))
     )
-      return reply.code(400).send({ error: 'invalid session kind, role or workspace' });
+      return reply.code(400).send({ error: 'invalid profile, role or workspace' });
+    if (profile === 'companion' && (!deps.companion || !deps.companionMemory))
+      return reply.code(503).send({ error: 'Companion runtime unavailable' });
     if (
       body.data.originSessionId &&
       !(await authorizeSession(body.data.originSessionId, identity, reply))
@@ -2174,6 +2204,10 @@ export async function buildServer(
             at: existing.createdAt,
             workspaceUri: existing.workspaceUri,
             kind: existing.kind,
+            profile: existing.profile,
+            workspaceMode: existing.workspaceMode,
+            companionSpace: existing.companionSpace,
+            profileSnapshot: existing.profileSnapshot,
             sessionRole: existing.sessionRole,
             creationOperationId: existing.creationOperationId,
             originSessionId: existing.originSessionId,
@@ -2215,7 +2249,9 @@ export async function buildServer(
       scopeId = team.id;
     }
     let workspaceDir: string | null;
-    if (!ws) {
+    if (profile === 'companion') {
+      workspaceDir = null;
+    } else if (!ws) {
       workspaceDir = await chatWorkspaceDir(deps.workspaceRoot, scopeOwnerId, sessionId);
     } else if (scope === 'personal' && identity) {
       try {
@@ -2233,11 +2269,23 @@ export async function buildServer(
       await mkdir(workspaceDir, { recursive: true });
     }
 
+    const profileSnapshot =
+      profile === 'companion'
+        ? await deps.companion!.profileSnapshot({
+            tenantId: identity!.tenantId,
+            userId: identity!.userId,
+            space: companionSpace!,
+          })
+        : undefined;
     if (auth && !existing) {
       // Ownership row first; the event log references it by id.
       try {
         await auth.metas.create({
           kind,
+          profile,
+          workspaceMode,
+          companionSpace,
+          profileSnapshot,
           sessionRole,
           creationOperationId: operationId,
           originSessionId: body.data.originSessionId,
@@ -2271,6 +2319,10 @@ export async function buildServer(
           at: new Date().toISOString(),
           workspaceUri: existing ? existing.workspaceUri : workspaceDir,
           kind: existing ? existing.kind : kind,
+          profile: existing ? existing.profile : profile,
+          workspaceMode: existing ? existing.workspaceMode : workspaceMode,
+          companionSpace: existing ? existing.companionSpace : companionSpace,
+          profileSnapshot: existing ? existing.profileSnapshot : profileSnapshot,
           sessionRole: existing ? existing.sessionRole : sessionRole,
           creationOperationId: existing ? existing.creationOperationId : operationId,
           originSessionId: existing ? existing.originSessionId : body.data.originSessionId,
@@ -2285,7 +2337,9 @@ export async function buildServer(
       userId: identity?.userId ?? 'anonymous',
       sessionId,
       action: 'session/created',
-      ...(body.data.title !== undefined ? { target: body.data.title } : {}),
+      ...(profile !== 'companion' && body.data.title !== undefined
+        ? { target: body.data.title }
+        : {}),
       result: 'ok',
     });
     return reply.code(201).send({ sessionId });
@@ -2318,7 +2372,7 @@ export async function buildServer(
           at: new Date().toISOString(),
           sourceSessionId: id,
           sourceEventId: body.data.eventId,
-          kind: granted.meta?.kind === 'work' ? 'work' : 'chat',
+          kind: 'chat',
         },
       ],
       { actor: req.identity.userId },
@@ -2328,7 +2382,7 @@ export async function buildServer(
       sessionId: main.id,
       sourceSessionId: id,
       sourceEventId: body.data.eventId,
-      kind: granted.meta?.kind === 'work' ? 'work' : 'chat',
+      kind: 'chat',
     });
     return { ok: true };
   });
@@ -2764,7 +2818,7 @@ export async function buildServer(
     );
     if (revision) broadcastRevision(sessionId, revisionEvents, promptId, content);
     const sink = sinkFor(sessionId);
-    const loop = deps.createLoop(sessionId, await workspaceRootFor(granted.meta, sessionId));
+    const loop = await deps.createLoop(sessionId, await workspaceRootFor(granted.meta, sessionId));
     runInline(sessionId, (signal) =>
       loop.run(sessionId, body.data.text, sink, {
         signal,
@@ -2875,6 +2929,8 @@ export async function buildServer(
       if (!sessionId) return;
       const granted = await authorizeSession(sessionId, req.identity, reply);
       if (!granted) return;
+      if (granted.meta?.profile === 'companion')
+        return reply.code(409).send({ error: 'This conversation has no workspace' });
       const parsed = workspaceDocumentRequestSchema.safeParse(req.body);
       if (!parsed.success || (!parsed.data.path && parsed.data.operation !== 'archive'))
         return reply.code(400).send({ error: 'Invalid document request' });
@@ -2996,7 +3052,10 @@ export async function buildServer(
             filename: query.data.filename ?? 'attachment',
             origin: query.data.origin,
             workspaceRoot,
-            sandbox: deps.workspaceSandbox?.(sessionId, workspaceRoot),
+            sandbox:
+              granted.meta?.profile === 'companion'
+                ? undefined
+                : deps.workspaceSandbox?.(sessionId, workspaceRoot),
             actor: identity?.userId ?? 'anonymous',
             signal: AbortSignal.timeout(120_000),
           });
@@ -4533,6 +4592,10 @@ export async function buildServer(
               userId: identity!.userId,
               title: '',
               workspaceUri: cwd,
+              kind: 'chat',
+              profile: 'professional',
+              sessionRole: 'side',
+              workspaceMode: 'selected',
             });
           }
           await deps.store.append(
@@ -4544,6 +4607,10 @@ export async function buildServer(
                 eventId: newId(),
                 at: new Date().toISOString(),
                 workspaceUri: cwd,
+                kind: 'chat',
+                profile: 'professional',
+                sessionRole: 'side',
+                workspaceMode: 'selected',
               },
             ],
             { actor: identity?.userId ?? 'anonymous' },
@@ -4610,7 +4677,10 @@ export async function buildServer(
                   filename: 'attachment',
                   origin: 'file',
                   workspaceRoot,
-                  sandbox: deps.workspaceSandbox?.(sessionId, workspaceRoot),
+                  sandbox:
+                    granted.meta?.profile === 'companion'
+                      ? undefined
+                      : deps.workspaceSandbox?.(sessionId, workspaceRoot),
                 });
               });
               for (const block of content ?? []) {
@@ -4749,7 +4819,7 @@ export async function buildServer(
             });
           } else if (deps.createLoop) {
             const sink = sinkFor(granted.sessionId);
-            const loop = deps.createLoop(
+            const loop = await deps.createLoop(
               granted.sessionId,
               await workspaceRootFor(granted.meta, granted.sessionId),
             );

@@ -6,6 +6,7 @@ import tseslint from 'typescript-eslint';
 const packageDependencies = {
   'client-acp': ['shared'],
   contracts: [],
+  companion: ['contracts'],
   core: ['contracts', 'shared'],
   db: ['contracts', 'shared'],
   'media-gateway': ['contracts'],

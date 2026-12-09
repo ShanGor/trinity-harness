@@ -74,7 +74,7 @@ export class PgDeferredToolApprovalStore
           eq(sessions.id, owner.sessionId),
           eq(sessions.userId, owner.userId),
           eq(sessions.tenantId, owner.tenantId),
-          eq(sessions.kind, 'work'),
+          sql`coalesce(${sessions.profile},'professional') = 'professional'`,
           eq(sessions.scope, 'personal'),
           isNull(sessions.closedAt),
         ),

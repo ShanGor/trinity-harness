@@ -1,3 +1,4 @@
+import { executionProfileSchema, workspaceModeSchema, profileSnapshotSchema } from './identity.js';
 import { capabilityContinuationSchema, deliveryViewSchema } from './messaging-continuity.js';
 import { configurableToolSchema } from './identity.js';
 import { llmSessionSettingsSchema, llmRouteReceiptSchema } from './llm-configuration.js';
@@ -64,6 +65,13 @@ export const modelUsageEventSchema = z.object({
 export const sessionCreatedEventSchema = z.object({
   ...baseFields,
   type: z.literal('session/created'),
+  profile: executionProfileSchema.optional(),
+  workspaceMode: workspaceModeSchema.optional(),
+  companionSpace: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,64}$/)
+    .optional(),
+  profileSnapshot: profileSnapshotSchema.optional(),
   llmProfileId: z.uuid().optional(),
   workspaceUri: z.string().min(1).nullable(),
   kind: z.enum(['chat', 'work']).optional(),

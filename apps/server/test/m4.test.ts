@@ -40,7 +40,7 @@ describe('buildServer M4', () => {
       store,
       workspaceRoot: dir,
       blobs: new LocalBlobStore(blobDir),
-      createLoop: () =>
+      createLoop: (_sessionId, workspaceRoot) =>
         new CoreAgentLoop({
           llm: new Proxy(llm, {
             get(target, prop, receiver) {
@@ -56,7 +56,7 @@ describe('buildServer M4', () => {
           model: 'fake/model',
           tools,
           store,
-          workspaceRoot: dir,
+          workspaceRoot,
         }),
     });
     const address = await app.listen({ port: 0, host: '127.0.0.1' });
@@ -226,9 +226,10 @@ describe('buildServer M4', () => {
     // The loop ran inline; its model request must carry the image block.
     await new Promise((r) => setTimeout(r, 50));
     expect(lastRequest).not.toBeNull();
-    expect(lastRequest!.messages[0]!.blocks).toEqual([
-      { kind: 'image', uri: 'blob://fake-key', mimeType: 'image/png' },
-    ]);
+    expect(
+      lastRequest!.messages.find((message) => message.role === 'user' && message.blocks?.length)
+        ?.blocks,
+    ).toEqual([{ kind: 'image', uri: 'blob://fake-key', mimeType: 'image/png' }]);
 
     // The committed log entry carries the blocks (replayable, §7).
     const log = await store.load(sessionId);
@@ -279,7 +280,10 @@ describe('buildServer M4', () => {
     // references only (docs/design.md §10).
     expect(image.uri).toMatch(/^blob:\/\//);
     expect(file.uri).toBe('blob://existing');
-    expect(lastRequest!.messages[0]!.blocks).toEqual([
+    expect(
+      lastRequest!.messages.find((message) => message.role === 'user' && message.blocks?.length)
+        ?.blocks,
+    ).toEqual([
       { kind: 'image', uri: image.uri, mimeType: 'image/png' },
       { kind: 'file', uri: 'blob://existing', mimeType: 'application/pdf' },
     ]);
@@ -315,13 +319,13 @@ it('refuses generic HTTP access to browser evidence and private model input arti
     store: new MemorySessionStore(),
     workspaceRoot: root,
     blobs,
-    createLoop: () =>
+    createLoop: (_sessionId, workspaceRoot) =>
       new CoreAgentLoop({
         store: new MemorySessionStore(),
         tools: new CoreToolRegistry(new FakeSandbox()),
         llm: new FakeLLM(() => textChunks('done')),
         model: 'fake/model',
-        workspaceRoot: root,
+        workspaceRoot,
       }),
   });
   try {

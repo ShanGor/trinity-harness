@@ -258,3 +258,6 @@ export type {
   MessagePreview,
   MessageSource,
 } from '@trinity-harness/contracts';
+
+export { companionMemoryChangeSchema } from '@trinity-harness/contracts';
+export type { CompanionMemoryChange } from '@trinity-harness/contracts';

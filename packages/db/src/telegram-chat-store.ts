@@ -35,7 +35,7 @@ function ownedChat(connection: TelegramConnection) {
     eq(sessions.tenantId, connection.tenantId),
     eq(sessions.userId, connection.userId),
     eq(sessions.scope, 'personal'),
-    eq(sessions.kind, 'chat'),
+    sql`coalesce(${sessions.profile},'professional') = 'professional'`,
   );
 }
 
@@ -62,7 +62,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
       .where(
         and(
           eq(sessions.id, sessionId),
-          eq(sessions.kind, 'chat'),
+          sql`coalesce(${sessions.profile},'professional') = 'professional'`,
           eq(sessions.scope, 'personal'),
           sql`exists (select 1 from ${turns} where ${turns.sessionId} = ${sessions.id})`,
         ),
@@ -153,6 +153,8 @@ export class PgTelegramChatStore implements TelegramChatStore {
           title: 'Telegram',
           scope: 'personal',
           kind: 'chat',
+          profile: 'professional',
+          workspaceMode: 'auto',
           sessionRole: 'side',
           workspaceUri: null,
           policy: 'workspace-write',
@@ -163,6 +165,8 @@ export class PgTelegramChatStore implements TelegramChatStore {
           at: time,
           workspaceUri: null,
           kind: 'chat',
+          profile: 'professional',
+          workspaceMode: 'auto',
           sessionRole: 'side',
         });
       }

@@ -608,7 +608,7 @@ describe('chat typing and streaming performance', () => {
     await type(container.querySelector('textarea')!, 'Save research notes');
     await click(container.querySelector('.ant-sender-actions-btn'));
     expect(JSON.parse(sessionStorage.getItem('trinity.pendingCreation:user')!)).toMatchObject({
-      kind: 'chat',
+      profile: 'professional',
       policy: 'workspace-write',
     });
   });
@@ -625,6 +625,7 @@ describe('chat typing and streaming performance', () => {
     await act(async () => root.render(createElement(AntdApp, null, createElement(App))));
     expect(fake.createSession).toHaveBeenCalledWith('Pending Chat', 'read-only', undefined, {
       kind: 'chat',
+      profile: 'professional',
       creationOperationId: operationId,
     });
     expect(sessionStorage.getItem('trinity.pendingCreation:user')).toBeNull();
@@ -709,7 +710,7 @@ describe('chat typing and streaming performance', () => {
     expect(document.body.querySelector('.ant-message-notice')).toBeNull();
     expect(container.querySelector('.response-streaming')).toBeNull();
   });
-  it('switches Chat and Work only in New while preserving the composer and draft', async () => {
+  it('switches execution profiles only in New while preserving the composer and draft', async () => {
     await click(
       Array.from(container.querySelectorAll('.sidebar-navigation button')).find(
         (button) => button.textContent === 'Main chat',
@@ -719,19 +720,38 @@ describe('chat typing and streaming performance', () => {
     await click(container.querySelector('.new-chat-button'));
     const textarea = container.querySelector('textarea')!;
     await type(textarea, 'A question to keep');
-    expect(textarea.placeholder).toBe('Ask anything…');
+    expect(textarea.placeholder).toBe('Ask anything or describe a task…');
     await click(container.querySelector('.mode-tabs button:nth-child(2)'));
     expect(
       container.querySelector('.mode-tabs button:nth-child(2)')?.getAttribute('aria-pressed'),
     ).toBe('true');
-    expect(container.textContent).toContain('What would you like to work on?');
+    expect(container.textContent).toContain('What’s on your mind?');
     expect(container.querySelector('textarea')).toBe(textarea);
     expect(textarea.value).toBe('A question to keep');
-    expect(textarea.placeholder).toBe('Describe a task…');
+    expect(textarea.placeholder).toBe('Let’s talk…');
     expect(container.querySelector('.new-chat-button')?.textContent?.trim()).toBe('New');
     await click(container.querySelector('.mode-tabs button:first-child'));
     expect(textarea.value).toBe('A question to keep');
-    expect(container.textContent).toContain('Where should we begin?');
+    expect(container.textContent).toContain('What would you like to work on?');
+  });
+
+  it('creates a companion conversation with no workspace and preserves the chosen profile', async () => {
+    await click(container.querySelector('.new-chat-button'));
+    await click(container.querySelector('.mode-tabs button:nth-child(2)'));
+    expect(container.querySelector('.work-setup')).toBeNull();
+    const textarea = container.querySelector('textarea')!;
+    await type(textarea, 'Tell me a story');
+    await act(async () =>
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }),
+      ),
+    );
+    expect(fake.createSession).toHaveBeenCalledWith(
+      expect.anything(),
+      'workspace-write',
+      undefined,
+      expect.objectContaining({ kind: 'chat', profile: 'companion' }),
+    );
   });
 
   it('returns from Scheduled to the live conversation with its draft intact', async () => {
@@ -778,19 +798,17 @@ describe('chat typing and streaming performance', () => {
     expect(container.textContent).toContain('Calendar background response');
   });
 
-  it('puts Work setup in New and audit in the account menu', async () => {
+  it('puts professional workspace setup in New and audit in the account menu', async () => {
     expect(container.querySelector('[aria-label="Workspace for the next session"]')).toBeNull();
     expect(container.querySelector('.workspace-controls .account-menu-trigger')).toBeNull();
     expect(container.querySelector('.sidebar-account .account-menu-trigger')).not.toBeNull();
     await click(container.querySelector('.new-chat-button'));
-    await click(container.querySelector('.mode-tabs button:nth-child(2)'));
-    expect(container.querySelector('[aria-label="Work workspace"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="Work permissions"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Conversation workspace"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Conversation permissions"]')).not.toBeNull();
   });
 
-  it('creates Work without a folder choice using an automatic session workspace', async () => {
+  it('creates a professional conversation without a folder choice using an automatic session workspace', async () => {
     await click(container.querySelector('.new-chat-button'));
-    await click(container.querySelector('.mode-tabs button:nth-child(2)'));
     expect(container.textContent).toContain('Session workspace (automatic)');
     const textarea = container.querySelector('textarea')!;
     await act(async () => {
@@ -807,7 +825,7 @@ describe('chat typing and streaming performance', () => {
       expect.anything(),
       'workspace-write',
       undefined,
-      expect.objectContaining({ kind: 'work' }),
+      expect.objectContaining({ kind: 'chat', profile: 'professional' }),
     );
   });
 
@@ -1151,7 +1169,7 @@ describe('chat typing and streaming performance', () => {
 
   it('shows task guidance and composing shortcuts without submitting a prompt', () => {
     expect(container.querySelector('.empty-chat-description')?.textContent).toContain(
-      'explore an idea',
+      'Research a topic',
     );
     expect(container.querySelector('.composer-hint')?.textContent).toContain('Shift + Enter');
     expect(fake.sendPrompt).not.toHaveBeenCalled();
@@ -1545,7 +1563,7 @@ it('opens history in the main view with the original prompt and independent draf
     });
   await click(container.querySelector('.history-title'));
   expect(container.querySelector('.side-conversation')).toBeNull();
-  expect(container.querySelector('.workspace-heading')?.textContent).toContain('Work');
+  expect(container.querySelector('.workspace-heading')?.textContent).toContain('Side conversation');
   expect(container.querySelector('.user-message-heading')?.parentElement?.textContent).toContain(
     'Original input\nwith another line',
   );

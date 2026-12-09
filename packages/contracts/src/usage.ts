@@ -46,6 +46,7 @@ export const usageCostSchema = z.object({
 export type UsageCost = z.infer<typeof usageCostSchema>;
 
 export const modelUsageSchema = z.object({
+  profile: z.enum(['professional', 'companion']).optional(),
   route: llmRouteReceiptSchema.optional(),
   requestId: z.uuid(),
   promptId: z.uuid(),

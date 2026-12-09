@@ -204,7 +204,7 @@ async function makeApp() {
     {
       store,
       workspaceRoot: WS_DIR,
-      createLoop: () =>
+      createLoop: (_sessionId, workspaceRoot) =>
         new CoreAgentLoop({
           // Fresh scripts per loop: concurrent turns never share a script queue.
           llm: new FakeLLM(
@@ -214,7 +214,7 @@ async function makeApp() {
           model: 'fake/model',
           tools: new CoreToolRegistry(sandbox),
           store,
-          workspaceRoot: WS_DIR,
+          workspaceRoot,
         }),
       auth: { tokens: new HmacTokenService('test-secret-0123456789abcdef'), users, metas, hasher },
       audit,

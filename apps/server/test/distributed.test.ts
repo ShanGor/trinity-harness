@@ -181,7 +181,9 @@ describe.skipIf(!hasInfra)('M2 distributed topology (integration)', () => {
           model: 'fake/model',
           tools,
           store,
-          workspaceRoot: WS_DIR,
+          workspaceRoot: (await store.load(task.sessionId)).flatMap((event) =>
+            event.type === 'session/created' && event.workspaceUri ? [event.workspaceUri] : [],
+          )[0]!,
         }).run(task.sessionId, task.prompt, sink, { actor: task.actor });
       },
       testQueueName,

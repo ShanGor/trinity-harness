@@ -197,7 +197,8 @@ export const UsagePanel = memo(function UsagePanel({
                   {record.route
                     ? ` · ${record.route.deploymentName ?? 'Configured deployment'} · ${record.route.profileName ?? (record.route.selection === 'default' ? 'Default model' : 'Selected model')} · ${record.route.reason === 'pin' ? 'pinned' : record.route.reason}`
                     : ''}{' '}
-                  · {record.purpose} · {costs(record.cost ? [record.cost] : [])}
+                  · {record.profile ?? 'professional'} · {record.purpose} ·{' '}
+                  {costs(record.cost ? [record.cost] : [])}
                 </span>
                 {record.timings && (
                   <small>

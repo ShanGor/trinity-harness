@@ -150,20 +150,18 @@ export function SessionSettingsModal({
                   children:
                     settings.sessionRole === 'main'
                       ? 'Main chat'
-                      : settings.kind === 'work'
-                        ? 'Work'
-                        : settings.kind === 'chat'
-                          ? 'Chat'
-                          : 'Existing conversation',
+                      : settings.profile === 'companion'
+                        ? 'Companion'
+                        : 'Professional',
                 },
                 {
                   key: 'workspace',
                   label: 'Workspace',
                   children:
                     settings.workspaceUri ||
-                    (settings.kind === 'chat'
+                    (settings.profile !== 'companion'
                       ? 'Assigned automatically before first use'
-                      : 'Workspace unavailable'),
+                      : 'No workspace'),
                 },
                 {
                   key: 'visibility',
@@ -171,7 +169,7 @@ export function SessionSettingsModal({
                   children:
                     settings.scope === 'team'
                       ? `Shared with team · ${team?.name ?? settings.scopeId ?? 'Team workspace'}`
-                      : 'Personal · you and tenant administrators',
+                      : 'Personal · only you',
                 },
               ]}
             />

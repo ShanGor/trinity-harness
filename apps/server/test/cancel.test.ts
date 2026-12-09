@@ -111,7 +111,9 @@ describe('Stop cancellation', () => {
         model: 'fake/model',
         tools: new CoreToolRegistry(new FakeSandbox()),
         store,
-        workspaceRoot: '/tmp',
+        workspaceRoot: (await store.load(id)).flatMap((event) =>
+          event.type === 'session/created' && event.workspaceUri ? [event.workspaceUri] : [],
+        )[0]!,
       });
       const task = tasks[0]!;
       expect(

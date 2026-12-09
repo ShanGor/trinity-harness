@@ -106,6 +106,8 @@ export class PersonalContext implements PersonalContextPort {
     private readonly archival?: MemoryEvolutionStorePort,
   ) {}
   async validate(meta: SessionMeta, receipt: RecallReceipt, signal?: AbortSignal): Promise<void> {
+    if (meta.profile === 'companion' || receipt.namespace === 'companion')
+      throw new Error('Professional memory scope mismatch');
     signal?.throwIfAborted();
     const identity: Identity = { tenantId: meta.tenantId, userId: meta.userId, role: 'member' };
     const snapshot = await this.memory.snapshot(identity);
@@ -226,6 +228,7 @@ export class PersonalContext implements PersonalContextPort {
     dialogueCharacters = 32_000,
     segmentConfiguration?: string,
   ): Promise<RecallReceipt> {
+    if (meta.profile === 'companion') throw new Error('Professional memory scope mismatch');
     signal?.throwIfAborted();
     // Team execution receives no personal profile or personal history.
     if (meta.scope === 'team')

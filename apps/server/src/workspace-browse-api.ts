@@ -32,6 +32,8 @@ export function registerWorkspaceBrowseRoutes(
       if (!sessionId) return;
       const granted = await authorizeSession(sessionId, req.identity, reply);
       if (!granted) return;
+      if (granted.meta?.profile === 'companion')
+        return reply.code(409).send({ error: 'This conversation has no workspace' });
       const query = z
         .object({ path: workspacePathSchema.default('') })
         .strict()

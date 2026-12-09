@@ -150,7 +150,7 @@ export class PgWorkNotificationStore {
             eq(sessions.userId, notices.userId),
             eq(sessions.tenantId, notices.tenantId),
             eq(sessions.scope, 'personal'),
-            eq(sessions.kind, 'work'),
+            sql`coalesce(${sessions.profile},'professional') = 'professional'`,
             isNull(sessions.closedAt),
           ),
         )

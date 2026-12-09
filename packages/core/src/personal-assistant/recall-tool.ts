@@ -71,7 +71,7 @@ export function createRecallTool(deps: {
     execute: async (args, ctx): Promise<ToolResult> => {
       ctx.signal?.throwIfAborted();
       const meta = await deps.metas.get(ctx.sessionId);
-      if (!meta || meta.closedAt || meta.scope === 'team')
+      if (!meta || meta.closedAt || meta.scope === 'team' || meta.profile === 'companion')
         return {
           isError: true,
           value: {
