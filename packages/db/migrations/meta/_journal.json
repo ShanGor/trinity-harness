@@ -337,6 +337,13 @@
       "when": 1796823886191,
       "tag": "0047_premium_franklin_richards",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796826177544,
+      "tag": "0048_aberrant_hellfire_club",
+      "breakpoints": true
     }
   ]
 }

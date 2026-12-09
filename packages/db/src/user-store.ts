@@ -8,6 +8,8 @@ import type {
   UserUpdateOutcome,
 } from '@trinity-harness/contracts';
 import {
+  conversationPreferencesSchema,
+  type ConversationPreferences,
   toolPreferencesSchema,
   type ToolPreferences,
   historicalRoleSchema,
@@ -216,6 +218,33 @@ export class PgUserStore implements UserStore {
         return 'email_taken';
       throw error;
     }
+  }
+
+  async getConversationPreferences(
+    tenantId: string,
+    userId: string,
+  ): Promise<ConversationPreferences> {
+    const [row] = await this.db
+      .select({ profile: users.conversationProfile })
+      .from(users)
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
+      .limit(1);
+    if (!row) throw new Error('Conversation preferences unavailable');
+    return conversationPreferencesSchema.parse(row);
+  }
+
+  async setConversationPreferences(
+    tenantId: string,
+    userId: string,
+    preferences: ConversationPreferences,
+  ): Promise<boolean> {
+    const parsed = conversationPreferencesSchema.parse(preferences);
+    const rows = await this.db
+      .update(users)
+      .set({ conversationProfile: parsed.profile })
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, userId), eq(users.disabled, false)))
+      .returning({ id: users.id });
+    return rows.length === 1;
   }
 
   async getToolPreferences(tenantId: string, userId: string): Promise<ToolPreferences> {

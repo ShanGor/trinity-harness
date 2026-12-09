@@ -5,10 +5,35 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Account conversation mode and Main date heading — 2026-12-09
+
+- Main's header follows the date at the top of the visible transcript, using the
+  existing prompt-date groups and account timezone. It no longer repeats the Main
+  title. History retains its topic grouping; no daily generated title is added.
+- The global Professional / Companion selector is available on Main and other
+  pages. Authenticated account preferences persist through UserStore and restore
+  before Main creation on login/reload; window focus refreshes another client's
+  changes. New and sidebar shortcuts follow the selected profile. Read/save
+  failures remain visible; New drafts and each Main's draft survive switching.
+- Each owner/profile has one immutable Main, with historical null profiles treated
+  as professional. Professional Main remains the browser anchor. Companion Main
+  reuses ordered prompt execution, isolated memory and denied workspace tools.
+  Switching does not rewrite existing sessions or change running/scheduled work.
+- Migration `0048` was generated, reviewed and applied to the local database;
+  schema generation reports no drift. Full regressions passed **2,267 tests**
+  (122 environment/opt-in skips); workspace typecheck, lint and Web build passed.
+  The existing large-chunk build warning remains. Focused regressions were rerun
+  after the final UI/account-lifecycle refinements.
+- A disposable authenticated browser fixture verified scroll dates, Main mode
+  selection, logout/login persistence and desktop/390px layouts. Header actions
+  collapse before they can cover the global selector. No provider requests or
+  guest/browser-runtime changes were involved. Matching application rollout and
+  deployed-account acceptance remain open.
+
 ### Unified conversations and companion continuity MVP — 2026-12-09
 
 - New REST, ACP, Telegram and scheduled sessions write `kind=chat` and immutable
-  professional/companion profile plus workspace mode. Main remains professional;
+  professional/companion profile plus workspace mode. Each profile has its own Main;
   automatic directories retain the owner/session path and selected personal/team
   directories are supported. Historical Work rows/events are unchanged; old task
   roles project as Side. Tasks, origin routing, approvals and notifications use

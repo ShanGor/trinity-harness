@@ -1,3 +1,4 @@
+import { conversationPreferencesSchema } from '@trinity-harness/contracts';
 import { registerCompanionApi } from './companion-api.js';
 import {
   executionProfileSchema,
@@ -2107,7 +2108,17 @@ export async function buildServer(
 
   app.get('/api/main-chat', async (req, reply) => {
     if (!auth || !req.identity) return reply.code(401).send({ error: 'authentication required' });
-    const meta = await auth.metas.getMain?.(req.identity.tenantId, req.identity.userId);
+    const query = z
+      .object({ profile: executionProfileSchema.optional() })
+      .strict()
+      .safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid profile' });
+    const profile =
+      query.data.profile ??
+      (await auth.users.getConversationPreferences?.(req.identity.tenantId, req.identity.userId))
+        ?.profile ??
+      'professional';
+    const meta = await auth.metas.getMain?.(req.identity.tenantId, req.identity.userId, profile);
     return { sessionId: meta?.id ?? null };
   });
 
@@ -2158,7 +2169,13 @@ export async function buildServer(
     let sessionId = newId();
     const identity = req.identity;
     const kind = 'chat' as const;
-    const profile = body.data.profile ?? 'professional';
+    const profile =
+      body.data.profile ??
+      (identity && auth
+        ? (await auth.users.getConversationPreferences?.(identity.tenantId, identity.userId))
+            ?.profile
+        : undefined) ??
+      'professional';
     const sessionRole = body.data.sessionRole === 'main' ? 'main' : 'side';
     const workspaceMode =
       body.data.workspaceMode ??
@@ -2168,8 +2185,7 @@ export async function buildServer(
     if (identity && !hasCapability(identity.role, 'assistant.run'))
       return reply.code(403).send({ error: 'viewer role is read-only' });
     if (
-      (profile === 'companion' &&
-        (sessionRole === 'main' || body.data.workspace || workspaceMode !== 'none' || !identity)) ||
+      (profile === 'companion' && (body.data.workspace || workspaceMode !== 'none' || !identity)) ||
       (profile === 'professional' &&
         (workspaceMode === 'none' ||
           body.data.companionSpace ||
@@ -2190,7 +2206,7 @@ export async function buildServer(
         ? await auth.metas.findByOperation?.(identity.tenantId, identity.userId, operationId)
         : null;
     if (!existing && identity && auth && sessionRole === 'main')
-      existing = await auth.metas.getMain?.(identity.tenantId, identity.userId);
+      existing = await auth.metas.getMain?.(identity.tenantId, identity.userId, profile);
     if (existing) {
       if (existing.closedAt)
         return reply.code(409).send({ error: 'creation operation belongs to a closed session' });
@@ -2304,7 +2320,7 @@ export async function buildServer(
             ? await auth.metas.findByOperation?.(identity.tenantId, identity.userId, operationId)
             : null;
         if (!existing && identity && sessionRole === 'main')
-          existing = await auth.metas.getMain?.(identity.tenantId, identity.userId);
+          existing = await auth.metas.getMain?.(identity.tenantId, identity.userId, profile);
         if (!existing) throw error;
         sessionId = existing.id;
       }
@@ -2354,7 +2370,11 @@ export async function buildServer(
     const body = z.object({ eventId: z.uuid() }).strict().safeParse(req.body);
     if (!body.success)
       return reply.code(400).send({ error: 'Select a completed answer to share.' });
-    const main = await auth.metas.getMain?.(req.identity.tenantId, req.identity.userId);
+    const main = await auth.metas.getMain?.(
+      req.identity.tenantId,
+      req.identity.userId,
+      granted.meta?.profile ?? 'professional',
+    );
     if (!main || main.id === id || main.closedAt)
       return reply.code(409).send({ error: 'Main chat is unavailable.' });
     const events = await deps.store.load(id);
@@ -3278,6 +3298,41 @@ export async function buildServer(
     },
   });
   registerTelegramIntegration(app, deps.telegramIntegration);
+
+  app.get('/api/me/conversation-preferences', async (req, reply) => {
+    if (!req.identity) return reply.code(401).send({ error: 'authentication required' });
+    if (!auth?.users.getConversationPreferences)
+      return reply.code(501).send({ error: 'conversation preferences unavailable' });
+    try {
+      return await auth.users.getConversationPreferences(
+        req.identity.tenantId,
+        req.identity.userId,
+      );
+    } catch {
+      return reply.code(503).send({ error: 'conversation preferences unavailable' });
+    }
+  });
+  app.put('/api/me/conversation-preferences', async (req, reply) => {
+    if (!req.identity) return reply.code(401).send({ error: 'authentication required' });
+    if (req.identity.role === 'viewer')
+      return reply.code(403).send({ error: 'viewer role is read-only' });
+    const parsed = conversationPreferencesSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid conversation preferences' });
+    if (!auth?.users.setConversationPreferences)
+      return reply.code(501).send({ error: 'conversation preferences unavailable' });
+    if (parsed.data.profile === 'companion' && (!deps.companion || !deps.companionMemory))
+      return reply.code(503).send({ error: 'Companion runtime unavailable' });
+    try {
+      const saved = await auth.users.setConversationPreferences(
+        req.identity.tenantId,
+        req.identity.userId,
+        parsed.data,
+      );
+      return saved ? parsed.data : reply.code(404).send({ error: 'user not found' });
+    } catch {
+      return reply.code(503).send({ error: 'conversation preferences unavailable' });
+    }
+  });
 
   app.get('/api/me/tool-preferences', async (req, reply) => {
     if (!req.identity) return reply.code(401).send({ error: 'authentication required' });

@@ -1,3 +1,8 @@
+import {
+  conversationPreferencesSchema,
+  type ConversationPreferences,
+  type ExecutionProfile,
+} from '@trinity-harness/shared';
 import type { CompanionMemoryChange } from '@trinity-harness/shared';
 import {
   capabilityRequestSchema,
@@ -444,8 +449,9 @@ export class AcpClient {
     return body.sessionId;
   }
 
-  async ensureMainChat(): Promise<string> {
-    return this.createSession('Main chat', 'workspace-write', undefined, {
+  async ensureMainChat(profile: ExecutionProfile = 'professional'): Promise<string> {
+    return this.createSession(undefined, 'workspace-write', undefined, {
+      profile,
       kind: 'chat',
       sessionRole: 'main',
       creationOperationId: newId(),
@@ -781,6 +787,28 @@ export class AcpClient {
           ...input,
           operationId: input.operationId ?? newId(),
         }),
+      ),
+    );
+  }
+
+  async getConversationPreferences(signal?: AbortSignal): Promise<ConversationPreferences> {
+    return conversationPreferencesSchema.parse(
+      await this.assistantRequest(
+        '/api/me/conversation-preferences',
+        'GET',
+        undefined,
+        AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]),
+      ),
+    );
+  }
+  async setConversationPreferences(
+    preferences: ConversationPreferences,
+  ): Promise<ConversationPreferences> {
+    return conversationPreferencesSchema.parse(
+      await this.assistantRequest(
+        '/api/me/conversation-preferences',
+        'PUT',
+        conversationPreferencesSchema.parse(preferences),
       ),
     );
   }

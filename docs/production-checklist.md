@@ -4,6 +4,23 @@
 > Walk top to bottom before declaring a release ready; record evidence
 > (command output / screenshot) next to each item.
 
+## Account mode and Main header follow-up (2026-12-09)
+
+- [x] Generate, review and apply migration `0048` locally: account profile preference,
+      one Main per owner/profile, and companion Main without a workspace. Preserve
+      old Main identity and append-only events; keep professional browser anchoring.
+- [x] Verify concurrent Main creation, account/tenant preference isolation, persistence
+      across server instances, companion Main queued execution, separate drafts,
+      failed saves, scroll dates and account-timezone regrouping. Full suite:
+      2,267 passed, 122 skipped; typecheck, lint, schema drift and Web build passed.
+- [x] Inspect desktop and 390px authenticated fixture UI; verify Main switching and
+      logout/login persistence without a provider call. Fix header action overlap
+      and keep the visible date readable on mobile.
+- [ ] Deploy migration `0048` with matching API, worker and Web builds. Exercise
+      both existing professional Main and new companion Main on a deployed account;
+      verify account restoration on another device and background task continuity.
+      Guest images and Browser Runtime do not change in this increment.
+
 ## Unified conversations and companion continuity (2026-12-09)
 
 - [x] Generate/review/apply migration `0047` locally. Preserve historical kinds,

@@ -12,6 +12,8 @@ import {
   PgConversationIndex,
   PgMemoryStore,
   PgSessionMetaStore,
+  PgSessionRuns,
+  PgUserStore,
   PgSessionStore,
 } from '@trinity-harness/db';
 import {
@@ -221,11 +223,13 @@ describe.skipIf(!reachable)('companion isolation and unified creation', () => {
     const professionalSelect = vi.fn(async () => {
       throw new Error('Professional memory must not run');
     });
+    const sessionRuns = new PgSessionRuns(pool);
     const app = await buildServer({
       store,
       workspaceRoot: root,
       companion,
       companionMemory: memory,
+      sessionRuns: { run: sessionRuns.run.bind(sessionRuns) },
       workspaceSandbox,
       blobs: new LocalBlobStore(path.join(root, 'blobs')),
       createLoop: (sessionId, workspaceRoot) =>
@@ -252,7 +256,7 @@ describe.skipIf(!reachable)('companion isolation and unified creation', () => {
         method: 'POST',
         url: '/api/sessions',
         headers,
-        payload: { profile: 'companion', creationOperationId: randomUUID() },
+        payload: { profile: 'companion', sessionRole: 'main', creationOperationId: randomUUID() },
       });
       expect(result.statusCode).toBe(201);
       const id = result.json<{ sessionId: string }>().sessionId;
@@ -260,7 +264,7 @@ describe.skipIf(!reachable)('companion isolation and unified creation', () => {
         profile: 'companion',
         workspaceMode: 'none',
         workspaceUri: null,
-        sessionRole: 'side',
+        sessionRole: 'main',
         kind: 'chat',
       });
       expect(await readdir(root)).not.toContain('sessions');
@@ -297,7 +301,6 @@ describe.skipIf(!reachable)('companion isolation and unified creation', () => {
         (await store.load(id)).filter((event) => event.type === 'memory/selection')[0],
       ).toMatchObject({ receipt: { namespace: 'companion' } });
       for (const payload of [
-        { profile: 'companion', sessionRole: 'main' },
         { profile: 'companion', workspace: { scope: 'personal' } },
         { profile: 'professional', workspaceMode: 'none' },
       ])
@@ -317,6 +320,138 @@ describe.skipIf(!reachable)('companion isolation and unified creation', () => {
         sessionRole: 'side',
         workspaceMode: 'auto',
       });
+    } finally {
+      await app.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it('persists account mode across server instances and keeps one isolated Main per profile', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'trinity-account-mode-'));
+    const db = createDb(pool);
+    const users = new PgUserStore(db, { hash: async (text) => text, verify: async () => true });
+    const tenantId = randomUUID();
+    const owner = await users.createUser({
+      tenantId,
+      email: `${randomUUID()}@example.invalid`,
+      passwordHash: 'test',
+      role: 'member',
+    });
+    const peer = await users.createUser({
+      tenantId,
+      email: `${randomUUID()}@example.invalid`,
+      passwordHash: 'test',
+      role: 'member',
+    });
+    const store = new PgSessionStore(db);
+    const metas = new PgSessionMetaStore(db);
+    const memory = new PgCompanionStore(db);
+    const companion = new Companion(memory, memory, store);
+    const identity: Identity = { tenantId, userId: owner.id, role: 'member' };
+    const build = () =>
+      buildServer({
+        workspaceRoot: root,
+        store,
+        companion,
+        companionMemory: memory,
+        blobs: new LocalBlobStore(path.join(root, 'blobs')),
+        auth: {
+          metas,
+          users,
+          tokens: { verify: async () => identity, issue: async () => 'token' },
+          hasher: { hash: async (text) => text, verify: async () => true },
+        },
+      });
+    let app = await build();
+    const headers = { authorization: 'Bearer token' };
+    const preference = '/api/me/conversation-preferences';
+    try {
+      expect((await app.inject({ url: preference, headers })).json()).toEqual({
+        profile: 'professional',
+      });
+      expect(
+        (
+          await app.inject({
+            method: 'PUT',
+            url: preference,
+            headers,
+            payload: { profile: 'invalid' },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(
+        (await app.inject({ method: 'PUT', url: preference, payload: { profile: 'companion' } }))
+          .statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await app.inject({
+            method: 'PUT',
+            url: preference,
+            headers,
+            payload: { profile: 'companion' },
+          })
+        ).json(),
+      ).toEqual({ profile: 'companion' });
+      await app.close();
+      app = await build();
+      expect((await app.inject({ url: preference, headers })).json()).toEqual({
+        profile: 'companion',
+      });
+      expect(await users.getConversationPreferences(tenantId, peer.id)).toEqual({
+        profile: 'professional',
+      });
+      expect(
+        await users.setConversationPreferences(randomUUID(), owner.id, { profile: 'professional' }),
+      ).toBe(false);
+      await expect(users.getConversationPreferences(randomUUID(), owner.id)).rejects.toThrow();
+      const create = (profile?: 'professional' | 'companion') =>
+        app.inject({
+          method: 'POST',
+          url: '/api/sessions',
+          headers,
+          payload: { sessionRole: 'main', profile, creationOperationId: randomUUID() },
+        });
+      const results = await Promise.all([create(), create()]);
+      expect(results.map((result) => result.statusCode)).toEqual([201, 201]);
+      const companionId = results[0]!.json<{ sessionId: string }>().sessionId;
+      expect(results[1]!.json().sessionId).toBe(companionId);
+      expect(await metas.getMain(tenantId, owner.id, 'companion')).toMatchObject({
+        id: companionId,
+        profile: 'companion',
+        workspaceUri: null,
+      });
+      expect(
+        (await store.load(companionId)).filter((event) => event.type === 'session/created'),
+      ).toHaveLength(1);
+      expect((await app.inject({ url: '/api/main-chat', headers })).json()).toEqual({
+        sessionId: companionId,
+      });
+      const professionalId = (await create('professional')).json<{ sessionId: string }>().sessionId;
+      expect(professionalId).not.toBe(companionId);
+      // Shared-browser callers still anchor at the professional Main.
+      expect((await metas.getMain(tenantId, owner.id))?.id).toBe(professionalId);
+      expect(
+        (await app.inject({ url: '/api/main-chat?profile=professional', headers })).json(),
+      ).toEqual({ sessionId: professionalId });
+      expect(
+        (
+          await app.inject({
+            method: 'PUT',
+            url: preference,
+            headers,
+            payload: { profile: 'professional' },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect((await create()).json().sessionId).toBe(professionalId);
+      expect(await metas.get(companionId)).toMatchObject({
+        profile: 'companion',
+        workspaceUri: null,
+      });
+      expect(
+        (await app.inject({ method: 'DELETE', url: `/api/sessions/${companionId}`, headers }))
+          .statusCode,
+      ).toBe(409);
     } finally {
       await app.close();
       await rm(root, { recursive: true, force: true });

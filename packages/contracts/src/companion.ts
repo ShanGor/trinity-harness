@@ -42,7 +42,7 @@ export interface CompanionPort extends PersonalContextPort {
   profileSnapshot(scope: CompanionScope): Promise<ProfileSnapshot>;
 }
 export function companionScope(meta: SessionMeta): CompanionScope {
-  if (meta.profile !== 'companion' || meta.scope === 'team' || meta.sessionRole === 'main')
+  if (meta.profile !== 'companion' || meta.scope === 'team')
     throw new Error('Companion scope unavailable');
   return companionScopeSchema.parse({ ...meta, space: meta.companionSpace ?? 'default' });
 }

@@ -203,6 +203,13 @@ export default function App() {
   );
   const [historyWidthRatio, setHistoryWidthRatio] = useState(0.18);
   const [mode, setMode] = useState<'professional' | 'companion'>('professional');
+  const [modeLoading, setModeLoading] = useState(true);
+  const [modeSaving, setModeSaving] = useState(false);
+  const modeChangePending = useRef(false);
+  const modeChangeGeneration = useRef(0);
+  const accountId = useRef(user?.id);
+  accountId.current = user?.id;
+  const [visibleDate, setVisibleDate] = useState<{ sessionId: string; date: string } | null>(null);
   const [memoryProfile, setMemoryProfile] = useState<'professional' | 'companion'>('professional');
   const [page, setPage] = useState<
     | 'conversation'
@@ -649,6 +656,11 @@ export default function App() {
     conversationCache.current.clear();
     timelineHistory.current.clear();
     setMainSessionId(null);
+    setMode('professional');
+    setModeLoading(true);
+    modeChangeGeneration.current++;
+    modeChangePending.current = false;
+    setModeSaving(false);
     streamRef.current?.close();
     setUserManagementOpen(false);
     setUser(null);
@@ -677,6 +689,8 @@ export default function App() {
 
   const ensureSession = useCallback(
     async (title?: string): Promise<string> => {
+      if (modeLoading || modeChangePending.current)
+        throw new Error('Account mode is still loading.');
       if (sessionRef.current) return sessionRef.current;
       if (creationPromise.current) return creationPromise.current;
       setCreationPending(true);
@@ -729,6 +743,7 @@ export default function App() {
       activateSession,
       mainSessionId,
       mode,
+      modeLoading,
       policy,
       refreshSessions,
       workspace,
@@ -793,7 +808,6 @@ export default function App() {
     setBusy(false);
     sessionRef.current = null;
     setSessionId(null);
-    setMode('professional');
     setDraftModelSettings(undefined);
     pendingModelSettings.current = undefined;
     setDraftOrigin(null);
@@ -805,10 +819,18 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     let active = true;
+    setModeLoading(true);
+    const controller = new AbortController();
     void client
-      .ensureMainChat()
+      .getConversationPreferences(controller.signal)
+      .then(async ({ profile }) => {
+        if (!active) return null;
+        setMode(profile);
+        setMemoryProfile(profile);
+        return client.ensureMainChat(profile);
+      })
       .then(async (id) => {
-        if (!active) return;
+        if (!active || !id) return;
         setMainSessionId(id);
         let recovered: string | undefined;
         const raw = sessionStorage.getItem(`trinity.pendingCreation:${user.id}`);
@@ -823,7 +845,6 @@ export default function App() {
           if (saved.success) {
             setCreationPending(true);
             creationOperation.current = saved.data.operationId;
-            setMode(saved.data.profile ?? 'professional');
             setPolicy(saved.data.policy);
             if (saved.data.workspace) {
               setWorkspace(saved.data.workspace);
@@ -849,15 +870,71 @@ export default function App() {
           } else sessionStorage.removeItem(`trinity.pendingCreation:${user.id}`);
         }
         await refreshSessions();
-        if (active && !sessionRef.current) switchSession(recovered ?? id);
+        if (active) {
+          setModeLoading(false);
+          if (!sessionRef.current) switchSession(recovered ?? id);
+        }
       })
-      .catch((error: unknown) =>
-        message.error(error instanceof Error ? error.message : String(error)),
-      );
+      .catch((error: unknown) => {
+        if (active) void message.error(error instanceof Error ? error.message : String(error));
+      });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [user, message, refreshSessions, switchSession]);
+
+  const changeAccountMode = useCallback(
+    async (profile: 'professional' | 'companion', persist = true): Promise<void> => {
+      if (!user || modeChangePending.current || creationPending || modeLoading) return;
+      modeChangePending.current = true;
+      const generation = ++modeChangeGeneration.current;
+      const current = (): boolean =>
+        generation === modeChangeGeneration.current && accountId.current === user.id;
+      setModeSaving(true);
+      try {
+        const id = await client.ensureMainChat(profile);
+        if (!current()) return;
+        if (persist) await client.setConversationPreferences({ profile });
+        if (!current()) return;
+        setMode(profile);
+        setMemoryProfile(profile);
+        setMainSessionId(id);
+        await refreshSessions();
+        if (current() && sessionRef.current) switchSession(id);
+      } catch (error) {
+        if (current()) void message.error(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (current()) {
+          modeChangePending.current = false;
+          setModeSaving(false);
+        }
+      }
+    },
+    [user, creationPending, modeLoading, message, refreshSessions, switchSession],
+  );
+
+  useEffect(() => {
+    if (!user || modeLoading) return;
+    const controller = new AbortController();
+    const refreshMode = (): void => {
+      void client
+        .getConversationPreferences(controller.signal)
+        .then(({ profile }) => {
+          if (!controller.signal.aborted && profile !== mode)
+            void changeAccountMode(profile, false);
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
+            void message.error(error instanceof Error ? error.message : String(error));
+        });
+    };
+    window.addEventListener('focus', refreshMode);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refreshMode);
+    };
+  }, [user, mode, modeLoading, changeAccountMode, message]);
 
   const exportSession = useCallback(
     async (id: string) => {
@@ -940,6 +1017,8 @@ export default function App() {
       const submittedAttachments = delivery ? [] : staged;
       const trimmed = text.trim();
       if (
+        modeLoading ||
+        modeChangePending.current ||
         (!trimmed && submittedAttachments.length === 0) ||
         (busy && sessionRef.current !== mainSessionId && inputMode !== 'steer')
       )
@@ -1130,7 +1209,17 @@ export default function App() {
         return false;
       }
     },
-    [mainSessionId, mode, workspaceChosen, busy, ensureSession, message, refreshSessions, staged],
+    [
+      mainSessionId,
+      mode,
+      modeLoading,
+      workspaceChosen,
+      busy,
+      ensureSession,
+      message,
+      refreshSessions,
+      staged,
+    ],
   );
 
   const voiceCall = useVoiceCall({
@@ -1209,7 +1298,11 @@ export default function App() {
       if (sessionRef.current === id) setLoadingOlder(false);
     }
   }, [loadingOlder, message]);
-  const conversationSessions = useMemo(() => sidebarConversations(sessions), [sessions]);
+  const conversationSessions = useMemo(
+    () =>
+      sidebarConversations(sessions).filter((entry) => (entry.profile ?? 'professional') === mode),
+    [sessions, mode],
+  );
   const linkedActiveIds = useMemo(
     () =>
       sessions
@@ -1246,7 +1339,8 @@ export default function App() {
   }, [linkedActiveIds, refreshSessions]);
   const activeSession = sessions.find((s) => s.sessionId === sessionId);
   const activeTitle = activeSession?.title;
-  const isMain = !!sessionId && sessionId === mainSessionId;
+  const isMain =
+    !!sessionId && (activeSession?.sessionRole === 'main' || sessionId === mainSessionId);
   const effectiveMode = activeSession?.profile ?? (sessionId ? 'professional' : mode);
 
   const chatPanel = (
@@ -1291,6 +1385,7 @@ export default function App() {
           onEvent={user?.role === 'viewer' ? undefined : handleEvent}
           canAmendLast={queuedPrompts.length === 0}
           groupDates={isMain}
+          onVisibleDate={setVisibleDate}
         />
       )}
       {isMain && activities.length > 0 && (
@@ -1344,7 +1439,7 @@ export default function App() {
           <Select
             aria-label="Conversation workspace"
             placeholder="Session workspace (automatic)"
-            disabled={creationPending}
+            disabled={creationPending || modeLoading || modeSaving}
             value={workspaceChosen ? workspaceValue(workspace) : 'automatic'}
             options={[
               { value: 'automatic', label: 'Session workspace (automatic)' },
@@ -1370,7 +1465,7 @@ export default function App() {
           />
           {workspaceChosen && workspace.scope === 'personal' && (
             <Button
-              disabled={creationPending}
+              disabled={creationPending || modeLoading || modeSaving}
               onClick={() => {
                 setBrowsePath(workspace.path ?? '');
                 setFolderPickerOpen(true);
@@ -1382,7 +1477,7 @@ export default function App() {
           <Select
             aria-label="Conversation permissions"
             value={policy}
-            disabled={creationPending}
+            disabled={creationPending || modeLoading || modeSaving}
             onChange={setPolicy}
             options={[
               { value: 'workspace-write', label: 'Workspace write · ask' },
@@ -1522,13 +1617,18 @@ export default function App() {
                 canSteer={!!sessionId}
                 busy={busy}
                 placeholder={
-                  mode === 'companion' ? 'Let’s talk…' : 'Ask anything or describe a task…'
+                  effectiveMode === 'companion' ? 'Let’s talk…' : 'Ask anything or describe a task…'
                 }
                 resetVersion={draftResetVersion}
                 voiceTranscribe={transcribeSpeechAudio}
                 onStartVoiceCall={startVoiceCall}
                 voiceCallDisabled={
-                  busy || !!approval || creationPending || voiceCall.snapshot.active
+                  busy ||
+                  !!approval ||
+                  creationPending ||
+                  modeLoading ||
+                  modeSaving ||
+                  voiceCall.snapshot.active
                 }
                 onStagePaste={(text) =>
                   onStageFile(new File([text], 'pasted-text.txt', { type: 'text/plain' }), 'paste')
@@ -1609,7 +1709,7 @@ export default function App() {
             <Button
               className="new-chat-button"
               type="text"
-              disabled={creationPending}
+              disabled={creationPending || modeLoading || modeSaving}
               onClick={newChat}
             >
               <PlusOutlined aria-hidden="true" /> New
@@ -1791,40 +1891,39 @@ export default function App() {
               </Button>
             )}
             <div className="workspace-heading">
-              {!sessionId && page === 'conversation' ? (
-                <nav className="mode-tabs" aria-label="Execution profile">
-                  {(['professional', 'companion'] as const).map((value) => (
-                    <Button
-                      key={value}
-                      disabled={creationPending}
-                      type="text"
-                      aria-pressed={mode === value && page === 'conversation'}
-                      onClick={() => {
-                        setMode(value);
-                        setPage('conversation');
-                      }}
-                    >
-                      {value === 'professional' ? 'Professional' : 'Companion'}
-                    </Button>
-                  ))}
-                </nav>
-              ) : (
+              <nav className="mode-tabs" aria-label="Account conversation mode">
+                {(['professional', 'companion'] as const).map((value) => (
+                  <Button
+                    key={value}
+                    disabled={
+                      creationPending || modeLoading || modeSaving || user?.role === 'viewer'
+                    }
+                    type="text"
+                    aria-pressed={mode === value}
+                    onClick={() => void changeAccountMode(value)}
+                  >
+                    {value === 'professional' ? 'Professional' : 'Companion'}
+                  </Button>
+                ))}
+              </nav>
+              {page !== 'conversation' ? (
                 <Typography.Text strong>
-                  {page === 'conversation'
-                    ? isMain
-                      ? 'Main chat'
-                      : activeSession?.scheduledRun
-                        ? 'Scheduled run'
-                        : activeSession?.profile === 'companion'
-                          ? 'Companion'
-                          : 'Side conversation'
-                    : page.charAt(0).toUpperCase() + page.slice(1)}
+                  {page.charAt(0).toUpperCase() + page.slice(1)}
                 </Typography.Text>
-              )}
-              {sessionId && page === 'conversation' && (
-                <span className="active-conversation-title" title={activeTitle}>
-                  {activeTitle || 'Untitled conversation'}
-                </span>
+              ) : (
+                sessionId &&
+                (isMain ? (
+                  visibleDate?.sessionId === sessionId &&
+                  visibleDate.date && (
+                    <time className="active-conversation-title" dateTime={visibleDate.date}>
+                      {visibleDate.date}
+                    </time>
+                  )
+                ) : (
+                  <span className="active-conversation-title" title={activeTitle}>
+                    {activeTitle || 'Untitled conversation'}
+                  </span>
+                ))
               )}
             </div>
             {sessionId && (
@@ -1869,7 +1968,6 @@ export default function App() {
                       if (user) sessionStorage.setItem(`trinity.draft:${user.id}:new`, brief);
                     }
                     newChat();
-                    setMode('professional');
                     setDraftOrigin(source);
                   }}
                 >
@@ -2281,6 +2379,7 @@ const ChatTranscript = memo(function ChatTranscript({
   onEvent,
   canAmendLast = true,
   groupDates = false,
+  onVisibleDate,
 }: {
   items: ChatItem[];
   sessionId?: string | null;
@@ -2288,7 +2387,9 @@ const ChatTranscript = memo(function ChatTranscript({
   onEvent?: (event: ServerEvent) => void;
   canAmendLast?: boolean;
   groupDates?: boolean;
+  onVisibleDate?: (value: { sessionId: string; date: string }) => void;
 }): ReactElement {
+  const transcriptRef = useRef<HTMLDivElement>(null);
   const controlContext = useMemo(() => ({ sessionId, busy, onEvent }), [sessionId, busy, onEvent]);
   const timezone = useHistoryTimezone();
   const bubbleItems = useMemo(() => {
@@ -2328,10 +2429,46 @@ const ChatTranscript = memo(function ChatTranscript({
           ];
     });
   }, [items, canAmendLast, groupDates, timezone]);
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!groupDates || !sessionId || !onVisibleDate || !transcript) return;
+    let frame: number | undefined;
+    const update = (): void => {
+      frame = undefined;
+      const markers = Array.from(
+        transcript.querySelectorAll<HTMLTimeElement>('.chat-date-separator time'),
+      );
+      const scroller = transcript.querySelector('.ant-bubble-list');
+      const top = Math.max(0, (scroller ?? transcript).getBoundingClientRect().top);
+      let date = markers[0]?.dateTime ?? '';
+      for (const marker of markers) {
+        if (marker.getBoundingClientRect().top > top + 24) break;
+        date = marker.dateTime;
+      }
+      onVisibleDate({ sessionId, date });
+    };
+    const schedule = (): void => {
+      if (frame === undefined) frame = requestAnimationFrame(update);
+    };
+    update();
+    document.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    observer?.observe(transcript);
+    return () => {
+      document.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      observer?.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [bubbleItems, groupDates, sessionId, onVisibleDate]);
   return (
     <BrowserSessionContext.Provider value={sessionId}>
       <MessageControlContext.Provider value={controlContext}>
-        <Bubble.List className="chat-messages" items={bubbleItems} roles={bubbleRoles} />
+        <div className="chat-transcript" ref={transcriptRef}>
+          <Bubble.List className="chat-messages" items={bubbleItems} roles={bubbleRoles} />
+        </div>
       </MessageControlContext.Provider>
     </BrowserSessionContext.Provider>
   );

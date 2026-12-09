@@ -1488,3 +1488,10 @@
 .composer-model-popover .ant-form-item {
   margin-bottom: 12px;
 }
+
+.chat-transcript {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}

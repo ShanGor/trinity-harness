@@ -286,6 +286,7 @@ export const users = pgTable(
     speechVoiceStyle: text('speech_voice_style'),
     speechVoiceName: text('speech_voice_name').notNull().default('peach'),
     historyTimezone: text('history_timezone'),
+    conversationProfile: text('conversation_profile').notNull().default('professional'),
     toolPreferences: jsonb('tool_preferences').notNull().default({ disabledTools: [] }),
     webResearchProvider: text('web_research_provider'),
     role: text('role').notNull().default('member'),
@@ -295,6 +296,10 @@ export const users = pgTable(
   },
   (t) => [
     uniqueIndex('users_email_key').on(t.email),
+    check(
+      'users_conversation_profile_valid',
+      sql`${t.conversationProfile} in ('professional', 'companion')`,
+    ),
     check('users_role_valid', sql`${t.role} in ('admin', 'expert', 'member', 'viewer')`),
   ],
 );
@@ -335,12 +340,12 @@ export const sessions = pgTable(
   (t) => [
     check(
       'sessions_kind_workspace_check',
-      sql`((profile is null and ((kind is null and session_role is null and workspace_uri is not null) or (kind = 'chat' and session_role in ('main', 'side') and scope = 'personal' and scope_id is null) or (kind = 'work' and session_role = 'task' and workspace_uri is not null))) or (kind = 'chat' and profile in ('professional','companion') and session_role in ('main','side') and ((profile = 'professional' and workspace_mode in ('auto','selected') and workspace_uri is not null and companion_space is null) or (profile = 'companion' and session_role = 'side' and workspace_mode = 'none' and workspace_uri is null and scope = 'personal' and scope_id is null and companion_space ~ '^[a-zA-Z0-9_-]{1,64}$' and profile_snapshot is not null)))) is true`,
+      sql`((profile is null and ((kind is null and session_role is null and workspace_uri is not null) or (kind = 'chat' and session_role in ('main', 'side') and scope = 'personal' and scope_id is null) or (kind = 'work' and session_role = 'task' and workspace_uri is not null))) or (kind = 'chat' and profile in ('professional','companion') and session_role in ('main','side') and ((profile = 'professional' and workspace_mode in ('auto','selected') and workspace_uri is not null and companion_space is null) or (profile = 'companion' and workspace_mode = 'none' and workspace_uri is null and scope = 'personal' and scope_id is null and companion_space ~ '^[a-zA-Z0-9_-]{1,64}$' and profile_snapshot is not null)))) is true`,
     ),
     index('sessions_scope_idx').on(t.scope, t.scopeId),
     uniqueIndex('sessions_operation_key').on(t.tenantId, t.userId, t.creationOperationId),
     uniqueIndex('sessions_main_key')
-      .on(t.tenantId, t.userId)
+      .on(t.tenantId, t.userId, sql`coalesce(${t.profile}, 'professional')`)
       .where(sql`session_role = 'main'`),
   ],
 );

@@ -58,6 +58,9 @@ export type User = z.infer<typeof userSchema>;
 export type AuthenticatedUser = User & { credentialVersion?: string };
 
 export const executionProfileSchema = z.enum(['professional', 'companion']);
+export type ExecutionProfile = z.infer<typeof executionProfileSchema>;
+export const conversationPreferencesSchema = z.object({ profile: executionProfileSchema }).strict();
+export type ConversationPreferences = z.infer<typeof conversationPreferencesSchema>;
 export const workspaceModeSchema = z.enum(['auto', 'selected', 'none']);
 export const profileSnapshotSchema = z.object({
   promptVersion: z.string().min(1).max(100),
@@ -220,6 +223,12 @@ export function restrictTools(
 
 /** User directory (per-tenant). */
 export interface UserStore {
+  getConversationPreferences?(tenantId: string, userId: string): Promise<ConversationPreferences>;
+  setConversationPreferences?(
+    tenantId: string,
+    userId: string,
+    preferences: ConversationPreferences,
+  ): Promise<boolean>;
   getToolPreferences?(tenantId: string, userId: string): Promise<ToolPreferences>;
   setToolPreferences?(
     tenantId: string,
@@ -293,7 +302,12 @@ export interface SessionMetaStore {
     userId: string,
     operationId: string,
   ): Promise<SessionMeta | null>;
-  getMain?(tenantId: string, userId: string): Promise<SessionMeta | null>;
+  /** Defaults to professional for shared-browser anchoring and historical callers. */
+  getMain?(
+    tenantId: string,
+    userId: string,
+    profile?: ExecutionProfile,
+  ): Promise<SessionMeta | null>;
   get(sessionId: string): Promise<SessionMeta | null>;
   /** Atomically bind a legacy null-workspace Chat and append its workspace receipt. */
   bindChatWorkspace?(sessionId: string, workspaceUri: string): Promise<SessionMeta>;

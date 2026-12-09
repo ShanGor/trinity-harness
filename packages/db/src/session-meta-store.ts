@@ -112,7 +112,11 @@ export class PgSessionMetaStore implements SessionMetaStore {
     return row ? toMeta(row) : null;
   }
 
-  async getMain(tenantId: string, userId: string): Promise<SessionMeta | null> {
+  async getMain(
+    tenantId: string,
+    userId: string,
+    profile: NonNullable<SessionMeta['profile']> = 'professional',
+  ): Promise<SessionMeta | null> {
     const [row] = await this.db
       .select()
       .from(sessions)
@@ -121,6 +125,7 @@ export class PgSessionMetaStore implements SessionMetaStore {
           eq(sessions.tenantId, tenantId),
           eq(sessions.userId, userId),
           eq(sessions.sessionRole, 'main'),
+          sql`coalesce(${sessions.profile}, 'professional') = ${profile}`,
         ),
       )
       .limit(1);

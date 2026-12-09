@@ -12,6 +12,11 @@ import type { UseVoiceCallOptions } from '../src/use-voice-call';
 import type * as VoiceCallModule from '../src/use-voice-call';
 
 const fake = vi.hoisted(() => ({
+  accountProfile: 'professional' as 'professional' | 'companion',
+  setConversationPreferences: vi.fn(async (value: { profile: 'professional' | 'companion' }) => {
+    fake.accountProfile = value.profile;
+    return value;
+  }),
   voiceOptions: undefined as UseVoiceCallOptions | undefined,
   onEvent: undefined as ((event: ServerEvent) => void) | undefined,
   onConnectionState: undefined as ((status: EventStreamStatus) => void) | undefined,
@@ -79,6 +84,8 @@ vi.mock('@trinity-harness/client-acp', () => ({
         workspaceUri: '/workspace/user',
         scope: 'personal',
       }));
+    getConversationPreferences = async () => ({ profile: fake.accountProfile });
+    setConversationPreferences = fake.setConversationPreferences;
     getHistoryPreferences = async () => null;
     setHistoryPreferences = async (value: { timezone: string }) => value;
     listTeams = async () => [];
@@ -116,7 +123,8 @@ vi.mock('@trinity-harness/client-acp', () => ({
       unavailableReason: null,
     });
     createSession = fake.createSession;
-    ensureMainChat = async () => 'main-session';
+    ensureMainChat = async (profile = 'professional') =>
+      profile === 'companion' ? 'companion-main' : 'main-session';
     getTimeline = fake.getTimeline;
     uploadAttachment = fake.uploadAttachment;
     sendPrompt = fake.sendPrompt;
@@ -170,6 +178,8 @@ async function emit(event: ServerEvent): Promise<void> {
 }
 
 beforeEach(async () => {
+  fake.accountProfile = 'professional';
+  fake.setConversationPreferences.mockClear();
   clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-08T06:00:00Z'));
   // Plain HTTP LAN origins expose getRandomValues but not randomUUID.
@@ -710,13 +720,13 @@ describe('chat typing and streaming performance', () => {
     expect(document.body.querySelector('.ant-message-notice')).toBeNull();
     expect(container.querySelector('.response-streaming')).toBeNull();
   });
-  it('switches execution profiles only in New while preserving the composer and draft', async () => {
+  it('switches account profiles from Main and New while preserving the composer and draft', async () => {
     await click(
       Array.from(container.querySelectorAll('.sidebar-navigation button')).find(
         (button) => button.textContent === 'Main chat',
       ) ?? null,
     );
-    expect(container.querySelector('.mode-tabs')).toBeNull();
+    expect(container.querySelector('.mode-tabs')).not.toBeNull();
     await click(container.querySelector('.new-chat-button'));
     const textarea = container.querySelector('textarea')!;
     await type(textarea, 'A question to keep');
@@ -1563,7 +1573,7 @@ it('opens history in the main view with the original prompt and independent draf
     });
   await click(container.querySelector('.history-title'));
   expect(container.querySelector('.side-conversation')).toBeNull();
-  expect(container.querySelector('.workspace-heading')?.textContent).toContain('Side conversation');
+  expect(container.querySelector('.workspace-heading')?.textContent).toContain('Conversation 0');
   expect(container.querySelector('.user-message-heading')?.parentElement?.textContent).toContain(
     'Original input\nwith another line',
   );
@@ -1662,5 +1672,102 @@ it('groups Main exchanges by prompt date while retaining streaming nodes, focus 
   expect(container.querySelector('textarea')).toBe(composer);
   expect(composer.value).toBe('Keep my draft');
   expect(document.activeElement).toBe(composer);
+  localStorage.removeItem('trinity.history.timezone');
+});
+
+it('switches the account mode from Main, keeps separate Main drafts, and restores the preference on login', async () => {
+  const mainButton = (): Element | null =>
+    Array.from(container.querySelectorAll('.sidebar-navigation button')).find(
+      (button) => button.textContent === 'Main chat',
+    ) ?? null;
+  const modeButton = (profile: string): Element | null =>
+    Array.from(container.querySelectorAll('.mode-tabs button')).find(
+      (button) => button.textContent === profile,
+    ) ?? null;
+  await click(mainButton());
+  const composer = container.querySelector('textarea')!;
+  await type(composer, 'Professional draft');
+  await click(modeButton('Companion'));
+  expect(fake.setConversationPreferences).toHaveBeenCalledWith({ profile: 'companion' });
+  expect(modeButton('Companion')?.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('textarea')).toBe(composer);
+  await type(composer, 'Companion draft');
+  await click(modeButton('Professional'));
+  expect(composer.value).toBe('Professional draft');
+  await click(modeButton('Companion'));
+  expect(composer.value).toBe('Companion draft');
+  await click(container.querySelector('.new-chat-button'));
+  expect(modeButton('Companion')?.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await act(async () => root.render(createElement(AntdApp, null, createElement(App))));
+  expect(modeButton('Companion')?.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('textarea')?.value).toBe('Companion draft');
+});
+
+it('keeps the current account mode and draft when saving the new mode fails', async () => {
+  const input = container.querySelector('textarea')!;
+  await type(input, 'Keep this draft');
+  fake.setConversationPreferences.mockRejectedValueOnce(new Error('Save unavailable'));
+  await click(
+    Array.from(container.querySelectorAll('.mode-tabs button')).find(
+      (button) => button.textContent === 'Companion',
+    ) ?? null,
+  );
+  expect(container.querySelector('.mode-tabs [aria-pressed="true"]')?.textContent).toBe(
+    'Professional',
+  );
+  expect(input.value).toBe('Keep this draft');
+  expect(document.body.textContent).toContain('Save unavailable');
+});
+
+it('updates the Main heading to the date at the top of the scroller without changing focus or the draft', async () => {
+  localStorage.setItem('trinity.history.timezone', 'UTC');
+  await click(
+    Array.from(container.querySelectorAll('.sidebar-navigation button')).find(
+      (button) => button.textContent === 'Main chat',
+    ) ?? null,
+  );
+  for (const [id, at] of [
+    ['p1', '2026-11-02T10:00:00Z'],
+    ['p2', '2026-11-03T10:00:00Z'],
+  ] as const) {
+    await emit({
+      type: 'message/committed',
+      sessionId: 'main-session',
+      message: { id, role: 'user', content: id, at },
+    });
+  }
+  const input = container.querySelector('textarea')!;
+  await type(input, 'Keep my scroll draft');
+  input.focus();
+  const markers = [...container.querySelectorAll('.chat-date-separator time')];
+  const bounds = (top: number): DOMRect => ({
+    top,
+    bottom: top + 20,
+    left: 0,
+    right: 100,
+    width: 100,
+    height: 20,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  });
+  vi.spyOn(markers[0]!, 'getBoundingClientRect').mockReturnValue(bounds(-20));
+  const second = vi.spyOn(markers[1]!, 'getBoundingClientRect').mockReturnValue(bounds(200));
+  const scroll = async (): Promise<void> => {
+    await act(async () => {
+      container.querySelector('.chat-messages')!.dispatchEvent(new Event('scroll'));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+  };
+  await scroll();
+  expect(container.querySelector('.workspace-heading time')?.textContent).toBe('2026-11-02');
+  second.mockReturnValue(bounds(-1));
+  await scroll();
+  expect(container.querySelector('.workspace-heading time')?.textContent).toBe('2026-11-03');
+  expect(container.querySelector('.workspace-heading')?.textContent).not.toContain('Main chat');
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe('Keep my scroll draft');
   localStorage.removeItem('trinity.history.timezone');
 });
