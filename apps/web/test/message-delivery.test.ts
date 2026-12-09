@@ -223,6 +223,33 @@ it('keeps accepted delivery status separate from unavailable permission requests
   }
 });
 
+it.each([0, 1])('distinguishes text acceptance from %s deliverable files', async (count) => {
+  const f = await setup(
+    [],
+    [
+      {
+        deliveryId: randomUUID(),
+        promptId: randomUUID(),
+        channel: 'telegram',
+        kind: 'reply',
+        state: 'accepted',
+        content: {
+          text: 'accepted',
+          ...(count ? { documents: { count, state: 'accepted' as const } } : {}),
+        },
+      },
+    ],
+  );
+  try {
+    expect(document.body.textContent).toContain('Text: accepted by provider');
+    expect(document.body.textContent).toContain(
+      count ? '1 deliverable file(s): accepted by provider' : 'No deliverable files included',
+    );
+  } finally {
+    await f.dispose();
+  }
+});
+
 it('does not attach an off-page delivery receipt to an unrelated assistant response', () => {
   const items = [
     {

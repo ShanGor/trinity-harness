@@ -3,7 +3,12 @@ import type {
   WorkNotificationDeliveryPort,
   WorkNotificationResult,
 } from './work-notifications.js';
-import type { PrivateMessageSender, ReplyDocument } from './channel-messages.js';
+import type {
+  PrivateMessageSender,
+  ReplyDocument,
+  WorkspaceArtifacts,
+  WorkspaceArtifactVersions,
+} from './channel-messages.js';
 import { z } from 'zod';
 import { configurableToolSchema } from './identity.js';
 import type { PermissionPolicy } from './approval.js';
@@ -34,6 +39,9 @@ export function telegramToolPolicy(
   const tools: PermissionPolicy['tools'] = {
     '*': 'denied',
     prompt: 'allowed',
+    // Internal plan/evidence bookkeeping has no external effects and must remain
+    // available when an owner enables an optional tool that requires a plan.
+    task: 'allowed',
     'telegram.channel-origin': 'allowed',
     send_message: 'ask',
   };
@@ -149,6 +157,14 @@ export interface TelegramChatStore {
     messageId: number;
     text: string;
     document?: ReplyDocument;
+    artifacts?: WorkspaceArtifacts;
+    artifactVersions?: WorkspaceArtifactVersions;
+    sessionId: string;
   } | null>;
-  settle(promptId: string, result: WorkNotificationResult, at: Date): Promise<void>;
+  isClaimCurrent(connection: TelegramConnection, promptId: string): Promise<boolean>;
+  settle(
+    promptId: string,
+    result: WorkNotificationResult | { status: 'cancelled' },
+    at: Date,
+  ): Promise<void>;
 }

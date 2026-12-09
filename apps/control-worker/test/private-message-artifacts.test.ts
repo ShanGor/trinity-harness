@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -55,6 +56,17 @@ it('reads the latest regular workspace documents and rejects missing, private, o
     const [file] = await read(source, ['report.md'], signal);
     expect(file?.filename).toBe('report.md');
     expect(await file?.document.text()).toBe('Latest report');
+    const bound = {
+      ...source,
+      artifactVersions: [
+        { path: 'report.md', version: createHash('sha256').update('Latest report').digest('hex') },
+      ],
+    };
+    expect(await (await read(bound, ['report.md'], signal))[0]!.document.text()).toBe(
+      'Latest report',
+    );
+    await writeFile(path.join(workspace, 'report.md'), 'Changed report');
+    await expect(read(bound, ['report.md'], signal)).rejects.toThrow();
     await expect(read(source, ['alias.md'], signal)).rejects.toThrow();
     await expect(read(source, ['report.md', 'missing.md'], signal)).rejects.toThrow();
     await expect(read(source, ['.env'], signal)).rejects.toThrow();

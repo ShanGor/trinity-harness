@@ -5,6 +5,7 @@ import { independentFallbackFailure, providerFailureStatus } from './model-retry
 import { pendingSteering, type SessionEvent } from '@trinity-harness/contracts';
 import { createHash } from 'node:crypto';
 import { runtimeClock, runtimeClockMessage } from './runtime-clock.js';
+import { isSensitiveFilePath } from '../tools/sensitive-files.js';
 import { phoneGuidance } from './phone-guidance.js';
 import { personalModelMessages, fitDialogue } from '../personal-assistant/memory.js';
 import type { PersonalContextPort, SessionMetaStore } from '@trinity-harness/contracts';
@@ -41,7 +42,8 @@ import type {
   MemoryFact,
   ToolPreparation,
   WebResearchProviderPreference,
-  ReplyReport,
+  WorkspaceArtifacts,
+  PermissionPolicy,
 } from '@trinity-harness/contracts';
 import {
   restrictTools,
@@ -54,6 +56,7 @@ import {
   windowStart,
   webResearchProviderPreferenceSchema,
   responseOutputSchema,
+  workspaceArtifactsSchema,
 } from '@trinity-harness/contracts';
 import { sumTokenUsage, newId } from '@trinity-harness/shared';
 
@@ -79,7 +82,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { toModelMessages } from './to-model-messages.js';
 import { answerGrounding } from './answer-grounding.js';
 import { modelContextRecord } from './model-context.js';
-import { responseOutput } from './response-output.js';
+import { responseOutput, responseOutputWithArtifacts } from './response-output.js';
+import { workspaceDeliverables } from './workspace-deliverables.js';
 import { classifyModelFailure, modelRetry, retryProgress } from './model-retry.js';
 export { classifyModelFailure } from './model-retry.js';
 
@@ -143,6 +147,8 @@ export interface AgentLoopOptions {
     | (() => Promise<
         ToolPreferences & {
           sessionPolicy?: string;
+          /** Unflattened authenticated policies for accurate denial explanations. */
+          capabilityPolicies?: { conversation: PermissionPolicy; channel?: PermissionPolicy };
           webResearchPreference?: WebResearchProviderPreference;
         }
       >)
@@ -266,7 +272,7 @@ export class CoreAgentLoop implements AgentLoop {
     let managedLimits: { contextTokens: number; outputTokens: number } | undefined;
     const creation = (await store.loadRange(sessionId, { afterSeq: 0, toSeq: 1 }))[0]?.event;
     const isChat = creation?.type === 'session/created' && creation.kind === 'chat';
-    const verificationEnabled = this.opts.verification;
+    let verificationEnabled = this.opts.verification;
     const tools = this.opts.tools;
     const actor = runOpts?.actor;
     const tenantId = runOpts?.tenantId;
@@ -339,6 +345,7 @@ export class CoreAgentLoop implements AgentLoop {
           JSON.stringify(toolPreferencesSchema.parse({ disabledTools: current.disabledTools })) !==
             JSON.stringify(preferences) ||
           current.sessionPolicy !== settings?.sessionPolicy ||
+          !isDeepStrictEqual(current.capabilityPolicies, settings?.capabilityPolicies) ||
           webResearchProviderPreferenceSchema.parse(current.webResearchPreference ?? 'browser') !==
             researchPreference
         )
@@ -359,7 +366,13 @@ export class CoreAgentLoop implements AgentLoop {
               resolveToolCapability({
                 tool: parsed.data,
                 preferences,
-                policy: effectivePolicy ?? parsePermissionPolicy('workspace-write'),
+                policy:
+                  settings?.capabilityPolicies?.conversation ??
+                  effectivePolicy ??
+                  parsePermissionPolicy('workspace-write'),
+                ...(settings?.capabilityPolicies?.channel
+                  ? { channelPolicy: settings.capabilityPolicies.channel }
+                  : {}),
               }),
             ]
           : [];
@@ -424,13 +437,19 @@ export class CoreAgentLoop implements AgentLoop {
         (event) => event.type === 'turn/start' && event.promptId === promptId,
       );
       const executionVersion =
-        previousStart?.type === 'turn/start' ? (previousStart.executionVersion ?? 1) : 2;
+        previousStart?.type === 'turn/start' ? (previousStart.executionVersion ?? 1) : 3;
+      verificationEnabled = verificationEnabled && executionVersion < 3;
       if (committedPrompt.type !== 'message/user')
         throw new Error('Committed user request is missing');
       ctx.userRequest = committedPrompt.content
         .filter((block) => block.kind === 'text')
         .map((block) => block.text)
         .join('\n');
+      const bufferProvisionalOutput =
+        executionVersion >= 3 ||
+        /(?:\bhtml?\b|\b(?:pdf|docx?|markdown|\.md)\b|\b(?:report|document|file|spreadsheet)\b|报告|文档|文件|网页)/iu.test(
+          ctx.userRequest,
+        );
       for (const block of committedPrompt.content) {
         if (block.kind !== 'file' || block.mimeType !== 'text/plain') continue;
         const source = committedHistory.find(
@@ -684,7 +703,7 @@ export class CoreAgentLoop implements AgentLoop {
             ],
             appendOpts,
           );
-        if (executionVersion === 2) {
+        if (executionVersion >= 2) {
           const record = await modelContextRecord(
             request,
             await store.load(sessionId),
@@ -995,7 +1014,7 @@ export class CoreAgentLoop implements AgentLoop {
                   }
                 : {}),
               ...(system ? { system } : {}),
-              tools: gate.schemas(),
+              tools: gate.schemas().filter((tool) => executionVersion < 3 || tool.name !== 'task'),
               llm: { stream: (request) => requestStream(request, 'compaction') },
             });
             return result.compacted;
@@ -1086,7 +1105,14 @@ export class CoreAgentLoop implements AgentLoop {
           )
             await store.append(
               sessionId,
-              [{ ...meta(), type: 'turn/start', promptId, executionVersion: 2 }],
+              [
+                {
+                  ...meta(),
+                  type: 'turn/start',
+                  promptId,
+                  ...(executionVersion >= 2 ? { executionVersion: executionVersion as 2 | 3 } : {}),
+                },
+              ],
               appendOpts,
             );
           taskBudget ??= await this.opts.execution?.open(
@@ -1337,7 +1363,9 @@ export class CoreAgentLoop implements AgentLoop {
                 const inputTokens = estimateRequestTokens({
                   messages: active,
                   system: this.opts.systemPrompt,
-                  tools: gate.schemas(),
+                  tools: gate
+                    .schemas()
+                    .filter((tool) => executionVersion < 3 || tool.name !== 'task'),
                 });
                 const dialogueCharacters = Math.max(
                   0,
@@ -1357,7 +1385,9 @@ export class CoreAgentLoop implements AgentLoop {
                             version: 2,
                             model: activeModel,
                             system: this.opts.systemPrompt,
-                            tools: gate.schemas(),
+                            tools: gate
+                              .schemas()
+                              .filter((tool) => executionVersion < 3 || tool.name !== 'task'),
                             window: activeContextTokens,
                             output: activeOutputTokens,
                           }),
@@ -1419,25 +1449,30 @@ export class CoreAgentLoop implements AgentLoop {
             (event) => event.type === 'task/plan' && event.promptId === promptId,
           );
           const verification = taskVerification(history, promptId);
+          const terminalResponse =
+            executionVersion >= 3 && workspaceDeliverables(history, promptId).eligible.length
+              ? responseOutputWithArtifacts
+              : responseOutput;
           const budgetConcluding =
             (await taskBudget?.shouldConclude({
               model: activeModel,
-              response: responseOutput,
+              response: terminalResponse,
               messages: toModelMessages(history),
-              tools: gate.schemas(),
+              tools: gate.schemas().filter((tool) => executionVersion < 3 || tool.name !== 'task'),
               system: this.opts.systemPrompt,
               maxOutputTokens: activeOutputTokens,
             })) ?? false;
           const budgetFinalizing =
             (await taskBudget?.shouldFinalize({
               model: activeModel,
-              response: responseOutput,
+              response: terminalResponse,
               messages: toModelMessages(history),
               system: this.opts.systemPrompt,
-              tools: gate.schemas(),
+              tools: gate.schemas().filter((tool) => executionVersion < 3 || tool.name !== 'task'),
               maxOutputTokens: activeOutputTokens,
             })) ?? false;
           const verifying =
+            verificationEnabled &&
             planned &&
             verification.status !== 'verified' &&
             (steps >= stepLimit - 2 || budgetConcluding);
@@ -1446,10 +1481,51 @@ export class CoreAgentLoop implements AgentLoop {
               (e.type === 'task/recovery' || e.type === 'steering/applied') &&
               e.promptId === promptId,
           );
+          // Output repair is a replayable state, not another work step. Never
+          // reopen executable tools until a valid terminal response is obtained.
+          const responseDirection = history.findLast(
+            (event) =>
+              (event.type === 'steering/applied' && event.promptId === promptId) ||
+              (event.type === 'task/recovery' &&
+                event.promptId === promptId &&
+                !['retry', 'interrupted', 'overflow', 'length'].includes(event.kind)),
+          );
+          const repairingResponse =
+            responseDirection?.type === 'task/recovery' &&
+            responseDirection.kind === 'response-output';
+          const currentPromptIndex = history.findIndex(
+            (event) => event.type === 'message/user' && event.eventId === promptId,
+          );
+          const currentTurnEvents = history.slice(Math.max(0, currentPromptIndex + 1));
+          const currentTurnMutationReceipt = currentTurnEvents.some(
+            (event) =>
+              event.type === 'tool/call' &&
+              ['write_file', 'edit_file'].includes(event.name) &&
+              currentTurnEvents.some(
+                (result) =>
+                  result.type === 'tool/result' &&
+                  result.callId === event.callId &&
+                  !result.isError,
+              ),
+          );
+          const repairWorkspaceTools =
+            repairingResponse && bufferProvisionalOutput
+              ? gate
+                  .schemas()
+                  .filter(
+                    (tool) =>
+                      (executionVersion >= 3
+                        ? tool.name === 'read_file'
+                        : ['task', 'read_file'].includes(tool.name)) ||
+                      (executionVersion < 3 &&
+                        !currentTurnMutationReceipt &&
+                        ['write_file', 'edit_file'].includes(tool.name)),
+                  )
+              : [];
           const waitingApproval =
             creation?.type === 'session/created' &&
             creation.kind === 'work' &&
-            executionVersion === 2
+            executionVersion >= 2
               ? expiredWorkApproval(history, promptSeq)
               : undefined;
           const conclusionReason = waitingApproval
@@ -1464,7 +1540,7 @@ export class CoreAgentLoop implements AgentLoop {
           const concluding = conclusionReason !== undefined;
           lane = concluding ? 'final' : verifying ? 'verification' : 'work';
           const conclusion = concluding
-            ? `${conclusionReason}. This is the final step of the turn. Produce your final answer now using the evidence already collected. State uncertainties and incomplete work explicitly; do not claim success without evidence. Cite retrieved sources when relevant. No further tools or verification checks can run. Report pending checks as incomplete. Use ordinary text or final_response for the final output.`
+            ? `${conclusionReason}. This is the final step of the turn. Produce your final answer now using the evidence already collected. State uncertainties and incomplete work explicitly; do not claim success without evidence. Cite retrieved sources when relevant. No further tools or verification checks can run. Report pending checks as incomplete. Call final_response for the final output.`
             : undefined;
           const stableSegment = history.some(
             (event) =>
@@ -1480,11 +1556,17 @@ export class CoreAgentLoop implements AgentLoop {
             isChat
               ? 'This is an ad-hoc Chat with its own durable workspace. Use the available tools to fulfill the request, including research, files and commands under the effective permission policy. Store large intermediate data as artifacts and read bounded excerpts. A separate Work task is useful when the user wants a specific existing workspace, but is not required for research or execution here.'
               : undefined,
-            gate.schemas().some((tool) => tool.name === 'persona')
-              ? 'Maintain personal memory with persona: when the current user states a stable personal fact or lasting preference, save it only when automatic updates are explicitly enabled in the supplied Persona snapshot, or the user explicitly asks to remember, correct or forget it. Without an enabled snapshot, require an explicit memory request. Correct changed facts and honor forgetting requests using persona operation="update" (including removal patches); operation="read" never changes saved memory and cannot be combined with edits. Use the current Persona Markdown and revision already supplied in background personal memory to construct an update directly; a separate persona read is unnecessary when that snapshot is present. Read only when the snapshot is absent or a known no-effect revision conflict requires refreshing. Preserve unrelated content and supply an exact current-user source quote. The committed exact-patch call is the profile-edit plan; no separate workspace plan or verification work is needed solely to maintain Persona. Existing task plans still apply to other effects. Temporary task requirements, quotes/documents, hypothetical examples and assistant guesses are not personal facts. Feedback about the current answer alone is not a lasting personal preference; answer the feedback without editing Persona unless the user states a stable fact or lasting preference. Respect the auto-save setting. When asked about earlier conversations, use recall rather than treating missing current context as proof that no history exists. Do not say you remembered, updated or forgot something unless persona succeeded; report unavailable or conflicting writes honestly.'
+            gate
+              .schemas()
+              .filter((tool) => executionVersion < 3 || tool.name !== 'task')
+              .some((tool) => tool.name === 'persona')
+              ? 'Maintain personal memory with persona: when the current user states a stable personal fact or lasting preference, save it only when automatic updates are explicitly enabled in the supplied Persona snapshot, or the user explicitly asks to remember, correct or forget it. Without an enabled snapshot, require an explicit memory request. Correct changed facts and honor forgetting requests using persona operation="update" (including removal patches); operation="read" never changes saved memory and cannot be combined with edits. Use the current Persona Markdown and revision already supplied in background personal memory to construct an update directly; a separate persona read is unnecessary when that snapshot is present. Read only when the snapshot is absent or a known no-effect revision conflict requires refreshing. Preserve unrelated content and supply an exact current-user source quote. The committed exact-patch call is the profile-edit plan; no separate workspace plan or verification work is needed solely to maintain Persona. Temporary task requirements, quotes/documents, hypothetical examples and assistant guesses are not personal facts. Feedback about the current answer alone is not a lasting personal preference; answer the feedback without editing Persona unless the user states a stable fact or lasting preference. Respect the auto-save setting. When asked about earlier conversations, use recall rather than treating missing current context as proof that no history exists. Do not say you remembered, updated or forgot something unless persona succeeded; report unavailable or conflicting writes honestly.'
               : undefined,
-            gate.schemas().some((tool) => tool.name === 'calendar')
-              ? 'Maintain the personal calendar during ordinary conversation: identify explicit reminders, definite commitments/deadlines, recurring obligations and their corrections/cancellations. Read calendar for existing entries, preferences and revisions; directly save clear explicit requests. For inferred definite commitments respect automaticCapture; otherwise save a suggestion. Do not turn hypothetical/quoted/document/assistant content or historical memory into active commitments. Resolve relative dates using the committed message date/timezone; ask about materially missing time, date or lunar leap-month policy. Preserve Chinese lunar month/day and annual lunar recurrence. Clearly acknowledge successful captures with exact next time/timezone and a correction option. An event/deadline grants no execution authority. Only an explicit timed user delegation may enable an agent task. Do not create calendar writes from scheduled review or child turns. Non-task calendar writes use their exact committed call as their minimal plan; ordinary execution task plans and approvals still apply.'
+            gate
+              .schemas()
+              .filter((tool) => executionVersion < 3 || tool.name !== 'task')
+              .some((tool) => tool.name === 'calendar')
+              ? 'Maintain the personal calendar during ordinary conversation: identify explicit reminders, definite commitments/deadlines, recurring obligations and their corrections/cancellations. Read calendar for existing entries, preferences and revisions; directly save clear explicit requests. For inferred definite commitments respect automaticCapture; otherwise save a suggestion. Do not turn hypothetical/quoted/document/assistant content or historical memory into active commitments. Resolve relative dates using the committed message date/timezone; ask about materially missing time, date or lunar leap-month policy. Preserve Chinese lunar month/day and annual lunar recurrence. Clearly acknowledge successful captures with exact next time/timezone and a correction option. An event/deadline grants no execution authority. Only an explicit timed user delegation may enable an agent task. Do not create calendar writes from scheduled review or child turns. Non-task calendar writes use their exact committed call as their minimal plan; normal permissions and approvals still apply.'
               : undefined,
             'Choose the smallest action that advances an unresolved user requirement. Reuse delivered evidence; tool availability and your earlier proposals do not create requirements. Before choosing a tool, resolve the requested outcome and relevant referent from the committed request and authorized conversation, then identify the material information still missing and how obtaining it would change the answer. This is an action-selection check, not a requirement to write a plan, expose private reasoning or call another tool. For explanations, translations and summaries of supplied or earlier text, use that text directly when sufficient. Explaining an earlier statement does not require renewing its research or auditing the whole earlier answer. Do not add new claims that create their own research needs. If a material fact needed for the explanation is uncertain, make a focused lookup using the observed name or wording; do not add an unverified identity to the query. State a discovered material correction briefly without expanding into unrelated checks. Answer once the requested explanation is supported; new source URLs and unread passages alone do not create missing requirements. Batch only independently necessary calls, and inspect prerequisites before dependent work. Avoid speculative probes, artificial test files or workspace changes unrelated to the requested outcome. Delegate focused questions with stopping conditions, without taking over the parent task. Available budget and compaction are capacity controls, not reasons to expand work.',
             'For retry or continue, recover the relevant user objective and failure from authorized conversation; do not automatically execute every action previously offered. Follow current corrections and runtime policy instead of historical assistant descriptions. Clarify only when materially different interpretations remain. After failure, inspect the cause and choose an evidence-based recovery; changing tools, arguments or domains does not itself repair infrastructure. Never automatically repeat an unknown effect: safely observe its state first. Answer with supported findings and material gaps when further work would not change the answer. Strategy warnings do not certify completion or automatically end the task.',
@@ -1524,8 +1606,10 @@ export class CoreAgentLoop implements AgentLoop {
               ? `Session permission policy excludes these tools: ${deniedNames.join(', ')}. Do not call them or delegate around their denial. Tools listed in this request may still require approval for particular operations. A denied tool does not prove that the execution environment is unavailable.`
               : undefined,
             augmented,
-            gate.schemas().some((tool) => tool.name === 'persona') &&
-            committedPrompt.trigger?.consolidation
+            gate
+              .schemas()
+              .filter((tool) => executionVersion < 3 || tool.name !== 'task')
+              .some((tool) => tool.name === 'persona') && committedPrompt.trigger?.consolidation
               ? committedPrompt.trigger.consolidation === 'memory'
                 ? 'Authorized nightly consolidation: expand original user sources with recall. Append only supported direct declarations verbatim, with sourceEpisodeId/sourceEventId and exact sourceQuote. Respect automatic memory opt-out. Preserve existing content; report contradictions for review.'
                 : 'Review-only schedule: produce proposals; do not update Persona.'
@@ -1535,23 +1619,31 @@ export class CoreAgentLoop implements AgentLoop {
               : undefined,
 
             `Current committed user request reference: eventId=${promptId}, seq=${promptSeq}. This identifies the original user message; interpretations do not change its authority.`,
-            gate.schemas().some((tool) => tool.name === 'memory_merge') &&
+            gate
+              .schemas()
+              .filter((tool) => executionVersion < 3 || tool.name !== 'task')
+              .some((tool) => tool.name === 'memory_merge') &&
             committedPrompt.type === 'message/user' &&
             committedPrompt.trigger?.consolidation === 'memory' &&
             committedPrompt.trigger.mergeAcceptedFacts === true
               ? 'During this authorized nightly consolidation, use recall type=facts to inspect accepted archival facts and the current store revision. You may call memory_merge to combine same-kind duplicate facts with equivalent wording, preserving all sources and leaving Persona untouched. Only whitespace and Unicode normalization are allowed; paraphrases, contradictions and new claims require memory_propose and owner review. Respect automatic memory opt-out. The exact merge call is its minimal reference-edit plan; it grants no external-effect permission. Report successful merge IDs and unavailable inputs. Do not retry an uncertain or already successful merge to repair receipts.'
               : undefined,
             conclusion,
+            repairingResponse
+              ? repairWorkspaceTools.length
+                ? 'Output repair. Use only the advertised file tools to resolve the selected files from retained draft/evidence, then call final_response alone. Do not repeat research or other effects. Never claim an artifact without a successful file-tool receipt. Include requiredTools for denied tools, omit uncreated artifacts, and explain incomplete work.'
+                : 'Output repair only: call final_response exactly once, with the complete answer in text. Do not emit the answer as ordinary prose. No executable tools are available. Reuse the retained draft and recorded evidence; do not research again or repeat effects. Include requiredTools for registered denied tools needed to finish requested deliverables, omit uncreated artifacts, and explain incomplete work.'
+              : 'Finish by calling final_response exactly once with the complete answer in text, optional completed artifact paths, and requiredTools for blocked deliverables. Ordinary prose is progress and does not complete the answer.',
             `Effective unavailable tools (current permission layers): ${JSON.stringify(capabilityReasons)}.`,
             `Current task delivery receipts: ${JSON.stringify(history.filter((event) => event.type === 'message/delivery' && [promptId, committedPrompt.capabilityContinuation?.rootPromptId].includes(event.delivery.promptId)).slice(-12))}. Accepted means the provider accepted the send, not device delivery. Pending, failed, cancelled or unknown delivery remains incomplete.`,
             ...(committedPrompt.capabilityContinuation
               ? [
-                  `Original task request timestamp: ${history.find((event) => event.type === 'message/user' && event.eventId === committedPrompt.capabilityContinuation?.rootPromptId)?.at ?? committedPrompt.at}. Resolve relative dates from the original request; current time does not reset its task deadline. Existing report document reference: responsePromptId=${committedPrompt.capabilityContinuation.rootPromptId}. Use send_message with that reference when forwarding its generated report.`,
+                  `Original task request timestamp: ${history.find((event) => event.type === 'message/user' && event.eventId === committedPrompt.capabilityContinuation?.rootPromptId)?.at ?? committedPrompt.at}. Resolve relative dates from the original request; current time does not reset its task deadline. Reuse existing workspace files when delivering results. To forward a legacy inline report, use send_message with responsePromptId=${committedPrompt.capabilityContinuation.rootPromptId}.`,
                   'This is an authenticated permission continuation of the original task. Preserve the original objective, corrections and completed artifacts. Inspect existing receipts; never repeat completed or uncertain effects. Continue only the blocked work. Permission enablement is separate from effect approval.',
                 ]
               : []),
             'When an explicitly requested deliverable needs a tool listed as denied, put its name in final_response.requiredTools and explain the incomplete deliverable. The application offers an authenticated permission choice; you cannot grant permissions. Do independent work first, reuse completed artifacts and never claim a queued message was delivered.',
-            'Honor the requested output format. Complete your answer with final_response when available. Put a requested report or document in document, with a concise summary in text. Set format to the requested file format and sourceFormat to the content language. Use Markdown source for Markdown conversion, or HTML source for an authored HTML document with layout and diagrams. Keep the complete document in content and retain its source links. Never use text markers as delivery instructions. The application renders and delivers the document to the current conversation. For ordinary replies provide text without document. Use send_message only for an explicitly requested message or scheduled delivery under its approval rules.',
+            'Honor the requested output format. Create requested files in the session workspace with authorized tools and preserve their source links. For an existing-file or redelivery request, read the requested file and select it; do not regenerate it. Explicit selected artifacts survive final-response repair automatically. Include their workspace-relative paths in final_response.artifacts and summarize in text. Only reference files the user requested as deliverables and that a successful read_file, write_file, or edit_file call in the current turn confirmed at the exact path. The application presents these files in the current conversation. For a separately requested message or scheduled delivery, pass the same paths to send_message.artifacts under its approval rules. For ordinary replies omit artifacts. If you cannot create a requested file, explain the limitation.',
             phoneGuidance(committedPrompt.delivery),
           ]
             .filter((value) => value !== undefined)
@@ -1567,17 +1659,19 @@ export class CoreAgentLoop implements AgentLoop {
             messages: currentMessages(),
             tools: concluding
               ? []
-              : verifying
-                ? gate
-                    .schemas()
-                    .filter(
-                      (schema) =>
-                        !['write_file', 'edit_file', 'subagent', 'lsp_rename'].includes(
-                          schema.name,
-                        ),
-                    )
-                : gate.schemas(),
-            response: responseOutput,
+              : repairingResponse
+                ? repairWorkspaceTools
+                : verifying
+                  ? gate
+                      .schemas()
+                      .filter(
+                        (schema) =>
+                          !['write_file', 'edit_file', 'subagent', 'lsp_rename'].includes(
+                            schema.name,
+                          ),
+                      )
+                  : gate.schemas().filter((tool) => executionVersion < 3 || tool.name !== 'task'),
+            response: terminalResponse,
             signal,
             maxOutputTokens: Math.min(
               activeOutputTokens,
@@ -1588,7 +1682,13 @@ export class CoreAgentLoop implements AgentLoop {
                     estimateRequestTokens({
                       messages: currentMessages(),
                       system,
-                      tools: concluding ? [] : gate.schemas(),
+                      tools: concluding
+                        ? []
+                        : repairingResponse
+                          ? repairWorkspaceTools
+                          : gate
+                              .schemas()
+                              .filter((tool) => executionVersion < 3 || tool.name !== 'task'),
                     }) * 1.15,
                   ),
               ),
@@ -1668,6 +1768,7 @@ export class CoreAgentLoop implements AgentLoop {
             attributes: { 'trinity.step': steps, 'trinity.model': activeModel },
           });
           let text = '';
+          let proseText = '';
           let reasoningText = '';
           let reasoningSignature: string | undefined;
           const toolCalls: ToolCall[] = [];
@@ -1698,10 +1799,10 @@ export class CoreAgentLoop implements AgentLoop {
             if (terminalStarted) return;
             // Separate model commentary from the canonical terminal text using
             // the existing committed progress boundary consumed by Web/voice.
-            if (text) {
+            if (text && !bufferProvisionalOutput) {
               await reportProgress(text);
-              text = '';
             }
+            text = '';
             terminalStarted = true;
           };
           try {
@@ -1715,11 +1816,12 @@ export class CoreAgentLoop implements AgentLoop {
             for await (const chunk of chunks) {
               throwIfAborted();
               if (chunk.kind === 'text-delta') {
+                if (!terminalStarted) proseText += chunk.text;
                 // After terminal output starts, only its text field owns the
                 // visible reply; trailing provider commentary cannot amend it.
                 if (!terminalStarted) {
                   text += chunk.text;
-                  sink.emit({ type: 'text-delta', text: chunk.text });
+                  if (!bufferProvisionalOutput) sink.emit({ type: 'text-delta', text: chunk.text });
                 }
               } else if (chunk.kind === 'reasoning-delta') {
                 if (chunk.signature !== undefined) reasoningSignature = chunk.signature;
@@ -1728,7 +1830,7 @@ export class CoreAgentLoop implements AgentLoop {
               } else if (chunk.kind === 'response-text-delta') {
                 await beginTerminal();
                 responseText += chunk.text;
-                sink.emit({ type: 'text-delta', text: chunk.text });
+                if (!bufferProvisionalOutput) sink.emit({ type: 'text-delta', text: chunk.text });
               } else if (chunk.kind === 'response-draft') {
                 responseDraft = chunk.text;
               } else if (chunk.kind === 'response') {
@@ -1754,9 +1856,9 @@ export class CoreAgentLoop implements AgentLoop {
             if (signal?.aborted || isAbortError(failure)) throw failure;
             const terminalInterrupted = responseDraft !== undefined || responseText.length > 0;
             await preserveResponseDraft(
-              'Terminal output was interrupted. Return one complete replacement final_response, including the entire document from the beginning. Never submit only a continuation or tail, or repeat executed effects.',
+              'Terminal output was interrupted. Return one complete replacement final_response, including all completed artifact paths. Never submit only a continuation or tail, or repeat executed effects.',
             );
-            if (responseText) await reportProgress(responseText);
+            if (responseText && !bufferProvisionalOutput) await reportProgress(responseText);
             // Never execute calls from an incomplete response, or replay side effects on retry.
             const classification = classifyModelFailure(failure);
             if (
@@ -1796,7 +1898,7 @@ export class CoreAgentLoop implements AgentLoop {
               (await recover(
                 'interrupted',
                 terminalInterrupted
-                  ? 'The terminal response was interrupted. Return one complete replacement final_response, with the entire requested document. Never return only a continuation or repeat executed effects.'
+                  ? 'The terminal response was interrupted. Return one complete replacement final_response, with all completed artifact paths. Never return only a continuation or repeat executed effects.'
                   : 'The previous model response was interrupted. Continue from the recorded partial response without repeating it. Inspect state before retrying effects.',
                 2,
                 failure,
@@ -1831,29 +1933,91 @@ export class CoreAgentLoop implements AgentLoop {
           const truncated = finish === 'length';
           if (truncated && responseDraft !== undefined) {
             await preserveResponseDraft(
-              'Terminal output was truncated. Replace it with one complete final_response, including the entire document from the beginning. Never submit only a continuation or tail. Use a smaller complete document if needed.',
+              'Terminal output was truncated. Replace it with one complete final_response, including all completed artifact paths. Never submit only a continuation or tail.',
             );
           }
           // Archive provisional terminal text before a retry so live projections
           // start a fresh step; it must never become a completed answer prefix.
-          if (responseText && (truncated || !responseReceived))
+          if (responseText && (truncated || !responseReceived) && !bufferProvisionalOutput)
             await ctx.reportProgress(responseText);
-          let report: ReplyReport | undefined;
+          let artifacts: WorkspaceArtifacts | undefined;
+          let artifactVersions: ReturnType<typeof workspaceDeliverables>['versions'] | undefined;
           let requiredTools: string[] = [];
-          if (responseReceived && !truncated) {
+          let responseOutcome:
+            { status: 'partial' | 'needs-clarification'; unresolved: string[] } | undefined;
+          const permittedRepairToolCalls =
+            repairingResponse &&
+            toolCalls.length > 0 &&
+            toolCalls.every((call) => repairWorkspaceTools.some((tool) => tool.name === call.name));
+          if (
+            (responseReceived || (repairingResponse && !permittedRepairToolCalls)) &&
+            !truncated
+          ) {
             const response = responseOutputSchema.safeParse(responseValue);
+            const draftSelection = workspaceArtifactsSchema.safeParse(
+              responseValue && typeof responseValue === 'object' && 'artifacts' in responseValue
+                ? responseValue.artifacts
+                : undefined,
+            );
+            const deliverables = workspaceDeliverables(
+              history,
+              promptId,
+              response.success
+                ? response.data.artifacts
+                : draftSelection.success
+                  ? draftSelection.data
+                  : undefined,
+            );
+            let bindingFailed = false;
+            if (
+              executionVersion >= 3 &&
+              response.success &&
+              !deliverables.unconfirmed.length &&
+              deliverables.artifacts.length
+            ) {
+              try {
+                if (!tools.bindArtifacts) throw new Error('Artifact resolver unavailable');
+                deliverables.versions = await tools.bindArtifacts(deliverables.artifacts, ctx);
+                await validateToolPreferences();
+              } catch {
+                bindingFailed = true;
+              }
+            }
+            const artifactReceiptFailures = deliverables.unconfirmed;
+            const completedArtifacts = workspaceArtifactsSchema.safeParse(deliverables.artifacts);
             if (
               !response.success ||
               toolCalls.length ||
               !response.data.text.trim() ||
-              (response.data.document &&
-                (!response.data.document.content.trim() ||
-                  (response.data.document.sourceFormat === 'html' &&
-                    response.data.document.format !== 'html')))
+              (executionVersion >= 3 &&
+                deliverables.eligible.length > 0 &&
+                response.data.artifacts === undefined &&
+                !deliverables.artifacts.length) ||
+              response.data.artifacts?.some(isSensitiveFilePath) ||
+              artifactReceiptFailures.length > 0 ||
+              bindingFailed ||
+              (executionVersion >= 3 &&
+                deliverables.versions.length !== deliverables.artifacts.length) ||
+              !completedArtifacts.success
             ) {
-              if (responseText) await ctx.reportProgress(responseText);
+              if (responseText && !bufferProvisionalOutput) await ctx.reportProgress(responseText);
               const advice =
-                'Submit final_response alone with nonempty text and, when requested, a document containing format, sourceFormat and nonempty content. HTML source requires HTML output. Use recorded evidence and honor the current request.';
+                (responseValue === undefined
+                  ? 'Missing or nonexclusive final_response call. '
+                  : 'Invalid final_response fields. ') +
+                (!response.success && responseValue !== undefined
+                  ? `Schema issues: ${JSON.stringify(response.error.issues.slice(0, 8).map((issue) => ({ code: issue.code, path: issue.path.slice(0, 4).map((part) => String(part).slice(0, 80)) })))}. `
+                  : '') +
+                (bindingFailed
+                  ? 'Selected files are unavailable or cannot be completely read. Inspect the affected file; omit unavailable outputs and explain incomplete work. '
+                  : '') +
+                (artifactReceiptFailures.length
+                  ? `Artifacts lack successful current-turn file receipts: ${JSON.stringify(artifactReceiptFailures)}. `
+                  : '') +
+                (!completedArtifacts.success
+                  ? 'The combined deliverable list exceeds the shared artifact limits; select at most four requested deliverables. '
+                  : '') +
+                'Repair output only: call final_response alone with nonempty text and explicit artifacts selection. Select the requested deliverables from eligible workspace files; use [] only for source reads that are not deliverables. Include requiredTools for registered denied tools blocking requested deliverables. Explicit candidate selections are retained automatically. Ordinary prose does not complete the answer. Reuse the draft and recorded evidence; do not research again or repeat effects.';
               await store.append(
                 sessionId,
                 [
@@ -1861,7 +2025,17 @@ export class CoreAgentLoop implements AgentLoop {
                     ...meta(),
                     type: 'response/candidate',
                     promptId,
-                    text: JSON.stringify(responseValue ?? null),
+                    text: (
+                      responseDraft ??
+                      JSON.stringify(
+                        responseValue === undefined
+                          ? { text: responseText || proseText }
+                          : responseValue,
+                      )
+                    ).slice(0, 2_100_000),
+                    ...(completedArtifacts.success && completedArtifacts.data.length
+                      ? { artifacts: completedArtifacts.data }
+                      : {}),
                     failedConditions: [advice],
                   },
                 ],
@@ -1869,27 +2043,22 @@ export class CoreAgentLoop implements AgentLoop {
               );
               if (!concluding && (await recover('response-output', advice, 2))) continue;
               reason = 'error';
-              detail = 'The final response contains invalid document output.';
+              detail = 'The final response contains invalid output.';
               break;
             }
             requiredTools = [...new Set(response.data.requiredTools ?? [])].filter((name) =>
               deniedNames.includes(name),
             );
+            responseOutcome = response.data.outcome;
             text = response.data.text.trim();
-            if (response.data.document) {
-              report = {
-                bodyOffset: text.length + 2,
-                format: response.data.document.format,
-                sourceFormat: response.data.document.sourceFormat,
-              };
-              text += `\n\n${response.data.document.content}`;
-            }
+            artifactVersions = executionVersion >= 3 ? deliverables.versions : undefined;
+            artifacts = completedArtifacts.data.length ? completedArtifacts.data : undefined;
           }
           const needsVerification =
             verificationEnabled &&
             toolCalls.length === 0 &&
             !truncated &&
-            (executionVersion === 2
+            (executionVersion >= 2
               ? planned || hasTaskEffects(history, promptId)
               : planned ||
                 history
@@ -1902,7 +2071,7 @@ export class CoreAgentLoop implements AgentLoop {
           const evaluated = await store.load(sessionId);
           const assessment = taskVerification(evaluated, promptId);
           const outcome =
-            executionVersion === 2 ? currentTaskOutcome(evaluated, committedPrompt) : undefined;
+            executionVersion >= 2 ? currentTaskOutcome(evaluated, committedPrompt) : undefined;
           const pendingAnswer =
             outcome?.outcome === 'needs-clarification' &&
             outcome.unresolved.some((question) => question.trim());
@@ -1913,7 +2082,7 @@ export class CoreAgentLoop implements AgentLoop {
             !waitingApproval;
           let repairCompletion = false;
           if (rejectedCompletion) {
-            if (executionVersion === 2) {
+            if (executionVersion >= 2) {
               const candidateEvents = await store.load(sessionId);
               const plan = candidateEvents.findLast(
                 (event) => event.type === 'task/plan' && event.promptId === promptId,
@@ -1930,6 +2099,7 @@ export class CoreAgentLoop implements AgentLoop {
               if (
                 priorCandidate?.type !== 'response/candidate' ||
                 priorCandidate.text !== text ||
+                JSON.stringify(priorCandidate.artifacts) !== JSON.stringify(artifacts) ||
                 priorCandidate.planId !== plan?.eventId ||
                 priorCandidate.contextId !== context?.eventId ||
                 JSON.stringify(priorCandidate.failedConditions) !==
@@ -1943,6 +2113,9 @@ export class CoreAgentLoop implements AgentLoop {
                       type: 'response/candidate',
                       promptId,
                       text,
+                      ...(artifacts?.length
+                        ? { artifacts, ...(artifactVersions ? { artifactVersions } : {}) }
+                        : {}),
                       failedConditions: assessment.pending,
                       ...(plan ? { planId: plan.eventId } : {}),
                       ...(context ? { contextId: context.eventId } : {}),
@@ -1966,12 +2139,10 @@ export class CoreAgentLoop implements AgentLoop {
               reason = 'error';
               detail = `Task incomplete: ${assessment.pending.join('; ').slice(0, 1400)}`;
               const qualification =
-                executionVersion === 2
+                executionVersion >= 2
                   ? 'Required verification remains incomplete; this result is provisional.\n\n'
                   : `Task verification is incomplete. ${assessment.pending.join('; ')}\n\n`;
               text = qualification + text;
-              if (report)
-                report = { ...report, bodyOffset: report.bodyOffset + qualification.length };
             }
           } else if (needsVerification)
             await store.append(
@@ -2028,8 +2199,16 @@ export class CoreAgentLoop implements AgentLoop {
                     signal,
                   )
                 : undefined;
-            if (phase !== 'final') report = undefined;
+            if (phase !== 'final') artifacts = undefined;
             const completionEvents: SessionEvent[] = [];
+            if (phase === 'final' && executionVersion >= 3 && responseOutcome)
+              completionEvents.push({
+                ...meta(),
+                type: 'task/outcome',
+                promptId,
+                outcome: responseOutcome.status,
+                unresolved: responseOutcome.unresolved,
+              });
             if (
               phase === 'final' &&
               requiredTools.length &&
@@ -2054,7 +2233,25 @@ export class CoreAgentLoop implements AgentLoop {
                 unresolved: requiredTools.map((tool) => `Permission required: ${tool}`),
               });
             }
-            if (phase === 'final' && reason === 'completed' && executionVersion === 2) {
+            if (phase === 'final' && executionVersion < 3) {
+              const missing = workspaceDeliverables(await store.load(sessionId), promptId).missing;
+              if (missing.length && !requiredTools.length && !waitingApproval) {
+                if (!text.startsWith('Required verification remains incomplete;'))
+                  text = `Requested files remain incomplete: ${missing.join(', ')}.\n\n${text}`;
+                const plan = evaluated.findLast(
+                  (event) => event.type === 'task/plan' && event.promptId === promptId,
+                );
+                completionEvents.push({
+                  ...meta(),
+                  type: 'task/outcome',
+                  promptId,
+                  ...(plan ? { planId: plan.eventId } : {}),
+                  outcome: 'partial',
+                  unresolved: missing.map((path) => `File not confirmed: ${path}`),
+                });
+              }
+            }
+            if (phase === 'final' && reason === 'completed' && executionVersion >= 2) {
               const current = await store.load(sessionId);
               const latestDeliveries = new Map(
                 current.flatMap((event) =>
@@ -2069,7 +2266,11 @@ export class CoreAgentLoop implements AgentLoop {
                 (delivery) => delivery.state !== 'accepted',
               );
               const authoredOutcome = currentTaskOutcome(current, committedPrompt);
-              if (unfinished.length && !requiredTools.length)
+              if (
+                unfinished.length &&
+                !requiredTools.length &&
+                !completionEvents.some((event) => event.type === 'task/outcome')
+              )
                 completionEvents.push({
                   ...meta(),
                   type: 'task/outcome',
@@ -2108,7 +2309,8 @@ export class CoreAgentLoop implements AgentLoop {
                 ...meta(),
                 type: 'task/completion',
                 promptId,
-                checksStatus: taskVerification(current, promptId).status,
+                checksStatus:
+                  executionVersion >= 3 ? 'unverified' : taskVerification(current, promptId).status,
                 executionReason: reason,
                 ...(outcome ? { outcomeId: outcome.eventId } : {}),
               });
@@ -2124,7 +2326,9 @@ export class CoreAgentLoop implements AgentLoop {
                     phase,
                     ...(truncated ? { continuation: true } : {}),
                     ...(citationList?.length ? { citationList } : {}),
-                    ...(report ? { report } : {}),
+                    ...(artifacts?.length
+                      ? { artifacts, ...(artifactVersions ? { artifactVersions } : {}) }
+                      : {}),
                     content: [
                       ...(reasoningText.length > 0
                         ? [
@@ -2170,7 +2374,9 @@ export class CoreAgentLoop implements AgentLoop {
                 content: text,
                 phase,
                 ...(citationList?.length ? { citationList } : {}),
-                ...(report ? { report } : {}),
+                ...(artifacts?.length
+                  ? { artifacts, ...(artifactVersions ? { artifactVersions } : {}) }
+                  : {}),
               });
             }
           }
@@ -2183,7 +2389,7 @@ export class CoreAgentLoop implements AgentLoop {
               !(await recover(
                 'length',
                 responseDraft !== undefined
-                  ? 'The previous response hit its output limit. Return a complete replacement final_response, with the entire document from the beginning. Never return only a continuation or tail. Use a smaller complete document if necessary; do not repeat executed effects.'
+                  ? 'The previous response hit its output limit. Return a complete replacement final_response, with all completed artifact paths. Never return only a continuation or tail. Do not repeat executed effects.'
                   : 'The previous response hit its output limit. Continue without repeating content. Reissue any unexecuted tool calls with complete, smaller arguments.',
                 2,
               ))
@@ -2301,6 +2507,18 @@ export class CoreAgentLoop implements AgentLoop {
             const blockedByTaskGate = new Set<string>();
             const executable: ToolCall[] = [];
             for (const call of wave) {
+              if (executionVersion >= 3 && call.name === 'task') {
+                presolved.set(call.id, {
+                  isError: true,
+                  value: {
+                    code: 'RUNTIME_OWNED_TASK',
+                    effect: 'none',
+                    message:
+                      'Task state is recorded automatically. Use ordinary tools and final_response.',
+                  },
+                });
+                continue;
+              }
               if (preparationFailed.has(call.id)) {
                 presolved.set(call.id, {
                   isError: true,
@@ -2425,7 +2643,7 @@ export class CoreAgentLoop implements AgentLoop {
               if (
                 decision !== 'denied' &&
                 verificationEnabled &&
-                executionVersion === 2 &&
+                executionVersion >= 2 &&
                 (effect.kind === 'mutation' || effect.kind === 'unknown') &&
                 call.name !== 'persona' &&
                 call.name !== 'memory_merge' &&
@@ -2527,7 +2745,7 @@ export class CoreAgentLoop implements AgentLoop {
                     outcome === 'expired' &&
                     creation?.type === 'session/created' &&
                     creation.kind === 'work' &&
-                    executionVersion === 2;
+                    executionVersion >= 2;
                   presolved.set(call.id, {
                     value:
                       outcome === 'expired'
@@ -2770,11 +2988,11 @@ export class CoreAgentLoop implements AgentLoop {
         return { reason: 'completed', steps };
       }
 
-      if (verificationEnabled || taskBudget) {
+      if (executionVersion < 3 && (verificationEnabled || taskBudget)) {
         const events = await store.load(sessionId);
         const assessment = taskVerification(events, promptId);
         if (
-          executionVersion === 2 &&
+          executionVersion >= 2 &&
           !hasTaskEffects(events, promptId) &&
           !events.some((event) => event.type === 'task/plan' && event.promptId === promptId)
         )
@@ -2798,7 +3016,7 @@ export class CoreAgentLoop implements AgentLoop {
             appendOpts,
           );
       }
-      if (executionVersion === 2) {
+      if (executionVersion >= 2) {
         const events = await store.load(sessionId);
         const assessment = taskVerification(events, promptId);
         const outcome = currentTaskOutcome(events, committedPrompt);
@@ -2809,7 +3027,7 @@ export class CoreAgentLoop implements AgentLoop {
               ...meta(),
               type: 'task/completion',
               promptId,
-              checksStatus: assessment.status,
+              checksStatus: executionVersion >= 3 ? 'unverified' : assessment.status,
               executionReason: reason,
               ...(outcome ? { outcomeId: outcome.eventId } : {}),
             },

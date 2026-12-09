@@ -100,7 +100,7 @@ describe('createTurnHandler', () => {
 
     // Only transient deltas are live; durable events arrive through the log.
     expect(live.some((l) => l.event.type === 'tool/call')).toBe(false);
-    expect(live.some((l) => l.event.type === 'text-delta')).toBe(true);
+    expect(live.some((l) => l.event.type === 'text-delta')).toBe(false);
     expect(
       live.every((l) => l.event.type === 'text-delta' || l.event.type === 'reasoning-delta'),
     ).toBe(true);

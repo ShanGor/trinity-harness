@@ -6,7 +6,7 @@ import type { WorkNotificationResult } from './work-notifications.js';
 export const privateChannelSchema = z.enum(['telegram', 'wechat']);
 export type PrivateChannel = z.infer<typeof privateChannelSchema>;
 
-export const privateMessageArtifactsSchema = z
+export const workspaceArtifactsSchema = z
   .array(
     workspacePathSchema.refine(
       (path) => path.length > 0 && path.length <= 180 && !/[\p{Cc}\p{Cf}]/u.test(path),
@@ -15,12 +15,20 @@ export const privateMessageArtifactsSchema = z
   .max(4)
   .refine((paths) => new Set(paths).size === paths.length);
 
+export const workspaceArtifactVersionsSchema = z
+  .array(z.object({ path: workspacePathSchema, version: z.string().regex(/^[a-f0-9]{64}$/) }))
+  .max(4);
+export type WorkspaceArtifactVersions = z.infer<typeof workspaceArtifactVersionsSchema>;
+
+export type WorkspaceArtifacts = z.infer<typeof workspaceArtifactsSchema>;
+export const privateMessageArtifactsSchema = workspaceArtifactsSchema;
+
 export const sendMessageParametersSchema = z
   .object({
     responsePromptId: z
       .uuid()
       .describe(
-        'Attach the immutable document from this completed assistant response in the current session; do not regenerate it.',
+        'Forward a legacy inline report from this completed assistant response in the current session.',
       )
       .optional(),
     sendAt: z.iso.datetime().optional(),
@@ -77,14 +85,27 @@ export type ReplyDocument = z.infer<typeof replyDocumentSchema>;
 
 /** Model-authored response content, independent of its delivery destination. */
 export const responseOutputSchema = z.strictObject({
-  requiredTools: z.array(configurableToolSchema).max(4).optional(),
-  text: z.string().min(1).max(1_000_000),
-  document: z
-    .strictObject({
-      format: z.enum(['markdown', 'html']),
-      sourceFormat: z.enum(['markdown', 'html']),
-      content: z.string().min(1).max(1_000_000),
+  outcome: z
+    .object({
+      status: z.enum(['partial', 'needs-clarification']),
+      unresolved: z.array(z.string().trim().min(1).max(1000)).min(1).max(32),
     })
+    .optional()
+    .describe(
+      'Model assessment of incomplete work or a question requiring the user. Omit for an ordinary answer; omission does not certify fulfillment.',
+    ),
+  requiredTools: z
+    .array(configurableToolSchema)
+    .max(4)
+    .describe(
+      'Registered denied tools needed to finish explicitly requested deliverables. This requests an authenticated permission choice; it never grants access.',
+    )
+    .optional(),
+  text: z.string().min(1).max(1_000_000),
+  artifacts: workspaceArtifactsSchema
+    .describe(
+      'Up to four session workspace paths to completed deliverable files in the requested formats.',
+    )
     .optional(),
 });
 export type ResponseOutput = z.infer<typeof responseOutputSchema>;
@@ -121,7 +142,9 @@ export interface PrivateMessageArtifact {
 }
 
 export type ReadPrivateMessageArtifacts = (
-  source: PrivateMessageSource,
+  source: Pick<PrivateMessageSource, 'sessionId' | 'tenantId' | 'userId'> & {
+    artifactVersions?: WorkspaceArtifactVersions;
+  },
   paths: readonly string[],
   signal: AbortSignal,
 ) => Promise<PrivateMessageArtifact[]>;

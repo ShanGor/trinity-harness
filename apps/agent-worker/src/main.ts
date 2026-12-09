@@ -1,5 +1,6 @@
 import { PgCapabilityChanges } from '@trinity-harness/db';
 import {
+  type PermissionPolicy,
   intersectPermissionPolicies,
   parsePermissionPolicy,
   TELEGRAM_LIVE_BROWSER,
@@ -274,15 +275,22 @@ async function main(): Promise<void> {
     sessionId: string,
     policy: string | undefined,
     liveBrowser: boolean,
-  ): Promise<string> => {
+  ): Promise<{ effective: string; channel: PermissionPolicy }> => {
     const channel = telegramToolPolicy(
       (await telegramChat.toolSettingsForSession(sessionId)) ?? {},
     );
     if (liveBrowser && channel.tools[TELEGRAM_LIVE_BROWSER] !== 'allowed')
       throw new Error('Telegram browser access changed. Send a new message to continue.');
-    return JSON.stringify(
-      intersectPermissionPolicies(channel, parsePermissionPolicy(policy ?? 'workspace-write'), []),
-    );
+    return {
+      channel,
+      effective: JSON.stringify(
+        intersectPermissionPolicies(
+          channel,
+          parsePermissionPolicy(policy ?? 'workspace-write'),
+          [],
+        ),
+      ),
+    };
   };
   const assemblyFor = (
     root: string,
@@ -579,9 +587,10 @@ async function main(): Promise<void> {
         resolveToolPreferences: async () => {
           const owner = await metas.get(sessionId);
           if (!owner || owner.closedAt) throw new Error('Tool preferences owner unavailable');
-          const basePolicy = telegram
+          const telegramPolicy = telegram
             ? await currentTelegramPolicy(sessionId, owner.policy, liveBrowser)
-            : owner.policy;
+            : undefined;
+          const basePolicy = telegramPolicy?.effective ?? owner.policy;
           const taskPolicy = promptId
             ? await capabilities.taskPolicy(
                 sessionId,
@@ -595,6 +604,10 @@ async function main(): Promise<void> {
             );
           const sessionPolicy = taskPolicy ? JSON.stringify(taskPolicy) : basePolicy;
           return {
+            capabilityPolicies: {
+              conversation: parsePermissionPolicy(owner.policy ?? 'workspace-write'),
+              ...(telegramPolicy ? { channel: telegramPolicy.channel } : {}),
+            },
             ...((await browserUsers.getToolPreferences?.(owner.tenantId, owner.userId)) ?? {
               disabledTools: [],
             }),

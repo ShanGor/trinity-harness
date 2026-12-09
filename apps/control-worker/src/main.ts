@@ -197,11 +197,13 @@ async function main(): Promise<void> {
         () => console.error('[control-worker] Work notification reconciliation unavailable'),
       )
     : Promise.resolve();
-  const outbox = new PgPrivateMessageOutbox(
-    db,
+  const readArtifacts =
     env.WORKSPACE_ROOT && (env.EXECUTION_DRIVER === 'local' || guest)
       ? privateMessageArtifacts(metaStore, env.WORKSPACE_ROOT, guest)
-      : undefined,
+      : undefined;
+  const outbox = new PgPrivateMessageOutbox(
+    db,
+    readArtifacts,
     telegramReportArtifact,
     env.WORKSPACE_ROOT
       ? new AttachmentService(
@@ -270,6 +272,7 @@ async function main(): Promise<void> {
                 {
                   store: managedTelegramStore,
                   chat: telegramChat,
+                  readArtifacts,
                   credentials: telegramCredentials,
                   notifications,
                   outbox,

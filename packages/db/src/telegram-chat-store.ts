@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, gte, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import {
   hasCapability,
   deliveryViewSchema,
@@ -196,7 +196,30 @@ export class PgTelegramChatStore implements TelegramChatStore {
     db: Db,
     row: { sessionId: string; promptId: string },
     state: string,
+    documentCount?: number,
   ): Promise<void> {
+    if (documentCount === undefined) {
+      const [prior] = await db
+        .select({ payload: events.payload })
+        .from(events)
+        .where(
+          and(
+            eq(events.sessionId, row.sessionId),
+            eq(events.type, 'message/delivery'),
+            sql`${events.payload}->'delivery'->>'deliveryId' = ${row.promptId}`,
+          ),
+        )
+        .orderBy(desc(events.seq))
+        .limit(1);
+      const previous = sessionEventSchema.safeParse(prior?.payload);
+      if (
+        previous.success &&
+        previous.data.type === 'message/delivery' &&
+        previous.data.delivery.content
+      )
+        documentCount = previous.data.delivery.content.documents?.count ?? 0;
+    }
+    const deliveryState = state === 'pending' ? 'queued' : state;
     await new PgSessionStore(db).append(
       row.sessionId,
       [
@@ -209,7 +232,17 @@ export class PgTelegramChatStore implements TelegramChatStore {
             promptId: row.promptId,
             channel: 'telegram',
             kind: 'reply',
-            state: state === 'pending' ? 'queued' : state,
+            state: deliveryState,
+            ...(documentCount !== undefined
+              ? {
+                  content: {
+                    text: deliveryState,
+                    ...(documentCount > 0
+                      ? { documents: { count: documentCount, state: deliveryState } }
+                      : {}),
+                  },
+                }
+              : {}),
           }),
         },
       ],
@@ -377,7 +410,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
         .limit(1);
       const [final] = start
         ? await tx
-            .select({ payload: events.payload })
+            .select({ payload: events.payload, seq: events.seq })
             .from(events)
             .where(
               and(
@@ -392,6 +425,41 @@ export class PgTelegramChatStore implements TelegramChatStore {
             .limit(1)
         : [];
       const event = sessionEventSchema.safeParse(final?.payload);
+      const artifacts =
+        event.success && event.data.type === 'message/assistant' ? event.data.artifacts : undefined;
+      if (artifacts?.length && start && final) {
+        // A model-authored path alone cannot grant a Telegram reply access to a file.
+        // Only file operations actually authorized and completed in this turn count.
+        const receipts = await tx
+          .selectDistinct({ path: sql<string>`${events.payload}->'args'->>'path'` })
+          .from(events)
+          .where(
+            and(
+              eq(events.sessionId, candidate.sessionId),
+              eq(events.type, 'tool/call'),
+              gt(events.seq, start.seq),
+              lt(events.seq, final.seq),
+              sql`${events.payload}->>'name' in ('read_file', 'write_file', 'edit_file')`,
+              inArray(sql<string>`${events.payload}->'args'->>'path'`, artifacts),
+              sql`exists (select 1 from ${events} as result
+              where result.session_id = ${events.sessionId} and result.seq > ${events.seq}
+                and result.seq < ${final.seq} and result.type = 'tool/result'
+                and result.payload->>'callId' = ${events.payload}->>'callId'
+                and result.payload->>'isError' = 'false'
+                and (result.payload->'value'->>'path' = ${events.payload}->'args'->>'path'
+                  or (${events.payload}->>'name' = 'read_file'
+                    and jsonb_typeof(result.payload->'value'->'spilled') = 'string')))`,
+            ),
+          );
+        if (receipts.length !== artifacts.length) {
+          await tx
+            .update(turns)
+            .set({ state: 'failed' })
+            .where(eq(turns.promptId, candidate.promptId));
+          await this.journal(tx, candidate, 'failed', artifacts.length);
+          return null;
+        }
+      }
       const text =
         event.success && event.data.type === 'message/assistant'
           ? event.data.content
@@ -400,12 +468,28 @@ export class PgTelegramChatStore implements TelegramChatStore {
           : '';
       await tx
         .update(turns)
-        .set({ state: 'dispatching', nextAt: new Date(+at + 60_000) })
+        .set({
+          state: 'dispatching',
+          nextAt: new Date(+at + (artifacts?.length ? 180_000 : 60_000)),
+        })
         .where(eq(turns.promptId, candidate.promptId));
-      await this.journal(tx, candidate, 'dispatching');
+      const hasReport =
+        event.success && event.data.type === 'message/assistant' && !!event.data.report;
+      // Count requested deliverables; transport-owned summary documents are auxiliary.
+      await this.journal(
+        tx,
+        candidate,
+        'dispatching',
+        (artifacts?.length ?? 0) + (hasReport ? 1 : 0),
+      );
       return {
         promptId: candidate.promptId,
         messageId: candidate.messageId,
+        sessionId: candidate.sessionId,
+        ...(artifacts?.length ? { artifacts } : {}),
+        ...(event.success && event.data.type === 'message/assistant' && event.data.artifactVersions
+          ? { artifactVersions: event.data.artifactVersions }
+          : {}),
         ...(event.success && event.data.type === 'message/assistant' && event.data.report
           ? reportDelivery(text, event.data.report)
           : { text: text.trim() || failureText }),
@@ -413,7 +497,40 @@ export class PgTelegramChatStore implements TelegramChatStore {
     });
   }
 
-  async settle(promptId: string, result: WorkNotificationResult, at: Date): Promise<void> {
+  async isClaimCurrent(connection: TelegramConnection, promptId: string): Promise<boolean> {
+    const [current] = await this.db
+      .select({ promptId: turns.promptId })
+      .from(turns)
+      .innerJoin(sessions, eq(sessions.id, turns.sessionId))
+      .innerJoin(
+        users,
+        and(
+          eq(users.id, sessions.userId),
+          eq(users.tenantId, sessions.tenantId),
+          eq(users.disabled, false),
+          sql`${users.role} <> 'viewer'`,
+        ),
+      )
+      .where(
+        and(
+          eq(turns.promptId, promptId),
+          eq(turns.connectionId, connection.id),
+          eq(turns.state, 'dispatching'),
+          ownedChat(connection),
+          isNull(sessions.closedAt),
+          sql`not exists (select 1 from ${events} where ${events.sessionId} = ${turns.sessionId}
+          and ${events.type} = 'message/removed' and ${events.payload}->>'promptId' = ${turns.promptId}::text)`,
+        ),
+      )
+      .limit(1);
+    return !!current;
+  }
+
+  async settle(
+    promptId: string,
+    result: WorkNotificationResult | { status: 'cancelled' },
+    at: Date,
+  ): Promise<void> {
     const outcome =
       result.status === 'rate_limited'
         ? {

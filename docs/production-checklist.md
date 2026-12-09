@@ -538,11 +538,13 @@ are historical totals and do not indicate current work.
 
 Record the operator, date, revision and outcome alongside each deployment's evidence. Close the channel gates with a verified enrollment and a physical device.
 
-- [ ] Verify terminal-output route capability enforcement, usage retention during schema recovery, token-limit continuation, embedded-image document conversion and long-summary document-group delivery with emoji at caption boundaries on the target Telegram deployment. Real-model tests must verify requested document format selection as well as schema validity.
+- [ ] Verify terminal-output route capability enforcement, usage retention during schema recovery, token-limit continuation, exact workspace artifact bytes and long-summary document-group delivery with emoji at caption boundaries on the target Telegram deployment. Real-model tests must verify requested document format selection as well as schema validity.
 
-- [ ] Validate Anthropic thinking with the mandatory terminal contract, complete-document recovery after output limits and transport interruptions (including document-first streams), and typed-answer streaming/first-sentence phone playback on deployed real-provider sessions.
+- [ ] Validate Anthropic thinking with the mandatory terminal contract, complete terminal response recovery after output limits and transport interruptions (including streams that begin with artifact paths), and typed-answer streaming/first-sentence phone playback on deployed real-provider sessions.
 
-- [ ] Verify provisional reports retain their requested attachments and incomplete task status, and preamble-to-terminal transitions remain separate in deployed Web/phone streams.
+- [ ] From Web, open the file button on a Telegram-origin response before and after refresh. Verify the existing isolated Workspace preview, including with an HTML file that references a network asset. Compare it with the file delivered to the original Telegram reply target and exercise separately approved `send_message.artifacts` for the same path.
+
+- [ ] Verify provisional reports retain their requested files and incomplete task status, and preamble-to-terminal transitions remain separate in deployed Web/phone streams.
 
 - Kimi Code terminal output compatibility (2026-12-08): synthetic SDK check
   rejects forced tool choice (HTTP 400) and accepts automatic choice. Gateway
@@ -553,8 +555,34 @@ Record the operator, date, revision and outcome alongside each deployment's evid
 
 - [x] Deterministic regressions, authenticated API boundary checks and rendered Web fixture checks cover Send to IM, scoped permission decisions, immutable reports/uploads, reply lineage, deduplication, current-policy/source revocation and unknown-effect fences. Full suite: 2,228 passed. Isolated PostgreSQL integration: 121 passed, 43 opt-in checks skipped; migration chain through 0046 verified. Typecheck, changed-file ESLint/formatting, Web build and whitespace checks passed.
 - [x] Local Podman rollout on 2026-12-08: backed up `trinity_harness`, applied migrations 0045–0046, and deployed matching server, agent-worker, control-worker and Web/gateway images after confirming zero active turns or unresolved queued prompts. All six configured containers run; API and control-worker health checks pass. The server exceeded its 60-second graceful-stop window and was force-stopped before its replacement became healthy. Existing shared workspace/blob storage and the durable prompt dispatcher remain configured. No browser binary or guest rootfs rebuild was needed.
+- [x] Local Podman rollout on 2026-12-09: rebuilt and deployed matching application/Web and gateway images with the existing migration chain, after confirming no active turns or unresolved queued prompts. All six containers, API health, control-worker health and gateway HTML response passed. The old server exceeded its 60-second graceful-stop window and was force-stopped; brief gateway 502s occurred during replacement. No guest image or browser binary changed.
 - [ ] On an explicitly authorized Telegram test destination, verify inbound report delivery independently of agent-message permission, provider failure → Web retry → one original-destination reply, manual forwarding of a report/upload, and Chat/Work agent sends with exact approvals. Record provider acceptance separately from physical-device receipt.
 - [ ] Verify Keep disabled and scoped Enable and continue across refresh, concurrent settings edits (including disable/restore), cancellation and worker restart; original task/date/budget/artifacts must survive without repeated effects. Test revocation/reconnect, rate limits, lost acknowledgements and process loss after dispatch claim on matching deployed services.
 - [ ] Verify multiple destinations/default-unavailable behavior and explicit WeChat attachment unavailability; confirm that no content or recipient identifiers enter status diagnostics.
 
 Rollback constraints: retain migration data and append-only history. Replacement reply records have nullable update IDs and a prompt primary key; restoring the previous primary key would discard valid new delivery lineage. Old readers also reject the new events. Use a compatible reader/forward fix, stop incompatible writers, and never replay uncertain outbox records or automatically undo audited policy changes.
+
+## Telegram terminal-output repair — 2026-12-09
+
+- [x] Diagnose the latest failed inbound report turn from its event log and reply journal. Distinguish generation failure, file-tool denial and provider-accepted failure notification.
+- [x] Real configured Kimi synthetic acceptance verifies normal finalization and retained prose repair produce a validated terminal response plus `write_file` capability request. Three quota-metered calls; no workspace or channel effects. Preserve explicit channel denials and historical events.
+- [x] Full default suite: 2,234 passed / 121 skipped before the final bookkeeping correction; final focused regression set: 106 passed. Typecheck, changed-file lint/formatting and whitespace checks passed. Generated Telegram policy retains internal task bookkeeping, with a verified plan/write/read/verify artifact workflow and explicit conversation-denial preservation. Local rollout at 09:46 HKT uses application image `28e01f0e3e05e5a9086a218730a04c19b52beb9eaa2846d1d6e4a664f6c7afa6`; all six services, API health/readiness, control-worker health and deployed source hashes pass. The server exceeded graceful shutdown and was killed after 60 seconds; transient gateway 502s recovered. No schema or guest-image change.
+- [ ] Verify a fresh owner-authorized file capability continuation creates the requested HTML, opens through isolated Web workspace preview and reaches the original Telegram reply target once. A synthetic terminal test does not establish this end-to-end result.
+- [x] Output-repair follow-up deployed locally at image `9399e2ee75a5d2eadf5bb81511f99726d5a3eff76377d51fb4809b66551ed615`; all six services and API/control-worker health pass, and the deployed worker source hash matches the checkout.
+- [ ] Verify requested HTML source is not streamed as a chat answer, an artifact path without a same-turn successful file receipt is rejected, repair can create the workspace file once, and the original Telegram reply target receives it once. The Dec 9 retries failed the local artifact-claim guard before any Telegram API request.
+- [ ] Verify a generated HTML deliverable remains linked and reaches Telegram when replacement terminal output omits `artifacts`; repeat after worker restart and with a qualified incomplete response. Confirm incidental source/draft files are excluded and missing declared files cannot produce a fulfilled outcome. Text-only acceptance and document acceptance/count must be distinguishable in delivery history.
+
+- [x] Durable deliverable regression checks (2026-12-09): 2,252 default tests passed / 122 skipped; isolated PostgreSQL 18 Telegram integration 4 passed. Actual failing-turn replay resolves its existing HTML as a confirmed deliverable without mutating history or sending a message. Typecheck and changed-file lint/formatting pass. Physical-device delivery and refreshed Web preview remain separate acceptance gates.
+
+- [x] Durable deliverable local rollout at 10:43 HKT (2026-12-09), application image `186cec539be199e7d560e0eee358d6900f173ee2bf4f510c2cf6901340b06462`. Zero active turns, unresolved open queued prompts and pending Telegram replies before replacement. All six services, API health/readiness and control-worker health pass; deployed source hashes match. The old server exceeded graceful shutdown and was killed after 60 seconds; brief gateway 502s recovered. No guest or database schema change.
+
+### 2026-12-09 runtime-owned TaskContract and artifact selection
+
+- [x] New execution version with no model task bookkeeping/plan gate; legacy replay retained.
+- [x] Existing-file redelivery and missing artifact selection repair for Web/Telegram.
+- [x] Complete-file digest binding, changed-byte dispatch rejection and Web change indication.
+- [x] Default suite (2,257 passed, 122 skipped), typecheck and changed-file lint.
+- [ ] Repeated real-model artifact-selection quality and latency comparison.
+- [ ] Live provider document acceptance and physical-device preview/download acceptance.
+- [ ] Immutable snapshot storage/version binding for explicit outbox and manual forwarding; current approvals retain latest-at-dispatch behavior.
+- [x] Coordinated local deployment verified at 11:33 HKT: six services running, API health/readiness and control-worker health ok; worker code hashes match checkout (application image `0847b240b29be08145999bb66ae611d559313e67ad4e7e96ee7c0667dcf8d517`).

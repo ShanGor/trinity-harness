@@ -92,6 +92,7 @@ export function WorkspaceDocumentView({
   path,
   onDirtyChange,
   absolutePath,
+  expectedVersion,
   onRefresh,
 }: {
   client: AcpClient;
@@ -99,6 +100,7 @@ export function WorkspaceDocumentView({
   path: string;
   onDirtyChange?: (dirty: boolean) => void;
   absolutePath?: string;
+  expectedVersion?: string;
   onRefresh?: () => void;
 }): ReactElement {
   const operationController = useRef<AbortController | null>(null);
@@ -197,6 +199,12 @@ export function WorkspaceDocumentView({
   );
   return (
     <Flex vertical gap={12}>
+      {expectedVersion && document?.version && expectedVersion !== document.version && (
+        <Alert
+          type="warning"
+          message="This file has changed since the response. You are viewing the current workspace version."
+        />
+      )}
       <div className="workspace-document-toolbar">
         <div className="workspace-document-title">
           <FileOutlined aria-hidden />

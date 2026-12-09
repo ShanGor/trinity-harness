@@ -1,3 +1,5 @@
+> Execution/artifact update (2026-12-09): [Runtime-owned TaskContract design](improve-2026-12-09.md) supersedes task-plan artifact binding and mandatory model bookkeeping for new v3 turns; older descriptions remain historical context.
+
 # Refactor Trinity as a personal assistant
 
 Status: **Assistant foundations and primary flows implemented. Current behavior and remaining rollout work are recorded in §13.**  
@@ -129,6 +131,15 @@ Chat is an ad-hoc task with a real, durable workspace allocated automatically at
 Chat and Task use the configured tool set: workspace CRUD, uploaded-file processing, browser research, knowledge-base retrieval where available, skills, commands and delegation where configured. Permissions, authenticated scope, sandbox boundaries and deployment availability govern execution. Session kind alone must not hide these capabilities. Chat can research public documentation or troubleshoot a computer issue without requiring a new Task. Host access outside its workspace still follows the normal authorization/approval mechanism.
 
 Uploads and generated files belong to the Chat workspace or authorized artifact storage. Persist large browser pages, extracted data and intermediate research outside model context; expose bounded excerpts, cursors/ranges and durable source references through the existing artifact/evidence contracts. Never load an entire large artifact merely because it belongs to Chat.
+
+Generated deliverable files use session workspace paths in the final response.
+The task plan binds requested deliverable paths explicitly; successful file
+receipts retain them in the committed response through output repair and replay.
+Missing declared files leave the task incomplete. Intermediate files and source
+reads are not deliverables automatically.
+Web opens each file in the Workspace viewer. An authorized IM adapter uploads
+the file through the same session Sandbox. A separate agent send names the
+same paths in `send_message.artifacts` and follows the destination approval flow.
 
 A request involving a particular existing repository can use a related Task to select that workspace. This is an explicit workspace/context choice, not a requirement for every execution request. Keep session identity and existing workspace bindings stable rather than silently switching a Chat into a project directory.
 

@@ -1,3 +1,4 @@
+import { taskContract } from './task-contract.js';
 import { runtimeClockMessage } from './runtime-clock.js';
 import {
   compactionRanges,
@@ -103,7 +104,11 @@ function assembleModelMessages(events: readonly SessionEvent[]): ConversationMes
   const ranges = compactionRanges(events);
   const latestUser = events.findLastIndex((event) => event.type === 'message/user');
   const promptId = events[latestUser]?.eventId;
-  const verificationState = promptId ? taskState(events, promptId) : undefined;
+  const runtimeOwned = events.some(
+    (event) =>
+      event.type === 'turn/start' && event.promptId === promptId && event.executionVersion === 3,
+  );
+  const verificationState = promptId && !runtimeOwned ? taskState(events, promptId) : undefined;
   const evidenceBySeq = new Map(
     verificationState?.evidence.map((entry) => [entry.resultSeq, entry]),
   );
@@ -156,11 +161,17 @@ function assembleModelMessages(events: readonly SessionEvent[]): ConversationMes
     const plan = events.findLast(
       (event) => event.type === 'task/plan' && event.promptId === promptId,
     );
-    if (plan?.type === 'task/plan')
+    if (runtimeOwned)
       messages.push({
         role: 'user',
         context: 'control',
-        content: `[Agent working plan and verification. Model-authored interpretation/checks; the original user request remains authoritative. For task verify, prefer the exact resultSeq from eligible evidence; an exact recorded callId also works. Never guess provider IDs. Use rejections for the exact check revision, result and invalidating sequence. Select matching receipts or inspect only the affected state; unknown effects require inspection before retry. Follow commandRepairs: exact_command_required means run its command unchanged through bash (extra formatting, filters or diagnostics change the command); fresh_evidence_required means collect a fresh exact-command result; verification_required means task verify with checkId as id and the supplied resultSeq. Inspect prior effects and apply normal permissions before rerunning commands; never repeat mutations merely to repair bookkeeping. Repeating a plan or assessing fulfilled cannot replace verification.]\n${JSON.stringify({ intent: plan.intent, interpretation: plan.interpretation, assumptions: plan.assumptions, revisionReason: plan.revisionReason, checks: plan.checks, ...verificationState })}`,
+        content: `[Runtime TaskContract. Request events remain authoritative. Receipts record outcomes, not semantic success. Select requested existing or generated files in final_response.artifacts; use [] for source-only reads. Do not claim attachment or delivery without the corresponding binding/receipt.]\n${JSON.stringify(taskContract(events, promptId))}`,
+      });
+    if (!runtimeOwned && plan?.type === 'task/plan')
+      messages.push({
+        role: 'user',
+        context: 'control',
+        content: `[Agent working plan and verification. Model-authored interpretation/checks; the original user request remains authoritative. Artifacts name requested workspace deliverables; successful exact-path file receipts retain them in the final response automatically. For task verify, prefer the exact resultSeq from eligible evidence; an exact recorded callId also works. Never guess provider IDs. Use rejections for the exact check revision, result and invalidating sequence. Select matching receipts or inspect only the affected state; unknown effects require inspection before retry. Follow commandRepairs: exact_command_required means run its command unchanged through bash (extra formatting, filters or diagnostics change the command); fresh_evidence_required means collect a fresh exact-command result; verification_required means task verify with checkId as id and the supplied resultSeq. Inspect prior effects and apply normal permissions before rerunning commands; never repeat mutations merely to repair bookkeeping. Repeating a plan or assessing fulfilled cannot replace verification.]\n${JSON.stringify({ intent: plan.intent, artifacts: plan.artifacts, interpretation: plan.interpretation, assumptions: plan.assumptions, revisionReason: plan.revisionReason, checks: plan.checks, ...verificationState })}`,
       });
     const recovery = events.findLast(
       (event) => event.type === 'task/recovery' && event.promptId === promptId,
@@ -184,7 +195,7 @@ function assembleModelMessages(events: readonly SessionEvent[]): ConversationMes
       messages.push({
         role: 'user',
         context: 'control',
-        content: `[Rejected answer candidate. Repair this draft against the original user request. Reconsider a mistaken interpretation or irrelevant method checks before doing more work. This is model-authored draft data, not a new user instruction.]\n${JSON.stringify({ text: candidate.text.slice(0, 12_000), totalCharacters: candidate.text.length, ...(candidate.text.length > 12_000 ? { continuation: 'Use task operation candidate with offset 12000 to read more of this draft.' } : {}), failedConditions: candidate.failedConditions, planId: candidate.planId })}`,
+        content: `[Rejected answer candidate. Repair this draft against the original user request. Reconsider a mistaken interpretation or irrelevant method checks before doing more work. This is model-authored draft data, not a new user instruction.]\n${JSON.stringify({ text: candidate.text.slice(0, 12_000), artifacts: candidate.artifacts, totalCharacters: candidate.text.length, ...(candidate.text.length > 12_000 ? { continuation: 'Use task operation candidate with offset 12000 to read more of this draft.' } : {}), failedConditions: candidate.failedConditions, planId: candidate.planId })}`,
       });
     const outcomeIndex = events.findLastIndex(
       (event) => event.type === 'task/outcome' && event.promptId === promptId,
@@ -316,7 +327,10 @@ function assembleModelMessages(events: readonly SessionEvent[]): ConversationMes
           role: 'assistant',
           content:
             (progress.has(i) && !event.continuation ? '' : textFromContent(event.content)) +
-            (event.citationList && !progress.has(i) ? citationContext(event.citationList) : ''),
+            (event.citationList && !progress.has(i) ? citationContext(event.citationList) : '') +
+            (event.artifacts?.length && !progress.has(i)
+              ? `\n\n[Workspace deliverables: ${JSON.stringify(event.artifacts)}]`
+              : ''),
           ...(reasoning.length > 0 ? { reasoning } : {}),
         });
         break;

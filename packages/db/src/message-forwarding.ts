@@ -40,6 +40,7 @@ export function forwardingContent(
   text: string;
   document?: MessagePreview['document'];
   attachments?: string[];
+  artifacts?: MessagePreview['artifacts'];
 } | null {
   if (events.some((e) => e.type === 'message/removed' && e.promptId === source.promptId))
     return null;
@@ -70,7 +71,11 @@ export function forwardingContent(
   if (final?.type !== 'message/assistant') return null;
   const text = final.content.flatMap((p) => (p.kind === 'text' ? [p.text] : [])).join('\n');
   return text.trim()
-    ? { eventId: final.eventId, ...(final.report ? reportDelivery(text, final.report) : { text }) }
+    ? {
+        eventId: final.eventId,
+        ...(final.report ? reportDelivery(text, final.report) : { text }),
+        ...(final.artifacts?.length ? { artifacts: final.artifacts } : {}),
+      }
     : null;
 }
 
@@ -122,6 +127,7 @@ export class PgMessageForwarding implements ManualMessagePort {
       ...(attachments.length ? { attachments: attachments.filter((file) => !!file) } : {}),
       text: content.text,
       ...(content.document ? { document: content.document } : {}),
+      ...(content.artifacts?.length ? { artifacts: content.artifacts } : {}),
       destinations: destinations.map((d) => ({
         id: d.destination,
         channel: privateChannelSchema.parse(d.channel),
@@ -177,7 +183,8 @@ export class PgMessageForwarding implements ManualMessagePort {
       if (
         !binding ||
         !content ||
-        ((content.document || content.attachments?.length) && !binding.acceptsArtifacts)
+        ((content.document || content.attachments?.length || content.artifacts?.length) &&
+          !binding.acceptsArtifacts)
       )
         return null;
       const attachmentChecks = await Promise.all(
@@ -196,6 +203,7 @@ export class PgMessageForwarding implements ManualMessagePort {
         channel: binding.channel,
         policy: 'manual',
         manualSource: input.source,
+        artifacts: content.artifacts ?? null,
         text: content.text,
         state: 'queued',
         createdAt: at,
@@ -325,10 +333,12 @@ export class PgMessageForwarding implements ManualMessagePort {
           const content = forwardingContent(events, messageSourceSchema.parse(row.manualSource));
           if (
             !content ||
-            ((content.document || content.attachments?.length) && !binding.acceptsArtifacts)
+            ((content.document || content.attachments?.length || content.artifacts?.length) &&
+              !binding.acceptsArtifacts)
           )
             return false;
           text = content.text;
+          artifacts = content.artifacts ?? null;
         } else {
           const call = events.find(
             (event) =>

@@ -3,6 +3,7 @@ import type { LLMRequest } from './llm.js';
 import type { ModelUsage } from './usage.js';
 import type { WebResearchApiRoute, WebResearchUsage } from './web-research.js';
 import { effectScopeSchema, effectResourcePathSchema } from './execution-context.js';
+import { workspaceArtifactsSchema } from './channel-messages.js';
 
 export const taskBudgetSchema = z.object({
   /** An omitted ceiling is unlimited; persisted ceilings remain effective on replay. */
@@ -41,6 +42,11 @@ export const taskCheckSchema = z.object({
 });
 export const taskPlanDetailsSchema = z.object({
   checks: z.array(taskCheckSchema).max(32),
+  artifacts: workspaceArtifactsSchema
+    .describe(
+      'Requested file deliverables, as exact session workspace paths. Confirmed files are retained in the final response automatically. Exclude drafts, intermediate files and source files. Omit to retain the prior list; [] clears it with revisionReason.',
+    )
+    .optional(),
   intent: z
     .object({
       outcome: z.string().trim().min(1).max(1500),
@@ -290,3 +296,24 @@ export interface TaskExecutionPort {
     actor?: string,
   ): Promise<TaskBudgetScope>;
 }
+
+/** Runtime facts only; this projection does not certify semantic fulfillment. */
+export const taskContractSchema = z.object({
+  promptId: z.uuid(),
+  requestEventIds: z.array(z.uuid()),
+  execution: z.enum(['active', 'completed', 'error', 'aborted']),
+  receipts: z
+    .array(
+      z.object({
+        callId: z.string(),
+        resultSeq: z.number().int().positive(),
+        success: z.boolean(),
+      }),
+    )
+    .max(32),
+  eligibleArtifacts: z.array(z.string()).max(32),
+  selectedArtifacts: workspaceArtifactsSchema,
+  unresolved: z.array(z.string()).max(32),
+  deliveries: z.array(z.object({ deliveryId: z.string(), state: z.string() })).max(32),
+});
+export type TaskContract = z.infer<typeof taskContractSchema>;

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { workspaceArtifactsSchema } from '@trinity-harness/contracts';
+import { isSensitiveFilePath } from './tools/sensitive-files.js';
 import type {
   Disposable,
   SandboxPort,
@@ -34,6 +37,41 @@ export class CoreToolRegistry implements ToolRegistry {
   >();
 
   constructor(private readonly sandbox: SandboxPort) {}
+
+  async bindArtifacts(
+    requested: readonly string[],
+    ctx: ToolContextInput,
+  ): Promise<{ path: string; version: string }[]> {
+    const paths = workspaceArtifactsSchema.parse(requested);
+    if (paths.some(isSensitiveFilePath)) throw new Error('Protected workspace document');
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(120_000),
+      ...(ctx.signal ? [ctx.signal] : []),
+    ]);
+    const sandbox = this.sandbox.withSignal?.(signal) ?? this.sandbox;
+    const bindings: { path: string; version: string }[] = [];
+    for (const path of paths) {
+      signal.throwIfAborted();
+      const file = sandbox.workspaceDocument
+        ? await sandbox.workspaceDocument({ operation: 'read', path }, signal)
+        : undefined;
+      let bytes: Buffer;
+      if (file) {
+        if (file.base64 !== undefined) bytes = Buffer.from(file.base64, 'base64');
+        else if (file.text !== undefined) bytes = Buffer.from(file.text, 'utf8');
+        else throw new Error('Workspace document unavailable');
+      } else {
+        const read = await sandbox.readFile(path, { maxBytes: 1024 * 1024, signal });
+        if (read.truncated) throw new Error('Complete workspace document unavailable');
+        bytes = Buffer.from(read.content, 'utf8');
+      }
+      if (bytes.length > 5 * 1024 * 1024) throw new Error('Workspace document too large');
+      bindings.push({ path, version: createHash('sha256').update(bytes).digest('hex') });
+    }
+    await ctx.contextGuard?.();
+    signal.throwIfAborted();
+    return bindings;
+  }
 
   register(def: ToolDefinition): Disposable {
     this.tools.set(def.name, def);

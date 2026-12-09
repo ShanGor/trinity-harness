@@ -324,13 +324,7 @@ describe('CoreAgentLoop', () => {
       'task/completion',
       'turn/end',
     ]);
-    expect(sink.types()).toEqual([
-      'text-delta',
-      'text-delta',
-      'model/usage',
-      'message/assistant',
-      'turn/end',
-    ]);
+    expect(sink.types()).toEqual(['model/usage', 'message/assistant', 'turn/end']);
 
     const [request] = llm.requests;
     expect(request!.model).toBe('fake/model');
@@ -406,7 +400,6 @@ describe('CoreAgentLoop', () => {
       'model/usage',
       'tool/call',
       'tool/result',
-      'text-delta',
       'model/usage',
       'message/assistant',
       'turn/end',
@@ -570,7 +563,6 @@ describe('CoreAgentLoop', () => {
 
     expect(sink.types()).toEqual([
       'reasoning-delta',
-      'text-delta',
       'model/usage',
       'message/assistant',
       'turn/end',

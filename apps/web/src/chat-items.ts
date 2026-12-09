@@ -47,6 +47,8 @@ export type ChatItem = {
   tools: ToolCallView[];
   attachments: AttachmentView[];
   document?: ReplyDocument;
+  artifacts?: SurfaceMessage['artifacts'];
+  artifactVersions?: SurfaceMessage['artifactVersions'];
   activity?: { content: string; at?: string }[];
   stepCommitted?: boolean;
   final?: boolean;
@@ -190,7 +192,10 @@ export function mergeCommittedAssistantMessage(
   content: string,
   newKey: () => string,
   at?: string,
-  metadata: Pick<SurfaceMessage, 'phase' | 'citationList' | 'id' | 'document'> = {},
+  metadata: Pick<
+    SurfaceMessage,
+    'phase' | 'citationList' | 'id' | 'document' | 'artifacts' | 'artifactVersions'
+  > = {},
 ): ChatItem[] {
   const last = items.at(-1);
   let item: ChatItem =
@@ -212,6 +217,8 @@ export function mergeCommittedAssistantMessage(
     ...(at !== undefined ? { at } : {}),
     citationList: metadata.citationList,
     document: metadata.document,
+    artifacts: metadata.artifacts,
+    artifactVersions: metadata.artifactVersions,
     stopped: false,
   };
   if (metadata.phase === 'progress') {

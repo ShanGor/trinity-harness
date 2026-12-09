@@ -38,6 +38,7 @@ export function WorkspaceBrowser({
   const [path, setPath] = useState('');
   const [directory, setDirectory] = useState<WorkspaceDirectory | null>(null);
   const [file, setFile] = useState<string | null>(null);
+  const [expectedVersion, setExpectedVersion] = useState<string>();
 
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -129,6 +130,13 @@ export function WorkspaceBrowser({
       leave(() => {
         setDirectory(null);
         setFile(parsed.data);
+        setExpectedVersion(
+          'expectedVersion' in detail &&
+            typeof detail.expectedVersion === 'string' &&
+            /^[a-f0-9]{64}$/.test(detail.expectedVersion)
+            ? detail.expectedVersion
+            : undefined,
+        );
         setPath(parsed.data.split('/').slice(0, -1).join('/'));
         setOpen(true);
       });
@@ -234,6 +242,7 @@ export function WorkspaceBrowser({
                         else {
                           setDirectory(null);
                           setFile(next);
+                          setExpectedVersion(undefined);
                         }
                       }}
                     >
@@ -254,6 +263,7 @@ export function WorkspaceBrowser({
               client={client}
               sessionId={sessionId}
               path={file}
+              expectedVersion={expectedVersion}
               absolutePath={absolutePath}
               onRefresh={() => leave(() => setRevision((value) => value + 1))}
               onDirtyChange={setDirty}

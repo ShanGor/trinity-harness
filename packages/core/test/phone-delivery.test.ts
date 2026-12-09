@@ -1,3 +1,4 @@
+import { LegacyAgentLoop as CoreAgentLoop } from '../src/testing/legacy-agent-loop.js';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -6,7 +7,6 @@ import {
   sessionEventSchema,
 } from '@trinity-harness/contracts';
 import {
-  CoreAgentLoop,
   CoreToolRegistry,
   MemorySessionStore,
   createTaskTool,

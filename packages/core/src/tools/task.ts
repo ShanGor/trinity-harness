@@ -9,6 +9,7 @@ import {
   hasTaskEffects,
 } from '../loop/task-verification.js';
 import { defineTool } from './define-tool.js';
+import { isSensitiveFilePath } from './sensitive-files.js';
 
 export function createTaskTool(store: SessionStore): ToolDefinition {
   return defineTool({
@@ -16,7 +17,7 @@ export function createTaskTool(store: SessionStore): ToolDefinition {
     effect: { kind: 'read', scope: 'control', evidence: 'none' },
     concurrency: 'exclusive',
     description:
-      'Plan and verify the current task using recorded tool results. Before mutations or unknown-effect calls, commit a minimal plan covering the requested outcome and constraints. Routine reads and direct answers need no checklist. Plan: supply all checks. Optional intent cites original user event IDs and records deliverables, constraints and action purpose. Interpretation and assumptions are revisable judgments. Revisions require revisionReason and must preserve user obligations. Omitted interpretation/assumptions retain prior values; [] clears assumptions. Changed checks, assumptions or intent need fresh evidence; descriptive interpretation changes preserve unchanged checks. Initial plans may use earlier successful reads from this request. Use purpose=method for optional methods that may later be retired with a reason. Checks: command must exactly match the executed shell string, including formatting, redirections and filters. Observation checks need successful observation/publication receipts; operation can require capture_document or export_markdown. Screenshots cannot satisfy capture checks. Use dependency=workspace/browser for current-state checks. Verify: use id=checkId and an exact resultSeq from status/evidence, or its recorded callId. Both selectors must match when supplied. Never guess IDs or use resultSeq=0. Later effects can invalidate checks. Status returns eligible evidence, rejections and commandRepairs. Follow the supplied repair: exact_command_required needs that command unchanged, fresh_evidence_required needs a fresh matching result, verification_required needs verify with the supplied IDs. Inspect prior effects and permissions before rerunning; never repeat mutations to repair bookkeeping. Assess records fulfilled, partial or needs-clarification with remaining requirements/question. It does not verify checks or certify semantic completeness. Candidate reads a rejected response. This tool executes no commands and grants no authority.',
+      'Plan and verify the current task using recorded tool results. Before mutations or unknown-effect calls, commit a minimal plan covering the requested outcome and constraints. Routine reads and direct answers need no checklist. Plan: supply all checks. For requested file deliverables, declare their exact workspace paths in plan artifacts; successful file receipts retain them in the final response automatically. Exclude intermediates and source files. Omitted artifacts retain the prior list; replacing or clearing it requires revisionReason. Optional intent cites original user event IDs and records deliverables, constraints and action purpose. Interpretation and assumptions are revisable judgments. Revisions require revisionReason and must preserve user obligations. Omitted interpretation/assumptions retain prior values; [] clears assumptions. Changed checks, assumptions or intent need fresh evidence; descriptive interpretation changes preserve unchanged checks. Initial plans may use earlier successful reads from this request. Use purpose=method for optional methods that may later be retired with a reason. Checks: command must exactly match the executed shell string, including formatting, redirections and filters. Observation checks need successful observation/publication receipts; operation can require capture_document or export_markdown. Screenshots cannot satisfy capture checks. Use dependency=workspace/browser for current-state checks. Verify: use id=checkId and an exact resultSeq from status/evidence, or its recorded callId. Both selectors must match when supplied. Never guess IDs or use resultSeq=0. Later effects can invalidate checks. Status returns eligible evidence, rejections and commandRepairs. Follow the supplied repair: exact_command_required needs that command unchanged, fresh_evidence_required needs a fresh matching result, verification_required needs verify with the supplied IDs. Inspect prior effects and permissions before rerunning; never repeat mutations to repair bookkeeping. Assess records fulfilled, partial or needs-clarification with remaining requirements/question. It does not verify checks or certify semantic completeness. Candidate reads a rejected response. This tool executes no commands and grants no authority.',
     parameters: taskToolInputSchema,
     execute: async (args, ctx): Promise<ToolResult> => {
       const events = await store.load(ctx.sessionId);
@@ -57,6 +58,9 @@ export function createTaskTool(store: SessionStore): ToolDefinition {
         const interpretation = args.interpretation ?? prior?.interpretation;
         const assumptions = args.assumptions ?? prior?.assumptions;
         const intent = args.intent ?? prior?.intent;
+        const artifacts = args.artifacts ?? prior?.artifacts;
+        if (artifacts?.some(isSensitiveFilePath))
+          return { isError: true, value: { message: 'Protected paths cannot be deliverables.' } };
         if (
           intent &&
           (intent.sourceEventIds.some(
@@ -93,6 +97,7 @@ export function createTaskTool(store: SessionStore): ToolDefinition {
           };
         const next = {
           checks: args.checks,
+          ...(artifacts !== undefined ? { artifacts } : {}),
           ...(intent !== undefined ? { intent } : {}),
           ...(interpretation !== undefined ? { interpretation } : {}),
           ...(assumptions !== undefined ? { assumptions } : {}),
@@ -107,14 +112,16 @@ export function createTaskTool(store: SessionStore): ToolDefinition {
             (prior.assumptions !== undefined &&
               JSON.stringify(prior.assumptions) !== JSON.stringify(assumptions)) ||
             (prior.intent !== undefined &&
-              JSON.stringify(prior.intent) !== JSON.stringify(intent))) &&
+              JSON.stringify(prior.intent) !== JSON.stringify(intent)) ||
+            (prior.artifacts !== undefined &&
+              JSON.stringify(prior.artifacts) !== JSON.stringify(artifacts))) &&
           !args.revisionReason
         )
           return {
             isError: true,
             value: {
               message:
-                'Replacing existing checks, interpretation or assumptions requires revisionReason. Explain the correction and how the original user objective and constraints remain covered; submit the complete revised checks. A revision does not change user requirements or permissions.',
+                'Replacing existing checks, interpretation, assumptions or artifact bindings requires revisionReason. Explain the correction and how the original user objective and constraints remain covered; submit the complete revised checks. A revision does not change user requirements or permissions.',
             },
           };
         // Repeated identical plans must not invalidate existing evidence.
@@ -125,6 +132,7 @@ export function createTaskTool(store: SessionStore): ToolDefinition {
           ) > events.indexOf(prior) ||
           JSON.stringify({
             checks: prior.checks,
+            ...(prior.artifacts !== undefined ? { artifacts: prior.artifacts } : {}),
             interpretation: prior.interpretation,
             assumptions: prior.assumptions,
             ...(prior.intent !== undefined ? { intent: prior.intent } : {}),

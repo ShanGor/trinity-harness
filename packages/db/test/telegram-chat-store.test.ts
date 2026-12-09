@@ -22,9 +22,9 @@ const pool = createPool(url ?? 'postgresql://invalid');
 const db = createDb(pool);
 afterAll(async () => pool.end());
 
-it.skipIf(!url)(
-  'links one Telegram update to one durable prompt and delivers only its final answer',
-  async () => {
+it.skipIf(!url).each(['legacy', 'confirmed', 'unconfirmed', 'accepted'] as const)(
+  'links one Telegram update to one durable prompt and checks %s report delivery',
+  async (delivery) => {
     const now = new Date();
     const at = now.toISOString();
     const owner = { userId: randomUUID(), tenantId: randomUUID() };
@@ -79,7 +79,8 @@ it.skipIf(!url)(
     ).toMatchObject({ '*': 'denied', prompt: 'allowed' });
     expect(await store.claim(connection, now)).toBeNull();
     const report = `# Report\n\n${'完整内容。'.repeat(8000)}`;
-    const answer = `Summary.\n\n${report}`;
+    const answer = delivery === 'legacy' ? `Summary.\n\n${report}` : 'Summary.';
+    const path = 'reports/outline.html';
     await eventStore.append(row.sessionId, [
       {
         type: 'message/user',
@@ -89,6 +90,26 @@ it.skipIf(!url)(
         content: [{ kind: 'text', text: first.text }],
       },
       { type: 'turn/start', eventId: randomUUID(), at, promptId: row.promptId },
+      ...(delivery === 'confirmed' || delivery === 'accepted'
+        ? [
+            {
+              type: 'tool/call' as const,
+              eventId: randomUUID(),
+              at,
+              callId: 'w',
+              name: 'write_file',
+              args: { path, content: report },
+            },
+            {
+              type: 'tool/result' as const,
+              eventId: randomUUID(),
+              at,
+              callId: 'w',
+              value: { path },
+              isError: false,
+            },
+          ]
+        : []),
       {
         type: 'message/assistant',
         eventId: randomUUID(),
@@ -103,7 +124,15 @@ it.skipIf(!url)(
         at,
         phase: 'final',
         surfaceOp: 'append',
-        report: { bodyOffset: 10, format: 'markdown', sourceFormat: 'markdown' as const },
+        ...(delivery === 'legacy'
+          ? {
+              report: {
+                bodyOffset: 10,
+                format: 'markdown' as const,
+                sourceFormat: 'markdown' as const,
+              },
+            }
+          : { artifacts: [path] }),
         content: [
           { kind: 'reasoning', text: 'private' },
           { kind: 'text', text: answer },
@@ -111,18 +140,42 @@ it.skipIf(!url)(
       },
       { type: 'turn/end', eventId: randomUUID(), at, promptId: row.promptId, reason: 'completed' },
     ]);
-    expect(await store.claim(connection, now)).toEqual({
-      promptId: row.promptId,
-      messageId: 11,
-      text: 'Summary.',
-      document: { filename: 'full-report.md', sourceFormat: 'markdown', content: report },
-    });
-    expect(await store.claim(connection, new Date(+now + 61_000))).toBeNull();
+    const claimed = await store.claim(connection, now);
+    if (delivery === 'unconfirmed') expect(claimed).toBeNull();
+    else {
+      expect(claimed).toEqual({
+        promptId: row.promptId,
+        messageId: 11,
+        sessionId: row.sessionId,
+        text: 'Summary.',
+        ...(delivery === 'legacy'
+          ? { document: { filename: 'full-report.md', sourceFormat: 'markdown', content: report } }
+          : { artifacts: [path] }),
+      });
+    }
+    expect(await store.isClaimCurrent(connection, row.promptId)).toBe(delivery !== 'unconfirmed');
+    if (delivery === 'accepted') {
+      await store.settle(row.promptId, { status: 'rate_limited', retryAfterSeconds: 1 }, now);
+      expect(await store.claim(connection, new Date(+now + 2000))).not.toBeNull();
+      await store.settle(row.promptId, { status: 'accepted', receipt: 'fixture' }, now);
+      const accepted = (await eventStore.load(row.sessionId)).findLast(
+        (event) => event.type === 'message/delivery',
+      );
+      expect(accepted).toMatchObject({
+        delivery: {
+          state: 'accepted',
+          content: { text: 'accepted', documents: { count: 1, state: 'accepted' } },
+        },
+      });
+    }
+    expect(await store.claim(connection, new Date(+now + 181_000))).toBeNull();
     const [stored] = await db
       .select()
       .from(telegramChatTurns)
       .where(eq(telegramChatTurns.promptId, row.promptId));
-    expect(stored?.state).toBe('unknown');
+    expect(stored?.state).toBe(
+      delivery === 'unconfirmed' ? 'failed' : delivery === 'accepted' ? 'accepted' : 'unknown',
+    );
 
     // Telegram update IDs are scoped to a connection, while the Chat is scoped to the owner.
     const replacement = { ...connection, id: randomUUID(), botId: '2', chatId: '43' };

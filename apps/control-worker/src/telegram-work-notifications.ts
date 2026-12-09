@@ -79,6 +79,7 @@ type TelegramChatSender = (
   messageId: number,
   signal: AbortSignal,
   document?: ReplyDocument,
+  files?: readonly PrivateMessageArtifact[],
 ) => Promise<WorkNotificationResult>;
 
 export function telegramWorkChannel(
@@ -230,7 +231,6 @@ export function telegramWorkChannel(
       const sendAgentMessage: PrivateMessageSender = (text, signal, artifacts) => {
         if (artifacts?.length) {
           if (text.length <= 1000) return sendMessage(text, signal, artifacts);
-          if (artifacts.length >= 4) return Promise.resolve({ status: 'failed' });
           return sendMessage(text.slice(0, 900).replace(/[\uD800-\uDBFF]$/, ''), signal, [
             ...artifacts,
             {
@@ -258,12 +258,12 @@ export function telegramWorkChannel(
           signal,
         );
       if (managed?.chat?.chatId === chatId) {
-        replyToChat = async (text, messageId, signal, document) => {
+        replyToChat = async (text, messageId, signal, document, files = []) => {
           const parameters = { message_id: messageId, allow_sending_without_reply: true };
-          if (document) {
+          if (document || files.length) {
             // Preserve long summaries in the same claimed document-group send.
             // Separate sends could leave a partially delivered reply on retry.
-            const artifacts = [telegramReportArtifact(document)];
+            const artifacts = document ? [telegramReportArtifact(document)] : [...files];
             // The UTF-16 cutoff must not leave half of an astral code point.
             const caption = text.slice(0, 900).replace(/[\uD800-\uDBFF]$/, '');
             if (text.length > 900)

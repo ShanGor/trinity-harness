@@ -1460,3 +1460,68 @@ Implemented the [coordinated plan](improve-plan-2026-12-08.md) across contracts,
 - Validation: full suite passed 2,228 tests; 121 PostgreSQL integration checks passed (43 opt-in checks skipped) on an isolated PostgreSQL 18 instance after the complete migration chain, including audit-restricted migration, forwarding/retry deduplication, Chat report sending, upload references, revocation and unknown claims. Repository typecheck, changed-file ESLint/formatting, Web production build and whitespace checks passed. Browser fixture inspection verified menu/preview, scoped continuation, provider-acceptance status and draft preservation without external I/O.
 
 Local Podman rollout completed 2026-12-08: backed up `trinity_harness`, applied migrations 0045–0046, and deployed matching server/agent-worker/control-worker/Web images after confirming no active turns or unresolved queued prompts. All six containers run and API/control-worker health checks pass. The server exceeded its 60-second graceful-stop window and was force-stopped before its replacement became healthy. Shared blob/workspace storage and the durable prompt dispatcher are configured. Live provider/Telegram/device acceptance remains open; see the [production checklist](production-checklist.md#messaging-and-permission-continuity--2026-12-08).
+
+### 2026-12-09 — Workspace files in Web and Telegram replies
+
+- The terminal response commits summary text and workspace-relative artifact paths. Web opens those paths in the session's Workspace viewer, including its isolated HTML preview. Existing inline reports retain their download and forwarding behavior.
+- Telegram uploads the referenced files through the same bounded Sandbox reader used by approved `send_message.artifacts`. Automatic replies require successful file receipts for the named paths and preserve the original reply claim. Manual Send to IM reviews the committed paths and uses the files at delivery.
+- Validation: 2,229 tests passed in the default suite, with 121 skipped. Separately, 29 messaging tests passed on disposable PostgreSQL 18 after the full migration chain. Workspace typecheck, changed-file lint and formatting, and the Web production build passed. Local Podman deployment completed 2026-12-09. The release script rebuilt the Web/application and gateway images, applied the current migration set, and replaced all six containers. Migration reported no pending changes. API and control-worker health checks, gateway HTML response, and all container states passed. The old server exceeded its 60-second graceful-stop window and was force-stopped. Brief gateway 502 responses occurred during service replacement. No guest image or browser binary changed. Live Telegram delivery acceptance remains pending.
+
+### 2026-12-09 — Telegram finalization incident and output repair
+
+- Traced the latest inbound request (`01a25868-f302-7000-a944-d8048f021ea0`) to three prose-only Kimi finalization attempts, discarded null candidates and repeat research during recovery. The turn ended in generation error; Telegram accepted its failure notification. File creation was independently denied by the explicit channel tool settings, despite the conversation using `workspace-write`.
+- The Loop retains actual rejected drafts, advertises only `final_response` during bounded output repair, and rejects executable calls returned during that phase. Transport retries and truncation preserve repair state. Instructions cover incomplete deliverables and `requiredTools`. Worker capability explanations retain conversation/channel provenance while enforcing the same policy intersection.
+- Real configured `k3-256k` acceptance: normal request (two provider calls, including successful repair) and injected prose-draft repair (one provider call) completed with the expected `write_file` capability request. Three quota-metered synthetic provider calls used 8,311 input / 689 output tokens. No research, file writes or external messages executed; original failed history and channel settings were preserved. This proves bounded terminal repair for the tested cases, not full HTML generation or physical-device delivery.
+- Follow-on file-workflow blocker: generated Telegram policy now retains internal `task` plan/evidence bookkeeping. Optional file tools and explicit conversation denials are preserved. A deterministic owner-enabled workflow covers plan → write → read → verify → workspace artifact response.
+- Validation: full default suite passed 2,234 tests (121 skipped) before the final bookkeeping correction; the final focused set passed 106 tests, including the complete file workflow. Repository typecheck, changed-file lint/formatting and whitespace checks passed. Local Podman rollout completed at 09:46 HKT: all six services run, API health/readiness and control-worker health pass, and deployed Loop/channel-policy hashes match the checkout. Final application image: `28e01f0e3e05e5a9086a218730a04c19b52beb9eaa2846d1d6e4a664f6c7afa6`. The old server required SIGKILL after its 60-second shutdown window, with transient gateway 502s during replacement. No database migration or guest binary/image change was needed. A fresh owner-authorized HTML/Telegram journey remains an acceptance gate.
+
+### 2026-12-09 — HTML artifact retry and delivery guard
+
+- Latest retry on Telegram prompt `01a2587e-f3f4-7000-8f49-64cbf8d0862c` streamed an HTML report as ordinary model prose. No `write_file`, `read_file` or `edit_file` call occurred in that turn. The model's later `final_response` nevertheless named `banking-cybersecurity-report.html`, which made Web project a workspace link without an actual file receipt.
+- Telegram's claim guard correctly refused to read/send that model-authored path: no exact-path successful file receipt existed between the prompt and final response. Both manual delivery retries repeated the guard failure; Telegram's send API was never called. The local session workspace also has no report file.
+- Fix the Loop boundary: requested workspace deliverables no longer stream provisional model text into the user-visible message; output repair may regain only the task/file tools when the requested artifact is still uncreated; and `final_response.artifacts` must match a successful exact-path file operation in the current turn. Normal output-only repair still cannot repeat effects.
+- The draft was ordinary streamed prose containing HTML markup, not the legacy inline-document contract or marker format. Deployed locally after confirming zero active turns and queued replies: image `9399e2ee75a5d2eadf5bb81511f99726d5a3eff76377d51fb4809b66551ed615`. All six containers, API health/readiness and control-worker health pass; deployed `agent-loop.ts` hash matches the checkout (`dd68ba187a15839e7cc4afe452d18474f1aafc587804c020c56873d301fae241`). The old server again exceeded its 60-second shutdown and was killed; brief gateway 502s recovered. A fresh owner-authorized report generation/delivery is still required to prove end-to-end behavior. No failed turn or Telegram send is replayed.
+
+### 2026-12-09 — Durable deliverable association
+
+- The subsequent Telegram prompt `01a25897-ad02-7000-b728-84ebbbf73f7e` successfully wrote and read `bank-cybersecurity-report.html` (16,631 bytes), then omitted `artifacts` during terminal-output repair. The provider accepted text only; no document upload was requested.
+- Added typed `task.plan.artifacts` bindings and deterministic current-prompt receipt projection. Confirmed declared files populate the committed response even when terminal output omits them; existing exact-path intent declarations remain compatible. Rejected verification candidates preserve confirmed references across repair/replay. Incidental reads, intermediate files and citations do not publish deliverables.
+- Missing declared files remain incomplete with a partial outcome. Reply delivery events and Web distinguish text acceptance from requested document acceptance/count. Existing Sandbox authorization, bounded reads, isolated HTML preview and durable dispatch claims remain in force.
+- Validation: full default suite 2,252 passed / 122 skipped; isolated PostgreSQL 18 migration chain and Telegram integration 4 passed. Typecheck, changed-file lint/formatting and whitespace checks pass. Read-only replay of the actual failing prompt resolves `bank-cybersecurity-report.html` as a confirmed artifact. Local Podman rollout completed at 10:43 HKT with application image `186cec539be199e7d560e0eee358d6900f173ee2bf4f510c2cf6901340b06462`: all six services, API health/readiness and control-worker health pass; deployed Loop, deliverable projection and Telegram store hashes match the checkout. The old server required SIGKILL after its 60-second stop window; brief gateway 502s recovered. No database migration or guest image change was required; historical committed responses are not rewritten or resent automatically.
+
+### 2026-12-09 — Runtime-owned task state and independent artifacts
+
+Saved the agreed architecture and incident review in `docs/improve-2026-12-09.md`.
+New execution-v3 turns project TaskContract from committed requests, steering,
+ordered tool results, outputs and delivery events. They expose no task tool and
+require no plan/checklist bookkeeping or reserved verification lane. Recorded
+legacy turns retain v2 semantics and tests explicitly exercise that replay path.
+Permissions, approvals, budgets, cancellation and uncertain-effect safeguards
+remain separate. Partial/clarification assessments use final_response.outcome.
+
+New-turn artifact selection is independent of task plans. Successful file reads
+(including bounded existing-file reads) cause terminal output to require explicit
+artifacts selection; [] supports source-only reads. Missing selection triggers
+bounded output repair. Repair permits reads, never new mutations. The runtime
+fully reads selected files through the originating Sandbox and binds SHA-256
+versions. Automatic Telegram replies validate bytes before sending; Web exposes
+version changes in the workspace viewer. Provisional text is buffered uniformly
+for v3, avoiding extension/keyword execution modes and inline file-source display.
+
+Validation: full default suite 2,257 passed / 122 skipped; workspace typecheck,
+changed-file ESLint and diff checks passed. Follow-up targeted selection/replay/
+version tests: 21 passed. Real-model selection quality, live Telegram acceptance,
+immutable snapshots and extending version binding to explicit latest-at-dispatch
+outbox/manual sends remain separate gates. No historical response was rewritten
+or report resent. Deployment status is recorded below after health verification.
+
+Deployment verified at 11:33 HKT: application image
+`0847b240b29be08145999bb66ae611d559313e67ad4e7e96ee7c0667dcf8d517`;
+gateway image `41fae8d803ca7c8d37667bb2c60cd0cd32a9d234032dc6a3b72084ce9a6060fe`.
+All six containers are running; API health/readiness and control-worker health
+return ok. Agent-loop, TaskContract and dispatch-validator hashes inside the
+running workers match the tested checkout. Final full regression run: 2,257
+passed, 122 skipped. No schema or guest-image changes were required. Server and
+agent-worker exceeded the existing 60-second shutdown allowance and were killed
+by the deployment script; pre-deploy active-turn count was zero. Brief gateway
+unavailability during replacement recovered. No external report resend was made.

@@ -325,13 +325,12 @@ it('drains queued prompts in source order after reversed delivery and deduplicat
 });
 
 it.each([true, false])(
-  'delivers a typed HTML report independently of Telegram admission (%s)',
+  'commits the same workspace HTML reference for Web and Telegram (%s)',
   async (telegramReply) => {
     const store = new MemorySessionStore();
     const owner = meta();
     const summary = '已核实原文。\n\n这份报告说明五个架构要素。';
-    const body = '# 五要素（.html）\n\n正文与来源。';
-    const report = `${summary}\n\n${body}`;
+    const path = 'reports/五要素.html';
     const llm = new FakeLLM(
       (request) => {
         expect(request.response?.name).toBe('final_response');
@@ -341,7 +340,7 @@ it.each([true, false])(
             kind: 'response',
             value: {
               text: summary,
-              document: { format: 'html', sourceFormat: 'markdown', content: body },
+              artifacts: [path],
             },
           },
           { kind: 'finish', reason: 'stop' },
@@ -352,11 +351,13 @@ it.each([true, false])(
         return textChunks('An ordinary reply.');
       },
     );
+    const sandbox = new FakeSandbox();
+    sandbox.files.set(path, '<html>Report</html>');
     const loop = new CoreAgentLoop({
       llm,
       model: 'fake',
       store,
-      tools: new CoreToolRegistry(new FakeSandbox()),
+      tools: new CoreToolRegistry(sandbox),
       workspaceRoot: '/ws',
     });
     const prompt = await store.append(owner.id, [
@@ -369,6 +370,25 @@ it.each([true, false])(
         ...(telegramReply ? { telegramReply: true as const } : {}),
       },
     ]);
+    // Resume after a successful file read in the same admitted prompt.
+    await store.append(owner.id, [
+      {
+        type: 'tool/call',
+        eventId: randomUUID(),
+        at,
+        callId: 'report-read',
+        name: 'read_file',
+        args: { path },
+      },
+      {
+        type: 'tool/result',
+        eventId: randomUUID(),
+        at,
+        callId: 'report-read',
+        isError: false,
+        value: { path, version: 'a'.repeat(64) },
+      },
+    ]);
     const sink = { emit: () => undefined };
     expect(
       await loop.run(owner.id, 'Prepare a report.', sink, { promptSeq: prompt.from }),
@@ -378,8 +398,8 @@ it.each([true, false])(
     expect(
       (await store.load(owner.id)).find((event) => event.type === 'message/assistant'),
     ).toMatchObject({
-      content: [{ kind: 'text', text: report }],
-      report: { bodyOffset: summary.length + 2, format: 'html', sourceFormat: 'markdown' as const },
+      content: [{ kind: 'text', text: summary }],
+      artifacts: [path],
     });
     expect(await loop.run(owner.id, 'Hello again.', sink)).toMatchObject({ reason: 'completed' });
     llm.assertExhausted();

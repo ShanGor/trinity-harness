@@ -522,7 +522,7 @@ export class AiSdkGateway implements LLMPort {
         yield { kind: 'usage', ...sumTokenUsage(samples) };
         yield { kind: 'finish', reason: mapFinishReason(finishReason) };
       } catch (error) {
-        // Keep generated document source available to durable recovery even if
+        // Keep partial terminal input available to durable recovery even if
         // the stream or its aggregate promises fail before a finish reason.
         if (terminalInput)
           yield {

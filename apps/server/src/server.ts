@@ -52,7 +52,6 @@ import {
   reportDelivery,
   turnMessageProjection,
   type ReplyReport,
-  type ReplyDocument,
 } from '@trinity-harness/contracts';
 import {
   scheduleCreateSchema,
@@ -128,7 +127,7 @@ import {
   promptDeliverySchema,
   type PromptDelivery,
 } from '@trinity-harness/shared';
-import type { ServerEvent } from '@trinity-harness/shared';
+import type { ServerEvent, SurfaceMessage } from '@trinity-harness/shared';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import websocketPlugin from '@fastify/websocket';
@@ -454,8 +453,15 @@ async function acpBlocksToContent(
 function assistantSurface(
   content: string,
   report?: ReplyReport,
-): { content: string; document?: ReplyDocument } {
-  if (!report) return { content };
+  artifacts?: SurfaceMessage['artifacts'],
+  artifactVersions?: SurfaceMessage['artifactVersions'],
+): Pick<SurfaceMessage, 'content' | 'document' | 'artifacts' | 'artifactVersions'> {
+  if (!report)
+    return {
+      content,
+      ...(artifacts?.length ? { artifacts } : {}),
+      ...(artifactVersions ? { artifactVersions } : {}),
+    };
   const { text, document } = reportDelivery(content, report);
   return { content: text, document };
 }
@@ -483,7 +489,7 @@ export function toServerEvent(sessionId: string, event: LoopEvent): ServerEvent 
         sessionId,
         message: {
           role: 'assistant',
-          ...assistantSurface(event.content, event.report),
+          ...assistantSurface(event.content, event.report, event.artifacts, event.artifactVersions),
           ...(event.phase ? { phase: event.phase } : {}),
           ...(event.citationList ? { citationList: event.citationList } : {}),
         },
@@ -611,6 +617,8 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
           ...assistantSurface(
             blocksToText(event.content.filter((block) => block.kind !== 'reasoning')),
             event.report,
+            event.artifacts,
+            event.artifactVersions,
           ),
           at: event.at,
           ...(event.phase ? { phase: event.phase } : {}),
@@ -2359,6 +2367,8 @@ export async function buildServer(
               : m.content,
           ),
           m.report,
+          m.artifacts,
+          m.artifactVersions,
         ),
         ...(m.citationList ? { citationList: m.citationList } : {}),
       })),

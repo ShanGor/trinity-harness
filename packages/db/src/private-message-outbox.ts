@@ -575,7 +575,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           })?.document
         : undefined;
       const paths = privateMessageArtifactsSchema.parse(
-        Array.isArray(claim.artifacts) ? claim.artifacts : [],
+        (manual ? manual.artifacts : Array.isArray(claim.artifacts) ? claim.artifacts : []) ?? [],
       );
       let result;
       if (reportSource && !report) {
@@ -615,8 +615,8 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
         const artifacts = await this.readArtifacts?.(claim, paths, signal).catch(() => undefined);
         signal.throwIfAborted();
         result =
-          artifacts?.length === paths.length
-            ? await send(claim.text, signal, artifacts)
+          claim.channel === 'telegram' && artifacts?.length === paths.length
+            ? await send(manual?.text ?? claim.text, signal, artifacts)
             : { status: 'failed' as const };
       } else {
         result = await send(manual?.text ?? claim.text, signal);

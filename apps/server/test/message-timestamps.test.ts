@@ -127,3 +127,31 @@ it('projects a committed report into the same summary and document for live and 
     });
   }
 });
+
+it('projects workspace deliverables as paths in both live and replayed answers', () => {
+  const artifacts = ['reports/架构.html'];
+  const content = '报告已生成。';
+  const live = toServerEvent('session', {
+    type: 'message/assistant',
+    phase: 'final',
+    content,
+    artifacts,
+  });
+  const replay = logEventToServerEvent('session', {
+    eventId: '00000000-0000-4000-8000-000000000001',
+    at: '2026-12-06T00:00:00.000Z',
+    type: 'message/assistant',
+    phase: 'final',
+    surfaceOp: 'append',
+    content: [{ kind: 'text', text: content }],
+    artifacts,
+  });
+  for (const wire of [live, replay]) {
+    const event = serverEventSchema.parse(wire);
+    expect(event).toMatchObject({
+      type: 'message/committed',
+      message: { role: 'assistant', content, artifacts },
+    });
+    expect(event).not.toHaveProperty('message.document');
+  }
+});

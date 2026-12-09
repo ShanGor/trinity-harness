@@ -1,3 +1,4 @@
+import { LegacyAgentLoop as CoreAgentLoop } from '../src/testing/legacy-agent-loop.js';
 import { describe, expect, it } from 'vitest';
 import {
   sessionEventSchema,
@@ -8,7 +9,6 @@ import {
   type LLMRequest,
 } from '@trinity-harness/contracts';
 import {
-  CoreAgentLoop,
   CoreToolRegistry,
   MemorySessionStore,
   createTaskTool,

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -64,6 +65,12 @@ export function privateMessageArtifacts(
               ? Buffer.from(file.text, 'utf8')
               : undefined;
         if (!bytes) throw new Error('Workspace document unavailable');
+        const expected = source.artifactVersions?.find((item) => item.path === relativePath);
+        if (
+          source.artifactVersions &&
+          (!expected || createHash('sha256').update(bytes).digest('hex') !== expected.version)
+        )
+          throw new Error('Workspace document changed');
         return {
           filename: path.posix.basename(relativePath),
           document: new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }),

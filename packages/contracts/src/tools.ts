@@ -119,6 +119,11 @@ export interface ToolDefinition<A = unknown, V = unknown> {
 export type ToolContextInput = Omit<ToolContext, 'sandbox'>;
 
 export interface ToolRegistry {
+  /** Runtime-only publication validation after successful file receipts; never a model tool. */
+  bindArtifacts?(
+    paths: readonly string[],
+    ctx: ToolContextInput,
+  ): Promise<{ path: string; version: string }[]>;
   prepare?(call: ToolCall, ctx: ToolContextInput): Promise<ToolPreparation>;
   deferredEvidence?(call: ToolCall, ctx: ToolContextInput): Promise<string | null>;
   assess?(call: ToolCall, ctx: ToolContextInput): Promise<ToolAssessment>;

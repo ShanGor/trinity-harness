@@ -11,7 +11,11 @@ import { executionContextEventSchemas, toolEffectSchema } from './execution-cont
 
 import { skillSummarySchema, skillSnapshotSchema } from './skills.js';
 import { answerCitationListSchema } from './citations.js';
-import { replyReportSchema } from './channel-messages.js';
+import {
+  replyReportSchema,
+  workspaceArtifactsSchema,
+  workspaceArtifactVersionsSchema,
+} from './channel-messages.js';
 import {
   webResearchRouteSchema,
   webResearchSessionPreferenceEventSchema,
@@ -101,7 +105,7 @@ export const turnStartEventSchema = z.object({
   ...baseFields,
   type: z.literal('turn/start'),
   promptId: z.uuid().optional(),
-  executionVersion: z.literal(2).optional(),
+  executionVersion: z.union([z.literal(2), z.literal(3)]).optional(),
 });
 
 export const turnEndEventSchema = z.object({
@@ -148,6 +152,8 @@ export const assistantMessageEventSchema = z.object({
   continuation: z.boolean().optional(),
   citationList: answerCitationListSchema.optional(),
   report: replyReportSchema.optional(),
+  artifacts: workspaceArtifactsSchema.optional(),
+  artifactVersions: workspaceArtifactVersionsSchema.optional(),
   content: z.array(contentBlockSchema),
 });
 

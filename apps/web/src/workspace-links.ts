@@ -29,6 +29,12 @@ export function workspaceLinkPath(
     return null;
   }
 }
-export function openWorkspaceDocument(sessionId: string, path: string): void {
-  window.dispatchEvent(new CustomEvent('trinity:workspace-open', { detail: { sessionId, path } }));
+export function openWorkspaceDocument(
+  sessionId: string,
+  path: string,
+  expectedVersion?: string,
+): void {
+  window.dispatchEvent(
+    new CustomEvent('trinity:workspace-open', { detail: { sessionId, path, expectedVersion } }),
+  );
 }

@@ -1,3 +1,4 @@
+import { LegacyAgentLoop as CoreAgentLoop } from '../src/testing/legacy-agent-loop.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -11,7 +12,6 @@ import type {
 } from '@trinity-harness/contracts';
 import { sessionEventSchema, taskStatusSchema } from '@trinity-harness/contracts';
 import {
-  CoreAgentLoop,
   CoreToolRegistry,
   MemorySessionStore,
   PersonalContext,
@@ -667,7 +667,7 @@ describe('intent context and recovery', () => {
       workspaceRoot: '/ws',
       personalContext: f.context,
       sessionMetas: f.metas,
-      maxContextTokens: 12_000,
+      maxContextTokens: 13_000,
       maxOutputTokens: 512,
       augmentSystem: async () => 'R'.repeat(20_000),
     });

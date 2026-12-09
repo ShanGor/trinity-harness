@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { AcpClient } from '@trinity-harness/client-acp';
 import { compareText } from '../src/workspace-document';
 import { WorkspaceBrowser } from '../src/workspace-browser';
+import { openWorkspaceDocument } from '../src/workspace-links';
 
 vi.mock('../src/workspace-editor', () => ({
   default: ({
@@ -222,18 +223,14 @@ it.each([
       await act(async () =>
         root.render(createElement(WorkspaceBrowser, { client, sessionId: 'one' })),
       );
-      await act(async () =>
-        window.dispatchEvent(
-          new CustomEvent('trinity:workspace-open', {
-            detail: { sessionId: 'one', path: `reports/${path}` },
-          }),
-        ),
-      );
+      await act(async () => openWorkspaceDocument('one', `reports/${path}`, 'b'.repeat(64)));
       expect(document.querySelector('.workspace-document-title')?.textContent).toBe(path);
       if (text !== undefined) {
+        expect(document.body.textContent).toContain('This file has changed since the response.');
         const preview = document.querySelector('iframe')!;
         expect(preview.title).toBe(title);
         expect(preview.getAttribute('sandbox')).toBe('');
+        expect(preview.getAttribute('srcdoc')).toContain("default-src 'none'");
         await clickView('Source');
         expect(document.querySelector('iframe')).toBeNull();
         expect(document.querySelector('textarea')?.value).toBe(text);

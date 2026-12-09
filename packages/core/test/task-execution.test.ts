@@ -1,3 +1,4 @@
+import { LegacyAgentLoop as CoreAgentLoop } from '../src/testing/legacy-agent-loop.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import type {
   LLMPort,
@@ -6,10 +7,9 @@ import type {
   StreamChunk,
   TaskBudgetScope,
 } from '@trinity-harness/contracts';
-import { reportDelivery, taskBudgetSchema } from '@trinity-harness/contracts';
+import { taskBudgetSchema } from '@trinity-harness/contracts';
 import {
   ContextManager,
-  CoreAgentLoop,
   CoreToolRegistry,
   EventTaskExecution,
   MemorySessionStore,
@@ -1099,18 +1099,72 @@ it.each(['skill', 'recall'])(
 );
 
 describe('terminal presentation boundaries', () => {
-  it.each([
-    {
-      format: 'html',
-      sourceFormat: 'html',
-      content:
-        '  <!doctype html><html><style>body{color:navy}</style><svg><text>架构</text></svg></html>\n',
+  it('keeps output repair bounded and rejects executable calls even from an uncooperative adapter', async () => {
+    const attempts: ((request: LLMRequest) => StreamChunk[])[] = [
+      () => [
+        { kind: 'text-delta', text: 'Retained answer draft.' },
+        { kind: 'response', value: undefined },
+        { kind: 'finish', reason: 'stop' },
+      ],
+      (request) => {
+        expect(request.tools).toEqual([]);
+        expect(JSON.stringify(request.messages)).toContain('Retained answer draft.');
+        return toolCallThenFinish('forbidden', 'write_file', { path: 'forbidden', content: 'x' });
+      },
+      (request) => {
+        expect(request.tools).toEqual([]);
+        return textChunks('Still missing the terminal call.');
+      },
+    ];
+    const llm = new FakeLLM(...attempts);
+    const { loop, store, sandbox } = harness(llm);
+    expect((await loop.run('s', 'Answer', sink)).reason).toBe('error');
+    expect(llm.requests).toHaveLength(3);
+    const events = await store.load('s');
+    expect(events.filter((e) => e.type === 'task/recovery')).toHaveLength(2);
+    expect(events.some((e) => e.type === 'tool/call')).toBe(false);
+    expect(events.some((e) => e.type === 'message/assistant' && e.phase === 'final')).toBe(false);
+    expect(sandbox.files.size).toBe(0);
+  });
+
+  it.each(['retry', 'length'])(
+    'retains output repair across provider %s recovery',
+    async (failure) => {
+      const llm = new FakeLLM(
+        () => [
+          { kind: 'text-delta', text: 'Retained answer draft.' },
+          { kind: 'response', value: undefined },
+          { kind: 'finish', reason: 'stop' },
+        ],
+        (request) => {
+          expect(request.tools).toEqual([]);
+          if (failure === 'length')
+            return [
+              { kind: 'response-draft', text: '{"text":"Retained' },
+              { kind: 'finish', reason: 'length' },
+            ];
+          throw Object.assign(new Error('temporary overload'), {
+            statusCode: 529,
+            isRetryable: true,
+          });
+        },
+        (request) => {
+          expect(request.tools).toEqual([]);
+          return [
+            { kind: 'response', value: { text: 'Repaired answer.' } },
+            { kind: 'finish', reason: 'stop' },
+          ];
+        },
+      );
+      const { loop } = harness(llm);
+      expect((await loop.run('s', 'Answer', sink)).reason).toBe('completed');
+      llm.assertExhausted();
     },
-    { format: 'html', sourceFormat: 'markdown', content: '# 报告\n\n完整内容。\n' },
-    { format: 'markdown', sourceFormat: 'markdown', content: '# 报告\n\n完整内容。\n' },
-  ] as const)(
-    'preserves $sourceFormat document metadata for provisional $format output',
-    async (document) => {
+  );
+
+  it.each(['reports/架构.html', 'reports/架构.md'])(
+    'preserves the workspace artifact %s in a provisional response',
+    async (path) => {
       const { loop, store } = harness(
         new FakeLLM(
           () =>
@@ -1120,13 +1174,17 @@ describe('terminal presentation boundaries', () => {
                 { id: 'written', requirement: 'Requested file exists', kind: 'observation' },
               ],
             }),
-          () => toolCallThenFinish('w', 'write_file', { path: 'a', content: 'x' }),
+          () => toolCallThenFinish('w', 'write_file', { path, content: '完整内容' }),
           () => [
-            { kind: 'response', value: { text: '报告已生成。', document } },
+            { kind: 'response', value: { text: '报告已生成。', artifacts: [path] } },
             { kind: 'finish', reason: 'stop' },
           ],
+          ...Array.from({ length: 2 }, () => () => [
+            { kind: 'response' as const, value: { text: '报告已生成。' } },
+            { kind: 'finish' as const, reason: 'stop' as const },
+          ]),
         ),
-        { verification: true, maxSteps: 3 },
+        { verification: true, maxSteps: 5 },
       );
       expect((await loop.run('s', 'Implement and report', sink)).reason).toBe('error');
       const events = await store.load('s');
@@ -1138,20 +1196,11 @@ describe('terminal presentation boundaries', () => {
       const final = events.findLast(
         (event) => event.type === 'message/assistant' && event.phase === 'final',
       );
-      if (final?.type !== 'message/assistant' || !final.report)
-        throw new Error('Missing document metadata');
-      const text = final.content
-        .flatMap((block) => (block.kind === 'text' ? [block.text] : []))
-        .join('');
-      const delivered = reportDelivery(text, final.report);
-      expect(delivered.text).toContain('this result is provisional');
-      expect(delivered.text).toContain('报告已生成。');
-      expect(delivered.text).not.toContain(document.content);
-      expect(delivered.document).toEqual({
-        filename: document.format === 'html' ? 'full-report.html' : 'full-report.md',
-        sourceFormat: document.sourceFormat,
-        content: document.content,
+      expect(final).toMatchObject({
+        content: [{ kind: 'text', text: expect.stringContaining('this result is provisional') }],
+        artifacts: [path],
       });
+      expect(JSON.stringify(final)).not.toContain('完整内容');
     },
   );
 

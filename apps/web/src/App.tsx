@@ -60,6 +60,7 @@ import {
   HistoryOutlined,
   CalendarOutlined,
   DesktopOutlined,
+  FileOutlined,
 } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import type { ReplyDocument } from '@trinity-harness/shared';
@@ -2532,6 +2533,26 @@ function AssistantContent({
                 : 'Stop'}
           </Button>
         </div>
+      )}
+      {browserSessionId && !!item.artifacts?.length && (
+        <Flex gap={8} wrap style={{ marginBottom: 8 }}>
+          {item.artifacts.map((path) => (
+            <Button
+              key={path}
+              type="link"
+              icon={<FileOutlined />}
+              onClick={() =>
+                openWorkspaceDocument(
+                  browserSessionId,
+                  path,
+                  item.artifactVersions?.find((file) => file.path === path)?.version,
+                )
+              }
+            >
+              {path}
+            </Button>
+          ))}
+        </Flex>
       )}
       <AttachmentList attachments={item.attachments} document={item.document} />
       {(item.tools.length > 0 ||

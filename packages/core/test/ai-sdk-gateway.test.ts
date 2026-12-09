@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LLMRequest } from '@trinity-harness/contracts';
 import type { LanguageModel } from 'ai';
 import { APICallError } from 'ai';
+import { z } from 'zod';
 
 import {
   AiSdkGateway,
@@ -133,6 +134,105 @@ describe('AiSdkGateway configuration', () => {
     expect(chunks).toContainEqual({ kind: 'response', value: undefined });
   });
 
+  it('repairs a Kimi prose answer without reopening research and preserves the blocked deliverable', async () => {
+    const draft = 'Research is complete. Saving the requested HTML needs file permission.';
+    let attempts = 0;
+    const captured: CapturedCall[] = [];
+    const gateway = new AiSdkGateway(
+      {
+        openai: () => {
+          const first = attempts++ === 0;
+          const capture: CapturedCall = {};
+          captured.push(capture);
+          return fakeModel(
+            first
+              ? [
+                  { type: 'text-start', id: '0' },
+                  { type: 'text-delta', id: '0', delta: draft },
+                  { type: 'text-end', id: '0' },
+                  FINISH_STOP,
+                ]
+              : [
+                  {
+                    type: 'tool-call',
+                    toolCallId: 'answer',
+                    toolName: 'final_response',
+                    input: JSON.stringify({ text: draft, requiredTools: ['write_file'] }),
+                  },
+                  { ...FINISH_STOP, finishReason: { unified: 'tool-calls', raw: 'tool_calls' } },
+                ],
+            capture,
+          );
+        },
+      },
+      {},
+      'https://api.kimi.com/coding/v1',
+    );
+    const store = new MemorySessionStore();
+    const tools = new CoreToolRegistry(new FakeSandbox());
+    tools.register({
+      name: 'write_file',
+      description: 'Save file',
+      parameters: z.object({}),
+      execute: async () => {
+        throw new Error('Denied tool must not execute');
+      },
+    });
+    tools.register({
+      name: 'browser',
+      description: 'Research',
+      parameters: z.object({}),
+      execute: async () => {
+        throw new Error('Research must not repeat');
+      },
+    });
+    const loop = new CoreAgentLoop({
+      llm: gateway,
+      model: 'openai/k3-256k',
+      store,
+      tools,
+      workspaceRoot: '/ws',
+    });
+    expect(
+      (
+        await loop.run(
+          'repair',
+          'Research and save an HTML report',
+          { emit() {} },
+          {
+            policy: {
+              tools: { '*': 'denied', prompt: 'allowed', browser: 'allowed' },
+              onAsk: 'deny',
+              allowWorkspaceInternalBash: false,
+            },
+          },
+        )
+      ).reason,
+    ).toBe('completed');
+    expect(attempts).toBe(2);
+    expect(captured[0]?.options?.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'browser' })]),
+    );
+    expect(captured[1]?.options?.tools).toEqual([
+      expect.objectContaining({ name: 'final_response' }),
+    ]);
+    expect(captured[1]?.options?.toolChoice).toEqual({ type: 'auto' });
+    expect(JSON.stringify(captured[1]?.options?.prompt)).toContain(draft);
+    expect(JSON.stringify(captured[1]?.options?.prompt)).toContain('Output repair only');
+    const events = await store.load('repair');
+    expect(events.find((e) => e.type === 'response/candidate')).toMatchObject({
+      text: JSON.stringify({ text: draft }),
+    });
+    expect(events.filter((e) => e.type === 'capability/requested')).toEqual([
+      expect.objectContaining({ tool: 'write_file' }),
+    ]);
+    expect(events.findLast((e) => e.type === 'message/assistant')).toMatchObject({
+      phase: 'final',
+      content: [{ kind: 'text', text: draft }],
+    });
+    expect(events.some((e) => e.type === 'tool/call')).toBe(false);
+  });
+
   it('keeps Anthropic thinking compatible while enforcing terminal output internally', async () => {
     const captured: CapturedCall = {};
     const gateway = new AiSdkGateway(
@@ -155,14 +255,14 @@ describe('AiSdkGateway configuration', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ kind: 'usage', inputTokens: 1 }));
   });
 
-  it('projects terminal text before completion without streaming document content', async () => {
+  it('projects terminal text before completion without streaming artifact paths', async () => {
     let allowFinish: (() => void) | undefined;
     const finished = new Promise<void>((resolve) => {
       allowFinish = resolve;
     });
     const value = {
       text: 'Hello. Second sentence.',
-      document: { format: 'html', sourceFormat: 'html', content: 'PRIVATE_DOCUMENT' },
+      artifacts: ['PRIVATE_DOCUMENT.html'],
     };
     const input = JSON.stringify(value);
     const model = fakeModel([], {});
@@ -213,10 +313,9 @@ describe('AiSdkGateway configuration', () => {
   });
 
   it.each(['length', 'interrupted'])(
-    'retains %s document JSON for complete-replacement recovery',
+    'retains %s artifact JSON for complete-replacement recovery',
     async (ending) => {
-      const partial =
-        '{"text":"Summary","document":{"format":"html","sourceFormat":"html","content":"LOST_PREFIX';
+      const partial = '{"text":"Summary","artifacts":["LOST_PREFIX';
       const failure = new Error('socket closed');
       const model = fakeModel(
         [
@@ -250,11 +349,11 @@ describe('AiSdkGateway configuration', () => {
     },
   );
 
-  it('returns a document through the response port without executing it as a tool', async () => {
+  it('returns artifact references through the response port without executing it as a tool', async () => {
     const captured: CapturedCall = {};
     const value = {
       text: '报告已完成。',
-      document: { format: 'html', sourceFormat: 'markdown', content: '# 报告\n\n正文。' },
+      artifacts: ['reports/报告.html'],
     };
     const gateway = new AiSdkGateway({
       fake: () =>
@@ -289,7 +388,7 @@ describe('AiSdkGateway configuration', () => {
     async (mode) => {
       const value = {
         text: 'Done',
-        document: { format: 'html', sourceFormat: 'markdown', content: '# Report' },
+        artifacts: ['report.html'],
       };
       const gateway = new AiSdkGateway({
         fake: () =>
@@ -927,21 +1026,17 @@ it.each(['anthropic', 'openai', 'fake'])(
   },
 );
 
-it.each(['length', 'interrupted', 'document-first-interrupted'])(
+it.each(['length', 'interrupted', 'artifacts-first-interrupted'])(
   'replays a %s terminal candidate and commits only its complete replacement',
   async (ending) => {
     let attempts = 0;
     const partial =
-      ending === 'document-first-interrupted'
-        ? '{"document":{"format":"html","sourceFormat":"html","content":"LOST_PREFIX'
-        : '{"text":"Summary","document":{"format":"html","sourceFormat":"html","content":"LOST_PREFIX';
+      ending === 'artifacts-first-interrupted'
+        ? '{"artifacts":["LOST_PREFIX'
+        : '{"text":"Summary","artifacts":["LOST_PREFIX';
     const value = {
       text: 'Complete report attached.',
-      document: {
-        format: 'html',
-        sourceFormat: 'html',
-        content: '<html>Complete report from beginning to end.</html>',
-      },
+      artifacts: ['reports/complete.html'],
     };
     const gateway = new AiSdkGateway({
       fake: () => {
@@ -982,25 +1077,60 @@ it.each(['length', 'interrupted', 'document-first-interrupted'])(
       },
     });
     const store = new MemorySessionStore();
+    // Replay a completed file operation; this test exercises terminal recovery.
+    const promptId = crypto.randomUUID();
+    const at = new Date().toISOString();
+    await store.append('terminal-recovery', [
+      {
+        type: 'message/user',
+        eventId: promptId,
+        at,
+        surfaceOp: 'append',
+        content: [{ kind: 'text', text: 'Write an HTML report' }],
+      },
+      {
+        type: 'tool/call',
+        eventId: crypto.randomUUID(),
+        at,
+        callId: 'saved-report',
+        name: 'write_file',
+        args: { path: value.artifacts[0], content: '<html>Complete</html>' },
+      },
+      {
+        type: 'tool/result',
+        eventId: crypto.randomUUID(),
+        at,
+        callId: 'saved-report',
+        isError: false,
+        value: { version: 'a'.repeat(64), path: value.artifacts[0] },
+      },
+    ]);
     const live: string[] = [];
+    const sandbox = new FakeSandbox();
+    sandbox.files.set(value.artifacts[0]!, '<html>Complete</html>');
     const loop = new CoreAgentLoop({
       llm: gateway,
       model: 'fake/model',
       store,
-      tools: new CoreToolRegistry(new FakeSandbox()),
+      tools: new CoreToolRegistry(sandbox),
       workspaceRoot: '/ws',
       wait: async () => undefined,
     });
     expect(
       (
-        await loop.run('terminal-recovery', 'Write an HTML report', {
-          emit: (event) => {
-            if (event.type === 'text-delta') live.push(event.text);
+        await loop.run(
+          'terminal-recovery',
+          'Write an HTML report',
+          {
+            emit: (event) => {
+              if (event.type === 'text-delta') live.push(event.text);
+            },
           },
-        })
+          { promptSeq: 1 },
+        )
       ).reason,
     ).toBe('completed');
-    expect(live.includes('Summary')).toBe(ending !== 'document-first-interrupted');
+    expect(live.includes('Summary')).toBe(false);
     const events = await store.load('terminal-recovery');
     expect(events.find((event) => event.type === 'response/candidate')).toMatchObject({
       text: partial,
@@ -1017,8 +1147,7 @@ it.each(['length', 'interrupted', 'document-first-interrupted'])(
       (event) => event.type === 'message/assistant' && event.phase === 'final',
     );
     expect(final).toHaveLength(1);
-    expect(final[0]).toMatchObject({ report: { format: 'html', sourceFormat: 'html' } });
+    expect(final[0]).toMatchObject({ artifacts: value.artifacts });
     expect(JSON.stringify(final[0])).not.toContain('LOST_PREFIX');
-    expect(JSON.stringify(final[0])).toContain(value.document.content);
   },
 );

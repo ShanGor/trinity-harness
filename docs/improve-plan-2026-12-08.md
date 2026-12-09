@@ -1,5 +1,12 @@
 # Messaging, delivery and permission continuity — 2026-12-08
 
+2026-12-09 follow-up. The report-generation and delivery design now uses
+workspace files with paths in `final_response.artifacts`. Web opens those paths
+in the Workspace viewer, and Telegram uploads the files through the authorized
+session Sandbox. Separate sends use `send_message.artifacts`. References to
+immutable report documents below describe the prior inline report format,
+which remains supported for historical messages. See [design §21.13](design.md#2113-account-telegram-integration).
+
 Status: implemented in this checkout; deployment and live-channel acceptance pending. The Kimi Code forced-tool-choice fix was deployed during diagnosis. Messaging continuity requires migrations 0045–0046 and matching server, agent-worker, control-worker and Web. Implementation and release evidence belong in [project-progress.md](project-progress.md) and [production-checklist.md](production-checklist.md).
 
 ## 1. Goal and governing references
@@ -32,6 +39,30 @@ Current code entry points:
 | Retry admission                   | `apps/server/src/server.ts`                                                                              |
 | Telegram reply admission/delivery | `packages/db/src/telegram-chat-store.ts`                                                                 |
 | Agent-requested sending           | `packages/core/src/personal-assistant/send-message-tool.ts`, `packages/db/src/private-message-outbox.ts` |
+
+### December 9 terminal-output incident
+
+The latest inbound report request (`01a25868-f302-7000-a944-d8048f021ea0`,
+Telegram session `01a2462f-47b4-7000-8468-bb1767c61388`) ended with generation
+error at seq 1361 after 282.9 seconds. Its three finalization attempts returned
+prose rather than `final_response`. Candidates at seq 1305/1327/1358 contained
+`"null"`, losing the draft, and the two recovery steps still exposed research
+tools. Telegram accepted the subsequent failure notification at seq 1363; that
+receipt did not establish successful report generation or file delivery.
+
+The conversation policy was `workspace-write`, while the admitted/current
+Telegram channel allowed public research and had no enabled file tools.
+`write_file` was therefore correctly denied. Flattening the policies caused
+runtime guidance to label this as a conversation denial. No file was created,
+and no `requiredTools` capability event was committed because finalization never
+succeeded. Repair now preserves the draft, restricts generation to the terminal
+schema, rejects executable calls, keeps transport/truncation recovery in that
+phase, and identifies denial provenance from the original policy layers.
+The generated channel policy also retains the internal `task` bookkeeping tool,
+so enabling file tools can satisfy the mandatory plan and verification gates.
+This does not override an explicit conversation denial or grant file access.
+File-tool enablement still requires the authenticated owner's choice. The same
+terminal contract and recovery apply to Web and Telegram.
 
 ## 3. One product model, three sending operations
 

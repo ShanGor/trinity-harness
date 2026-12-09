@@ -3,6 +3,8 @@ import {
   modelUsageSchema,
   deliveryViewSchema,
   replyDocumentSchema,
+  workspaceArtifactsSchema,
+  workspaceArtifactVersionsSchema,
   answerCitationListSchema,
   recallReceiptSchema,
   webResearchUsageSchema,
@@ -68,6 +70,8 @@ export const surfaceMessageSchema = z.object({
   phase: z.enum(['progress', 'final']).optional(),
   citationList: answerCitationListSchema.optional(),
   document: replyDocumentSchema.optional(),
+  artifacts: workspaceArtifactsSchema.optional(),
+  artifactVersions: workspaceArtifactVersionsSchema.optional(),
   /**
    * M4 multimodal: image/file references carried by the message (rendered by
    * the UI from the blob endpoint; `content` keeps the text fallback).

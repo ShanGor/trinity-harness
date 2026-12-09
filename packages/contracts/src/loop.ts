@@ -8,7 +8,11 @@ import type { ContentBlock } from './events.js';
 import type { PermissionPolicy } from './approval.js';
 import type { ToolCall, ToolResult } from './tools.js';
 import type { AnswerCitation } from './citations.js';
-import type { ReplyReport } from './channel-messages.js';
+import type {
+  ReplyReport,
+  WorkspaceArtifacts,
+  WorkspaceArtifactVersions,
+} from './channel-messages.js';
 
 /** Real-time events emitted by the Agent Loop while a turn runs (design.md §6). */
 export type LoopEvent =
@@ -23,6 +27,8 @@ export type LoopEvent =
       phase?: 'progress' | 'final';
       citationList?: AnswerCitation[];
       report?: ReplyReport;
+      artifacts?: WorkspaceArtifacts;
+      artifactVersions?: WorkspaceArtifactVersions;
     }
   | { type: 'tool/call'; call: ToolCall }
   | { type: 'tool/result'; callId: string; name: string; result: ToolResult }

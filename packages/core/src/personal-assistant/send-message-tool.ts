@@ -34,7 +34,7 @@ export function createSendMessageTool(outbox: PrivateMessageOutbox): ToolDefinit
   return defineTool({
     name: 'send_message',
     description:
-      'On the owner’s request, queue a private message for approval to their configured destination. Use responsePromptId to attach an existing completed response document without regeneration. Optional artifacts attach the latest workspace documents when supported. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
+      'On the owner’s request, queue a private message for approval to their configured destination. Use optional artifacts for workspace-relative file paths, including files listed in final_response.artifacts. Delivery uses the latest files at those paths. Use responsePromptId to forward a legacy inline report. Use sendAt for an agreed UTC time within 23 hours, or deferApproval when asked. Queued means saved for delivery.',
     parameters: sendMessageParametersSchema,
     effect,
     prepare: async (message, ctx) => {

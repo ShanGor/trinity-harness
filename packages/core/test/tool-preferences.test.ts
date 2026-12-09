@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import {
+  telegramToolPolicy,
+  intersectPermissionPolicies,
   parsePermissionPolicy,
   restrictTools,
   toolPreferencesSchema,
@@ -25,6 +27,38 @@ it('normalizes opt-outs and preserves stricter session policy', () => {
   const policy = restrictTools(parsePermissionPolicy('read-only'), { disabledTools: ['browser'] });
   expect(policy.tools).toMatchObject({ browser: 'denied', bash: 'denied', write_file: 'ask' });
   expect(toolPreferencesSchema.safeParse({ disabledTools: ['unknown'] }).success).toBe(false);
+});
+
+it('explains a Telegram channel denial using unflattened policies', async () => {
+  const conversation = parsePermissionPolicy('workspace-write');
+  const channel = telegramToolPolicy({ enabledTools: [] });
+  const { loop, llm } = (() => {
+    const llm = new FakeLLM((request) => {
+      expect(request.tools).toEqual([]);
+      expect(JSON.stringify(request.messages)).toContain('channel_disabled');
+      expect(JSON.stringify(request.messages)).not.toContain('conversation_disabled');
+      return textChunks('Saving a file requires Telegram tool permission.');
+    });
+    const tools = new CoreToolRegistry(new FakeSandbox());
+    tools.register(writeFileTool);
+    return {
+      llm,
+      loop: new CoreAgentLoop({
+        llm,
+        model: 'test',
+        store: new MemorySessionStore(),
+        tools,
+        workspaceRoot: '/ws',
+        resolveToolPreferences: async () => ({
+          disabledTools: [],
+          sessionPolicy: JSON.stringify(intersectPermissionPolicies(conversation, channel, [])),
+          capabilityPolicies: { conversation, channel },
+        }),
+      }),
+    };
+  })();
+  expect((await loop.run('s', 'Save an HTML report', { emit() {} })).reason).toBe('completed');
+  llm.assertExhausted();
 });
 
 it('omits owner-disabled tools and rejects generated calls to them', async () => {

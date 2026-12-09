@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { historyPreferencesSchema } from './identity.js';
+import { workspaceArtifactsSchema } from './channel-messages.js';
 
 export const effectScopeSchema = z.enum([
   'workspace',
@@ -90,6 +91,7 @@ export const executionContextEventSchemas = [
     planId: z.uuid().optional(),
     contextId: z.uuid().optional(),
     text: z.string(),
+    artifacts: workspaceArtifactsSchema.optional(),
     failedConditions: z.array(z.string()).max(32),
   }),
 ] as const;

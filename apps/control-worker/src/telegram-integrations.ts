@@ -5,6 +5,7 @@ import type {
   WorkClarificationInbox,
   TelegramDeliveryPorts,
   TelegramChatStore,
+  ReadPrivateMessageArtifacts,
 } from '@trinity-harness/contracts';
 import { telegramWorkChannel } from './telegram-work-notifications.js';
 import { pollWorkClarifications } from './work-clarification-runner.js';
@@ -15,6 +16,7 @@ export async function reconcileTelegramIntegrations(
     credentials: LlmCredentialPort;
     inbox: WorkClarificationInbox;
     chat: TelegramChatStore;
+    readArtifacts?: ReadPrivateMessageArtifacts | undefined;
     origin?: string | undefined;
     reservedBot?: string | undefined;
     reservedOwners: ReadonlySet<string>;
@@ -109,12 +111,34 @@ export async function reconcileTelegramIntegrations(
             if (channel.replyToChat) {
               const claimed = await deps.chat.claim(current, new Date());
               if (claimed) {
-                const result = await channel.replyToChat(
-                  claimed.text,
-                  claimed.messageId,
-                  signal,
-                  claimed.document,
-                );
+                const paths = claimed.artifacts ?? [];
+                const files = paths.length
+                  ? await deps
+                      .readArtifacts?.(
+                        {
+                          sessionId: claimed.sessionId,
+                          ...(claimed.artifactVersions
+                            ? { artifactVersions: claimed.artifactVersions }
+                            : {}),
+                          tenantId: current.tenantId,
+                          userId: current.userId,
+                        },
+                        paths,
+                        signal,
+                      )
+                      .catch(() => undefined)
+                  : [];
+                const result = !(await deps.chat.isClaimCurrent(current, claimed.promptId))
+                  ? { status: 'cancelled' as const }
+                  : signal.aborted || files?.length !== paths.length
+                    ? { status: 'failed' as const }
+                    : await channel.replyToChat(
+                        claimed.text,
+                        claimed.messageId,
+                        signal,
+                        claimed.document,
+                        files,
+                      );
                 await deps.chat.settle(claimed.promptId, result, new Date());
               }
             }

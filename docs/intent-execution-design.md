@@ -98,6 +98,17 @@ Topic suggestions remain navigation metadata. Inconclusive matching should allow
 
 ### 4.3 Assemble once and preserve request purpose
 
+Terminal schema repair (2026-12-09): missing or invalid `final_response` output
+is repaired using the retained model draft and existing evidence, with only the
+terminal schema advertised. Ordinary prose is retained as draft data rather than
+replaced by a null candidate. Executable calls returned during this phase cannot
+dispatch. The phase survives transport retries and truncation, has at most two
+persisted attempts under the original budgets, and does not imply that the task
+is semantically complete. A valid response can still require verification or an
+authenticated permission decision. Missing deliverables remain explicit through
+`requiredTools`; creating a capability request never enables a tool. See design
+§21.13 for the shared Web/Telegram contract and permission-layer provenance.
+
 Current runtime progress guidance is projected once at the end of active model history, after complete tool pairs and interrupted-call repair. Its committed event remains unchanged. Only the latest active guidance is selected; completed turns do not retain it. This placement keeps current recovery information near the next decision without summarizing source evidence, creating a new user request, or adding a model call. Model-authored research readiness and findings remain provisional even after reference validation succeeds.
 
 Create one effective context snapshot for each assistant request after instruction, recall and control updates. Reuse unchanged selection snapshots by reference; do not append identical recall payloads twice per step. Record the exact delivered selection and a versioned manifest of source events/ranges, rendered sections, truncation and projector version before dispatch. This must allow reconstruction of the model-visible inputs, not just hashes that cannot be expanded. Store large snapshots as authorized immutable artifacts. Avoid secrets and provider headers/bodies.
@@ -121,11 +132,38 @@ See [Main context requirements and implementation sequence](main-chat-context-pl
 for segment persistence, invalidation, provider-cost measurement and rollout tests.
 Stable personal Main segments are implemented behind `CONTEXT_SEGMENTS_ENABLED` (default false). The baseline above remains available when disabled; real-provider cost/quality trials remain pending.
 
-## 5. Intent and strategy as revisable working state
+## 5. Runtime-owned task state (2026-12-09)
+
+[The agreed design](improve-2026-12-09.md) supersedes the model-operated task
+protocol for new execution-v3 turns. TaskContract projects committed request
+references, tool receipts, selected artifacts, unresolved outcomes and delivery
+facts deterministically. Tool results require no second model verification call.
+New turns advertise no task tool, require no serialized plan before effects and
+reserve no checklist lane. Permission, approval, effect, budget, cancellation and
+unknown-send safeguards remain enforced. final_response.outcome carries a
+fallible partial/clarification assessment; omission does not certify fulfillment.
+Artifact selection/repair is independent of plans. Existing files require a read
+and explicit selection, not regeneration. See project progress for rollout gates.
+
+### Legacy v2 intent and strategy (replay compatibility)
+
+The following protocol applies only to recorded legacy turns.
 
 Stock v2 verification requires a committed minimal plan before declared mutations or unknown-effect calls, including small edits, aligning admission with the existing final verification requirement. Missing plans return `TASK_PLAN_REQUIRED` before execution/approval; routine reads and direct answers remain plan-free. The plan and its dependent action cannot execute together in one concurrent wave. A rejected unnecessary action can be abandoned without creating an effect or a new user requirement. Plans remain model interpretations and do not grant permission or prove semantic completion.
 
 For substantial work, extend the existing optional plan interpretation with a concise outcome, deliverables, explicit constraints, selected source references and consequential unresolved assumptions. Each has source-message references where applicable. Mark inferred requirements as inferred. A simple answer can proceed directly without persisting a speculative plan or calling a separate planner.
+
+Requested workspace files have a separate typed `task.plan.artifacts` list
+(up to four unique bounded relative paths). It is a delivery binding, not an
+execution grant or a semantic completion certificate. Plan revisions retain an
+omitted list; replacement/clearing requires a reason and does not invalidate
+otherwise unchanged verification evidence. The Loop derives completed files
+from exact successful current-prompt read/write/edit pairs and retains them in
+the final response even if terminal output omits the field. Legacy intent
+deliverable strings are considered only on an exact path/receipt match.
+Rejected verification candidates retain confirmed artifact bindings across
+repair/replay. Missing declared files make verification incomplete and final
+outcomes partial; complete files remain available in qualified responses.
 
 Before expanding work, the agent should be able to state the unresolved question and how answering it affects the requested outcome. This is concise working state, not private chain-of-thought. Research, coding, analysis and everyday tasks use the same principle. A tool's availability, a recent memory, an unfinished old plan or a successful source read does not itself create a question worth pursuing.
 

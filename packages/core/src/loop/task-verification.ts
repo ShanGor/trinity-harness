@@ -3,6 +3,7 @@ import {
   browserDocumentResultSchema,
   browserMarkdownExportSchema,
 } from '@trinity-harness/contracts';
+import { workspaceDeliverables } from './workspace-deliverables.js';
 import type {
   SessionEvent,
   TaskEvidence,
@@ -619,7 +620,12 @@ export function taskVerification(
         }),
     )
     .map((check) => `${check.id}: ${check.requirement}`);
-  return { status: pending.length ? 'incomplete' : 'verified', pending };
+  pending.push(
+    ...workspaceDeliverables(events, promptId).missing.map(
+      (path) => `artifact: ${path} lacks a successful current-turn file receipt`,
+    ),
+  );
+  return { status: pending.length ? 'incomplete' : 'verified', pending: pending.slice(0, 32) };
 }
 
 /** Model-visible receipts are bounded; validation still searches all eligible evidence. */

@@ -120,7 +120,8 @@ export function MessageDelivery({
   };
   const selected = preview?.destinations.find((d) => d.id === destination);
   const unsupported =
-    (!!preview?.document || !!preview?.attachments?.length) && selected?.acceptsArtifacts === false;
+    (!!preview?.document || !!preview?.attachments?.length || !!preview?.artifacts?.length) &&
+    selected?.acceptsArtifacts === false;
   return (
     <>
       {integrations && (
@@ -229,6 +230,14 @@ export function MessageDelivery({
               {delivery.kind === 'manual' ? 'Forwarded message' : 'Response'} ·{' '}
               {delivery.channel === 'telegram' ? 'Telegram' : 'WeChat'}{' '}
               {stateLabels[delivery.state]}
+              {delivery.content && (
+                <>
+                  {' · '}Text: {stateLabels[delivery.content.text]}
+                  {delivery.content.documents
+                    ? ` · ${delivery.content.documents.count} deliverable file(s): ${stateLabels[delivery.content.documents.state]}`
+                    : ' · No deliverable files included'}
+                </>
+              )}
               {delivery.state === 'unknown' && (
                 <span> · Check the destination before sending again.</span>
               )}
@@ -314,6 +323,11 @@ export function MessageDelivery({
                 Attachment: <strong>{file.filename}</strong> · {file.size} bytes · {file.mimeType}
               </p>
             ))}
+            {preview.artifacts?.map((path) => (
+              <p key={path}>
+                Workspace file at delivery: <strong>{path}</strong>
+              </p>
+            ))}
             {preview.document && (
               <p>
                 Attachment: <strong>{preview.document.filename}</strong> · existing complete
@@ -329,10 +343,7 @@ export function MessageDelivery({
               </details>
             )}
             {unsupported && (
-              <Alert
-                type="warning"
-                message="This destination does not support the report attachment. Choose a compatible destination; the document will not be dropped."
-              />
+              <Alert type="warning" message="Choose a destination that supports sending files." />
             )}
             <Typography.Text type="secondary">
               Send authorizes this exact message to your selected private destination. No model call

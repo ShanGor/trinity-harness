@@ -6,6 +6,8 @@
 
 ---
 
+> 2026-12-09 execution update: [Runtime-owned TaskContract and artifact delivery](improve-2026-12-09.md) supersedes mandatory model task bookkeeping, plan gates and plan-artifact coupling for new v3 turns. Earlier v2 protocol descriptions below apply to legacy replay only.
+
 ## 1. 项目愿景
 
 构建一个**企业级、多用户、浏览器 ↔ 服务器架构**的通用 AI Agent 平台。软件工程（编码、调试、重构、代码审查）是一个一等任务领域，同时支持研究与其他需要专业方法的任务。
@@ -1378,7 +1380,7 @@ session policy, retaining approvals and stricter restrictions. Parent and delega
 loops read authenticated metadata, recheck preferences and session policy before
 dispatch/effects, and stop when those settings change during a turn. Missing
 configured storage fails closed. Schema order is stable until configuration changes.
-Required task bookkeeping remains runtime-managed. Calendar opt-out governs agent
+Task state is projected by the runtime; new turns expose no task bookkeeping tool. Calendar opt-out governs agent
 tool access; reminder delivery and schedule enablement remain independently managed.
 
 New Persona profiles default to explicit-request writes. Existing saved automatic
@@ -1459,35 +1461,112 @@ conversation with tools off by default on Telegram turns.
 Migration 0041 persists the update receipt and queued prompt in one transaction.
 The owner lock serializes initial Chat creation across connections. Update
 deduplication and outbound delivery remain scoped to the pairing that accepted
-the message. The control worker sends only the matching prompt's final text to
-the original Telegram message. It commits the outbound claim before I/O,
-retries confirmed rate limits and leaves interrupted sends uncertain. Work
-clarification commands resume the Work task that asked the question.
+the message. The control worker sends the matching prompt's final answer and workspace
+files to the original Telegram message. It commits the outbound claim before
+I/O, retries confirmed rate limits and leaves interrupted sends uncertain.
+Work clarification commands resume the Work task that asked the question.
 
 Telegram chat replies and approved `send_message` content convert supported
-Markdown to rich HTML, including native tables. Generic Work notices use
+Markdown text to rich HTML, including native tables. Generic Work notices use
 escaped text. The committed assistant answer remains in its original format.
 
-Private Telegram chat admission marks the queued prompt for Telegram delivery.
-Promotion preserves that marker for delivery routing. All assistant requests
-receive the same channel-neutral final-response schema. The model interprets
-the requested output and can provide text plus a document with explicit source and output formats. Markdown source is rendered for HTML output; authored HTML source is delivered unchanged as a downloadable artifact. Ordinary answers use the same terminal schema with text and no document.
-The AI SDK adapter exposes the terminal schema through provider function calling
-and returns typed response content to the Loop. Terminal output cannot be
-combined with executable tool calls. The Loop validates the response and commits
-its content and document metadata together. Malformed structured output receives
-bounded schema recovery. The terminal schema is mandatory in Trinity. Providers supporting forced tool choice use it; the Anthropic adapter and Kimi Code endpoint use automatic choice to preserve provider compatibility, with missing terminal output still rejected by Trinity. Missing terminal output follows the same bounded schema recovery; prose cannot silently bypass document delivery.
-Terminal text is projected incrementally from tool-input chunks onto the existing live text stream, without exposing document JSON or granting effects. Completion and attachments still require the complete validated response. Model preambles are committed as progress before terminal text begins, including providers returning a complete terminal call without input deltas. Once terminal text starts, trailing provider prose cannot amend its live projection. Provisional terminal text is archived as progress before recovery. Truncated or interrupted terminal input is retained as a bounded rejected candidate before recovery, including document-first streams; recovery requests one complete replacement, including the entire document, rather than concatenating a tail. Truncated executable tool calls retain their ordinary recovery path.
-The response schema is included in request snapshots and token estimates. Routing treats it as a required provider tool capability, even without executable tools; unsupported models cannot silently downgrade to prose. Schema recovery preserves completed-call usage and the original token-limit finish reason.
+The agent creates requested deliverables in the originating session workspace
+using authorized tools and writes them in the requested format. For Web and
+Telegram alike, `final_response` commits the summary and optional `artifacts`,
+up to four distinct workspace-relative paths. The response contains file
+references. ACP projects them as file buttons that open the originating
+workspace viewer, including isolated HTML preview. The viewer reads the current
+file through the authenticated Sandbox route. Verification failures retain
+completed file references and qualify the final answer as provisional.
 
-Web and Telegram project the summary and document from the same committed
-response. When verification cannot finish, the final summary carries the provisional notice and task status remains incomplete. Document metadata is preserved with its body offset adjusted for the notice; attachment bytes and requested format are unchanged. Channel adapters own Markdown rendering, HTML document conversion and
-attachment serialization. Web and Telegram share the downloadable Markdown-to-HTML converter, separate from Telegram rich-message markup. Converted HTML retains image sources and alternative text, permits embedded data images, and blocks remote resources and scripts. Authored HTML remains unchanged. Telegram truncates captions at complete Unicode code points and preserves summaries exceeding caption capacity in a separate Markdown attachment in the same document-group dispatch, without modifying the report. The Telegram adapter supplies documents to the sender
-shared with approved `send_message` workspace artifacts. Inbound replies use
-their existing durable claim and original reply target. Approved Chat/Work sends use
-their owner-approved outbox intent. Text markers carry no delivery semantics. Rich Message capacity fallback remains supported. Report output grants no workspace or sending
-authority. Deploy compatible recovery-event readers before the updated Loop.
-No database migration is required.
+New turns use execution v3 and a runtime-owned TaskContract projection of the
+committed request/corrections, exact tool receipts, selected outputs, unresolved
+constraints and delivery states. No model-callable task bookkeeping, mandatory
+plan gate or checklist reserve applies to v3. Legacy in-flight turns retain
+their recorded semantics. See [the agreed design](improve-2026-12-09.md).
+
+File selection is independent of planning. After successful file receipts, the
+terminal schema requires an explicit artifacts selection; source-only reads use
+[]. Existing-file requests read and select the existing file without regenerating
+it. Missing selection enters bounded output repair. Explicit selections survive
+repair; incidental reads and filename prose never implicitly publish files.
+V3 committed artifacts carry SHA-256 versions from a complete Sandbox read after a successful file receipt.
+Telegram revalidates uploaded bytes against these versions and fails before
+provider I/O on change. Legacy and explicitly approved latest-at-dispatch sends
+retain their existing semantics; immutable snapshot storage and version-aware
+manual forwarding remain separate acceptance work.
+
+Private Telegram admission marks the prompt for reply delivery. After claiming
+the matching final answer, the delivery adapter resolves the same paths
+through the configured session Sandbox and uploads the file bytes. Each path
+must have a successful exact-path file read, write or edit in that turn, so a
+reference alone cannot grant access to workspace contents. Missing, protected,
+symlinked, oversized or incomplete files fail the entire delivery before
+provider I/O. The worker rechecks owner access, source removal and claim state
+before sending. Long summaries use a Unicode-safe caption plus a Markdown
+summary in the same document group. Ordinary short replies use rich messages.
+Reply delivery events record text state and the number/state of requested
+deliverable documents separately; auxiliary summary documents are excluded.
+Web labels text-only provider acceptance explicitly. A document-group response
+settles all included parts together; provider acceptance is not device receipt.
+
+An automatic reply uses the admitted original Telegram destination.
+Separate or scheduled sends use `send_message.artifacts` with the same
+workspace-relative paths and require exact owner approval. These sends read the
+latest files at the approved paths at dispatch. A user can also review and
+forward the final answer and its paths using Send to IM. The review discloses
+that delivery uses the files at dispatch. A normal Web response has no external
+send authority. Existing inline reports remain readable and forwardable from
+their original committed source. `send_message.responsePromptId` is the
+compatibility path for those reports.
+
+The AI SDK adapter exposes the mandatory terminal schema through provider
+function calling. Providers supporting forced choice use it. Anthropic and
+Kimi Code use automatic choice with the same runtime validation. Terminal
+output cannot be combined with executable tool calls. Ordinary text streams
+incrementally. For v3 turns, provisional
+model text stays out of the user-visible message until the file-backed final
+response commits, so generated HTML or other document source is never mistaken
+for an inline attachment. References appear only after the completed response
+commits.
+The Loop archives provisional terminal text and retains a bounded interrupted
+or truncated input candidate for recovery. A replacement includes the full
+summary and all completed file references. Recovery does not repeat file
+writes or external sends. Request snapshots and token estimates include the
+terminal schema, and routing retains the existing provider capability gate.
+
+Terminal-output repair is a distinct Loop state projected from the current
+prompt's `task/recovery` events. A missing or invalid `final_response` retains the
+actual model draft in `response/candidate`, including ordinary prose when no
+terminal call was returned. Validation feedback includes bounded schema codes
+and field paths, without provider bodies or invalid field values. Ordinary
+repair offers only the terminal schema and rejects executable calls before
+dispatch. If a requested workspace deliverable has no successful current-turn
+mutation receipt, repair may use only the existing task and workspace file
+tools; it cannot repeat research, messaging or other effects. File references
+are accepted only when an exact-path read, write or edit succeeded in the same
+turn. Transport retries and output truncation retain this state; a fresh
+steering instruction or subsequent verification recovery can return to
+authorized work. Two durable repair attempts are allowed within the existing
+task request/token/deadline limits. Exhaustion ends with an explicit generation
+error; prose is never silently accepted as a structured result or converted
+into an attachment.
+
+Every answer is instructed to use the terminal contract, including partial
+answers blocked by permissions. A requested file that cannot be created is
+explained in `text` and names the registered denied tool in `requiredTools`;
+uncreated paths are omitted. This permits the existing authenticated capability
+choice without a file write or permission bypass. The worker retains the
+unflattened conversation and Telegram policies alongside the enforced
+intersection so runtime explanations identify the actual limiting layer.
+Automatic incoming reply delivery remains separate from file-tool authorization.
+Legacy generated channel policies allow internal `task` plan/evidence bookkeeping,
+which executes no external commands and grants no access. Optional file tools
+remain denied until enabled. Explicit conversation denials, including `task`,
+still intersect normally; bookkeeping cannot bypass an effect or approval gate.
+
+Deploy compatible event readers before writers. This change requires no
+database migration or guest image update.
 
 The Telegram integration settings let each paired owner opt in to public
 web research. Migration 0042 persists the opt-in, and admission snapshots it
@@ -1514,7 +1593,7 @@ conversation history.
 
 `final_response.requiredTools` can report up to four registered denied capabilities. The Loop commits a capability request and an incomplete outcome, without invoking a settings or approval tool. An authenticated owner can keep the denial or explicitly enable the tool at its blocking layer. A task scope cannot override an account denial. Migration 0046 adds monotonic account, conversation and Telegram permission revisions, advanced transactionally on relevant settings/ownership changes. Restoring old values cannot resurrect a revoked grant. Decisions compare current policy/account/channel revisions, expire after one day and reject cancelled, removed or superseded tasks. Enabling commits the decision and a queued continuation atomically. The worker derives the grant from that decision, rechecks current settings before calls, and retains the original root task budget/deadline and prior effects. Permission enablement never approves an external effect. There is no in-flight policy mutation or new capability rollout switch.
 
-More → Send to IM reviews a committed user message or final response, its original upload/report attachments, and an opted-in private destination. Admission resolves immutable sources on the server and persists an idempotent manual intent. The explicit review-and-Send action is its authority; it does not grant the model tools. Source removal, closure, revoked ownership and destination rotation prevent pending effects. Up to four verified upload originals use the existing attachment catalog and byte verification, never workspace copies or client paths. Unsupported content or destination attachment capability fails explicitly. `send_message.responsePromptId` attaches a previously committed report under the existing exact-send approval; approval identifies the immutable source and its source digest.
+More → Send to IM reviews a committed user message or final response, its original uploads, workspace file references or legacy report, and an opted-in private destination. The server resolves the committed source and persists an idempotent manual intent. The explicit review-and-Send action supplies delivery authority. Source removal, closure, revoked ownership and destination rotation prevent pending effects. Up to four verified upload originals use the existing attachment catalog and byte verification. Workspace paths come from the committed answer and resolve through Sandbox at delivery. Unsupported content or destination capability fails explicitly. Approval for `send_message.responsePromptId` identifies the immutable legacy report and its source digest.
 
 The shared outbox and control-worker senders retain distinct manual/agent provenance and the separate Telegram reply journal. A replacement event with authorized reply lineage creates a new reply intent for its original pairing; ordinary Web follow-ups gain no reply authority. Delivery records/events distinguish queued, awaiting approval, dispatching, provider accepted, failed, unknown and cancelled. Claims precede I/O; unknown effects never retry. Explicit recovery of confirmed failures is idempotent and uses existing content. Telegram preserves long summaries with the same claimed document-group send. Receiving ordinary inbound replies remains independent of the agent-message toggle.
 

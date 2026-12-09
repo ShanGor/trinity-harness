@@ -1,12 +1,18 @@
 import type { ContentBlock, SessionEvent } from './events.js';
 import type { AnswerCitation } from './citations.js';
-import type { ReplyReport } from './channel-messages.js';
+import type {
+  ReplyReport,
+  WorkspaceArtifacts,
+  WorkspaceArtifactVersions,
+} from './channel-messages.js';
 /** A message on the model-visible surface (projection of the event log). */
 export interface Message {
   role: 'user' | 'assistant';
   content: ContentBlock[];
   citationList?: AnswerCitation[];
   report?: ReplyReport;
+  artifacts?: WorkspaceArtifacts;
+  artifactVersions?: WorkspaceArtifactVersions;
 }
 
 /** A removed request or answer excludes that exchange from future model context. */
@@ -206,6 +212,8 @@ interface SurfaceEntry {
   toSeq: number;
   citationList?: AnswerCitation[];
   report?: ReplyReport;
+  artifacts?: WorkspaceArtifacts;
+  artifactVersions?: WorkspaceArtifactVersions;
 }
 
 export function compactionSummaryText(summary: string): string {
@@ -284,6 +292,8 @@ export function foldSurface(events: readonly SessionEvent[]): SurfaceEntry[] {
           last.toSeq = seq;
           last.citationList = event.citationList;
           last.report = event.report;
+          last.artifacts = event.artifacts;
+          last.artifactVersions = event.artifactVersions;
         } else {
           surface.push({
             role: 'assistant',
@@ -292,6 +302,8 @@ export function foldSurface(events: readonly SessionEvent[]): SurfaceEntry[] {
             toSeq: seq,
             ...(event.citationList ? { citationList: event.citationList } : {}),
             ...(event.report ? { report: event.report } : {}),
+            ...(event.artifacts?.length ? { artifacts: event.artifacts } : {}),
+            ...(event.artifactVersions ? { artifactVersions: event.artifactVersions } : {}),
           });
         }
         break;
@@ -316,10 +328,14 @@ export function foldSurface(events: readonly SessionEvent[]): SurfaceEntry[] {
  * replace 表面区间").
  */
 export function projectMessages(events: readonly SessionEvent[]): Message[] {
-  return foldSurface(events).map(({ role, content, citationList, report }) => ({
-    role,
-    content,
-    ...(citationList ? { citationList } : {}),
-    ...(report ? { report } : {}),
-  }));
+  return foldSurface(events).map(
+    ({ role, content, citationList, report, artifacts, artifactVersions }) => ({
+      role,
+      content,
+      ...(citationList ? { citationList } : {}),
+      ...(report ? { report } : {}),
+      ...(artifacts?.length ? { artifacts } : {}),
+      ...(artifactVersions ? { artifactVersions } : {}),
+    }),
+  );
 }

@@ -3,6 +3,7 @@ import { configurableToolSchema, type ToolPreferences } from './identity.js';
 import { type PermissionPolicy } from './approval.js';
 import {
   replyDocumentSchema,
+  workspaceArtifactsSchema,
   privateChannelSchema,
   type PrivateMessageArtifact,
 } from './channel-messages.js';
@@ -34,6 +35,15 @@ export const deliveryViewSchema = z.object({
   kind: z.enum(['reply', 'manual', 'agent']),
   sourceRole: z.enum(['user', 'assistant']).optional(),
   state: deliveryStateSchema,
+  /** Group sends settle together; explicit parts distinguish text-only acceptance. */
+  content: z
+    .object({
+      text: deliveryStateSchema,
+      documents: z
+        .object({ count: z.number().int().min(1).max(5), state: deliveryStateSchema })
+        .optional(),
+    })
+    .optional(),
 });
 export type DeliveryView = z.infer<typeof deliveryViewSchema>;
 export const forwardedAttachmentSchema = z.object({
@@ -56,6 +66,7 @@ export const messagePreviewSchema = z.object({
   text: z.string().max(1_000_000),
   attachments: z.array(forwardedAttachmentSchema).max(4).optional(),
   document: replyDocumentSchema.optional(),
+  artifacts: workspaceArtifactsSchema.optional(),
   destinations: z
     .array(
       z.object({
