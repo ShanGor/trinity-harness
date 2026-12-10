@@ -6,7 +6,7 @@
 
 ---
 
-> 2026-12-09 execution update: [Runtime-owned TaskContract and artifact delivery](improve-2026-12-09.md) supersedes mandatory model task bookkeeping, plan gates and plan-artifact coupling for new v3 turns. Earlier v2 protocol descriptions below apply to legacy replay only.
+> 2026-12-09 execution update: [Runtime-owned RuntimeFacts and artifact delivery](improve-2026-12-09.md) supersedes mandatory model task bookkeeping, plan gates and plan-artifact coupling for new v3 turns. Earlier v2 protocol descriptions below apply to legacy replay only.
 
 ## 1. 项目愿景
 
@@ -1488,7 +1488,7 @@ workspace viewer, including isolated HTML preview. The viewer reads the current
 file through the authenticated Sandbox route. Verification failures retain
 completed file references and qualify the final answer as provisional.
 
-New turns use execution v3 and a runtime-owned TaskContract projection of the
+New turns use execution v3 and a runtime-owned RuntimeFacts projection of the
 committed request/corrections, exact tool receipts, selected outputs, unresolved
 constraints and delivery states. No model-callable task bookkeeping, mandatory
 plan gate or checklist reserve applies to v3. Legacy in-flight turns retain

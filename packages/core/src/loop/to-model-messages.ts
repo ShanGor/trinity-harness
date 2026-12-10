@@ -1,4 +1,4 @@
-import { taskContract } from './task-contract.js';
+import { runtimeFacts } from './runtime-facts.js';
 import { runtimeClockMessage } from './runtime-clock.js';
 import {
   compactionRanges,
@@ -165,7 +165,7 @@ function assembleModelMessages(events: readonly SessionEvent[]): ConversationMes
       messages.push({
         role: 'user',
         context: 'control',
-        content: `[Runtime TaskContract. Request events remain authoritative. Receipts record outcomes, not semantic success. Select requested existing or generated files in final_response.artifacts; use [] for source-only reads. Do not claim attachment or delivery without the corresponding binding/receipt.]\n${JSON.stringify(taskContract(events, promptId))}`,
+        content: `[RuntimeFacts. Request events remain authoritative. Receipts record outcomes, not semantic success. Select requested existing or generated files in final_response.artifacts; use [] for source-only reads. Do not claim attachment or delivery without the corresponding binding/receipt.]\n${JSON.stringify(runtimeFacts(events, promptId))}`,
       });
     if (!runtimeOwned && plan?.type === 'task/plan')
       messages.push({

@@ -1557,7 +1557,7 @@ Local Podman rollout completed 2026-12-08: backed up `trinity_harness`, applied 
 ### 2026-12-09 — Runtime-owned task state and independent artifacts
 
 Saved the agreed architecture and incident review in `docs/improve-2026-12-09.md`.
-New execution-v3 turns project TaskContract from committed requests, steering,
+New execution-v3 turns project RuntimeFacts from committed requests, steering,
 ordered tool results, outputs and delivery events. They expose no task tool and
 require no plan/checklist bookkeeping or reserved verification lane. Recorded
 legacy turns retain v2 semantics and tests explicitly exercise that replay path.
@@ -1584,7 +1584,7 @@ Deployment verified at 11:33 HKT: application image
 `0847b240b29be08145999bb66ae611d559313e67ad4e7e96ee7c0667dcf8d517`;
 gateway image `41fae8d803ca7c8d37667bb2c60cd0cd32a9d234032dc6a3b72084ce9a6060fe`.
 All six containers are running; API health/readiness and control-worker health
-return ok. Agent-loop, TaskContract and dispatch-validator hashes inside the
+return ok. Agent-loop, RuntimeFacts and dispatch-validator hashes inside the
 running workers match the tested checkout. Final full regression run: 2,257
 passed, 122 skipped. No schema or guest-image changes were required. Server and
 agent-worker exceeded the existing 60-second shutdown allowance and were killed

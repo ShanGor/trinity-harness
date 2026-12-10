@@ -1,4 +1,4 @@
-> Execution/artifact update (2026-12-09): [Runtime-owned TaskContract design](improve-2026-12-09.md) supersedes task-plan artifact binding and mandatory model bookkeeping for new v3 turns; older descriptions remain historical context.
+> Execution/artifact update (2026-12-09): [Runtime-owned RuntimeFacts design](improve-2026-12-09.md) supersedes task-plan artifact binding and mandatory model bookkeeping for new v3 turns; older descriptions remain historical context.
 >
 > Conversation-model update (2026-12-09): [Unify conversations and add a companion profile](refactor-20261209.md) replaces the Chat/Work creation choice and kind-based capability tiers with role (main/side), profile (professional/companion), workspace (auto/selected/none) and trigger. §1 reflects the target model; later sections retain the historical Chat/Work description.
 

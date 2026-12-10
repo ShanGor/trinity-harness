@@ -624,7 +624,7 @@ Rollback constraints: retain migration data and append-only history. Replacement
 
 - [x] Durable deliverable local rollout at 10:43 HKT (2026-12-09), application image `186cec539be199e7d560e0eee358d6900f173ee2bf4f510c2cf6901340b06462`. Zero active turns, unresolved open queued prompts and pending Telegram replies before replacement. All six services, API health/readiness and control-worker health pass; deployed source hashes match. The old server exceeded graceful shutdown and was killed after 60 seconds; brief gateway 502s recovered. No guest or database schema change.
 
-### 2026-12-09 runtime-owned TaskContract and artifact selection
+### 2026-12-09 runtime-owned RuntimeFacts and artifact selection
 
 - [x] New execution version with no model task bookkeeping/plan gate; legacy replay retained.
 - [x] Existing-file redelivery and missing artifact selection repair for Web/Telegram.

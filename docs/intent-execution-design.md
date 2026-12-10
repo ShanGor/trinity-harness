@@ -135,7 +135,7 @@ Stable personal Main segments are implemented behind `CONTEXT_SEGMENTS_ENABLED` 
 ## 5. Runtime-owned task state (2026-12-09)
 
 [The agreed design](improve-2026-12-09.md) supersedes the model-operated task
-protocol for new execution-v3 turns. TaskContract projects committed request
+protocol for new execution-v3 turns. RuntimeFacts projects committed request
 references, tool receipts, selected artifacts, unresolved outcomes and delivery
 facts deterministically. Tool results require no second model verification call.
 New turns advertise no task tool, require no serialized plan before effects and

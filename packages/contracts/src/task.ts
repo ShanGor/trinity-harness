@@ -298,7 +298,7 @@ export interface TaskExecutionPort {
 }
 
 /** Runtime facts only; this projection does not certify semantic fulfillment. */
-export const taskContractSchema = z.object({
+export const runtimeFactsSchema = z.object({
   promptId: z.uuid(),
   requestEventIds: z.array(z.uuid()),
   execution: z.enum(['active', 'completed', 'error', 'aborted']),
@@ -316,4 +316,4 @@ export const taskContractSchema = z.object({
   unresolved: z.array(z.string()).max(32),
   deliveries: z.array(z.object({ deliveryId: z.string(), state: z.string() })).max(32),
 });
-export type TaskContract = z.infer<typeof taskContractSchema>;
+export type RuntimeFacts = z.infer<typeof runtimeFactsSchema>;
