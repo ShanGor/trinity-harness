@@ -1,5 +1,33 @@
 import { expect, it } from 'vitest';
-import { formatTelegramReply } from '../src/telegram-format.js';
+import { formatTelegramCaption, formatTelegramReply } from '../src/telegram-format.js';
+
+it('uses caption-compatible HTML for Markdown blocks and inline formatting', () => {
+  expect(
+    formatTelegramCaption(
+      '# Heading\n\n**bold** and *italic* with `code`\nnext line\n\n- one\n- two\n\n3. three\n4. four\n\n```js\na < b\n```',
+    ),
+  ).toBe(
+    '<b>Heading</b>\n\n<b>bold</b> and <i>italic</i> with <code>code</code>\nnext line\n\n' +
+      '• one\n• two\n\n3. three\n4. four\n\n<pre><code class="language-js">a &lt; b</code></pre>',
+  );
+});
+
+it('keeps tables readable without unsupported caption tags', () => {
+  const table = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+  expect(formatTelegramCaption(table)).toBe(`<pre>${table}</pre>`);
+});
+
+it('flattens nested caption quotations and separates subsequent blocks', () => {
+  expect(formatTelegramCaption('> outer\n>\n> > **inner**\n\nAfter')).toBe(
+    '<blockquote>outer\n\n<b>inner</b></blockquote>\n\nAfter',
+  );
+});
+
+it('escapes raw caption HTML and excludes unsafe link targets', () => {
+  expect(formatTelegramCaption('[unsafe](javascript:alert%281%29) **safe** & <b>literal</b>')).toBe(
+    'unsafe <b>safe</b> &amp; &lt;b&gt;literal&lt;/b&gt;',
+  );
+});
 
 it('preserves inline formatting and code in rich HTML', () => {
   expect(

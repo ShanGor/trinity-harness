@@ -4,6 +4,8 @@ import type { LLMRequest } from '@trinity-harness/contracts';
 import type { LanguageModel } from 'ai';
 import { APICallError } from 'ai';
 import { z } from 'zod';
+import { createOpenAI } from '@ai-sdk/openai';
+import { browserArgumentsSchema } from '@trinity-harness/contracts';
 
 import {
   AiSdkGateway,
@@ -73,6 +75,87 @@ const MINIMAL_OUTPUT = [
 ];
 
 describe('AiSdkGateway configuration', () => {
+  it.each(['https://api.kimi.com/coding/v1', 'https://api.kimi.ai/coding/v1'])(
+    'serializes Kimi Browser alternatives through the SDK and parses complete arguments at %s',
+    async (endpoint) => {
+      const registry = new CoreToolRegistry(new FakeSandbox());
+      registry.register({
+        name: 'browser',
+        description: 'Browser',
+        parameters: browserArgumentsSchema,
+        execute: async () => ({ value: null, isError: false }),
+      });
+      const args = { operation: 'navigate', url: 'https://example.com/' };
+      const input = JSON.stringify(args);
+      const item = {
+        type: 'function_call',
+        id: 'fc_1',
+        call_id: 'call_1',
+        name: 'browser',
+        arguments: input,
+      };
+      const events = [
+        { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } },
+        {
+          type: 'response.function_call_arguments.delta',
+          item_id: 'fc_1',
+          output_index: 0,
+          delta: input,
+        },
+        {
+          type: 'response.function_call_arguments.done',
+          item_id: 'fc_1',
+          output_index: 0,
+          arguments: input,
+        },
+        {
+          type: 'response.output_item.done',
+          output_index: 0,
+          item: { ...item, status: 'completed' },
+        },
+        { type: 'response.completed', response: {} },
+      ];
+      const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools[0].parameters).toMatchObject({
+          type: 'object',
+          properties: expect.any(Object),
+        });
+        expect(body.tools[0].parameters.oneOf).toBeUndefined();
+        expect(body.tools[0].parameters.properties.operation.enum).toContain('navigate');
+        expect(body.tools[0].parameters.properties.url.type).toBe('string');
+        expect(body.tools[0].parameters.required).toEqual(['operation']);
+        expect(body.tools[0].parameters.anyOf).toBeUndefined();
+        expect(
+          body.tools.find((tool: { name: string }) => tool.name === 'final_response').parameters,
+        ).toHaveProperty('properties.text');
+        expect(body.tool_choice).toBe('auto');
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      });
+      const provider = createOpenAI({ apiKey: 'synthetic-test', baseURL: endpoint, fetch });
+      const gateway = new AiSdkGateway(
+        { openai: (id) => provider.languageModel(id) },
+        {},
+        endpoint,
+      );
+      const chunks = [];
+      for await (const chunk of await gateway.stream({
+        model: 'openai/k3.1-pro',
+        messages: [{ role: 'user', content: 'Open the supplied URL.' }],
+        tools: registry.schemas(),
+        response: responseOutput,
+      }))
+        chunks.push(chunk);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(chunks).toContainEqual({
+        kind: 'tool-call',
+        call: { id: 'call_1', name: 'browser', args },
+      });
+    },
+  );
+
   it('routes prose that violates required response output to schema recovery', async () => {
     const captured: CapturedCall = {};
     const gateway = new AiSdkGateway({ fake: () => fakeModel(MINIMAL_OUTPUT, captured) });

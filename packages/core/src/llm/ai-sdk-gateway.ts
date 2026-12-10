@@ -17,6 +17,7 @@ import { jsonSchema, streamText, ToolChoiceViolationError } from 'ai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createHash } from 'node:crypto';
+import { providerToolSchema } from './provider-schema.js';
 
 export type ModelFactory = (modelId: string) => LanguageModel;
 
@@ -366,8 +367,14 @@ export class AiSdkGateway implements LLMPort {
     const declarations = req.response ? [...req.tools, req.response] : req.tools;
     const endpoint =
       this.providerEndpoint ??
-      (providerName === 'openai' ? process.env['OPENAI_BASE_URL'] : undefined);
-    const kimiCode = endpoint !== undefined && new URL(endpoint).hostname === 'api.kimi.com';
+      (providerName === 'openai'
+        ? process.env['OPENAI_BASE_URL']
+        : providerName === 'anthropic'
+          ? process.env['ANTHROPIC_BASE_URL']
+          : undefined);
+    const kimiCode =
+      endpoint !== undefined &&
+      ['api.kimi.com', 'api.kimi.ai'].includes(new URL(endpoint).hostname);
     const result = streamText({
       maxRetries: 0,
       // The loop records failures and owns retries. SDK default logging dumps
@@ -390,7 +397,9 @@ export class AiSdkGateway implements LLMPort {
           t.name,
           {
             description: t.description,
-            inputSchema: jsonSchema(t.parameters as Parameters<typeof jsonSchema>[0]),
+            inputSchema: jsonSchema(
+              providerToolSchema(t.parameters, endpoint) as Parameters<typeof jsonSchema>[0],
+            ),
           },
         ]),
       ),

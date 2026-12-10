@@ -4,6 +4,29 @@
 > Walk top to bottom before declaring a release ready; record evidence
 > (command output / screenshot) next to each item.
 
+## Kimi empty Browser arguments follow-up (2026-12-10)
+
+- [x] Reproduce empty Browser arguments on Kimi CN with the exact retried context
+      and full catalog. Plain object schema projection with operation guidance
+      produced valid `web_fetch` arguments; 64 focused regressions, core typecheck
+      and changed TypeScript lint passed. Diagnostic model calls executed no tools.
+- [x] Confirm corrected adapter hashes in deployed server/worker images; all
+      Podman services restarted and API/control-worker health returned ok at
+      23:06 HKT. Two consecutive exact-context live replays returned valid calls.
+- [ ] Confirm a subsequent ordinary Browser source read.
+
+## Kimi tool schema compatibility (2026-12-10)
+
+- [x] Project Kimi wire declarations without changing original Zod validation,
+      Browser operation availability, defaults, permissions or event history.
+      Focused gateway/registry/schema regressions: 63 passed. Full suite: 2,283
+      passed, 122 skipped; workspace typecheck, lint, changed-file formatting
+      and diff checks passed.
+- [ ] Deploy matching server/agent-worker consumers, then exercise Kimi CN
+      `k3.1-pro` with the full tool catalog: require a nonempty, valid Browser
+      call and successful source read. Deterministic SDK transport fixtures do
+      not establish live Kimi acceptance. No migration or guest image required.
+
 ## Account mode and Main header follow-up (2026-12-09)
 
 - [x] Generate, review and apply migration `0048` locally: account profile preference,
@@ -600,6 +623,8 @@ Record the operator, date, revision and outcome alongside each deployment's evid
   worker loads the updated adapter. Historical failed turns are not replayed.
 
 ## Messaging and permission continuity — 2026-12-08
+
+- [ ] Telegram caption formatting (2026-12-10): deploy the updated control worker and verify bold, italic, links and code alongside an HTML attachment, a document group and a long-summary attachment for inbound replies and approved agent messages. Confirm original file bytes, reply targeting and a single dispatch; record provider acceptance separately from device rendering.
 
 - [x] Deterministic regressions, authenticated API boundary checks and rendered Web fixture checks cover Send to IM, scoped permission decisions, immutable reports/uploads, reply lineage, deduplication, current-policy/source revocation and unknown-effect fences. Full suite: 2,228 passed. Isolated PostgreSQL integration: 121 passed, 43 opt-in checks skipped; migration chain through 0046 verified. Typecheck, changed-file ESLint/formatting, Web build and whitespace checks passed.
 - [x] Local Podman rollout on 2026-12-08: backed up `trinity_harness`, applied migrations 0045–0046, and deployed matching server, agent-worker, control-worker and Web/gateway images after confirming zero active turns or unresolved queued prompts. All six configured containers run; API and control-worker health checks pass. The server exceeded its 60-second graceful-stop window and was force-stopped before its replacement became healthy. Existing shared workspace/blob storage and the durable prompt dispatcher remain configured. No browser binary or guest rootfs rebuild was needed.

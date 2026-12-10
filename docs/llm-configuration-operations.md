@@ -31,6 +31,22 @@ For a China-region Kimi membership, create an API key in the Kimi Code Console a
 
 Kimi Code rejects forced `tool_choice: required` requests with HTTP 400. The gateway uses automatic tool choice for `api.kimi.com`, while Trinity still validates mandatory terminal output and applies bounded schema recovery when it is absent.
 
+The gateway also adapts executable and terminal tool schemas for the exact Kimi
+Code China/overseas and Moonshot API hosts. It projects `oneOf` to `anyOf` and
+`const` to singleton `enum` declarations, following the documented
+[MFJS subset](https://github.com/MoonshotAI/walle/blob/main/docs/mfjs-spec.zh.md).
+Object unions are advertised as a plain object with all branch fields, common
+required fields and per-operation field guidance: Kimi may render root unions as
+parameterless functions. Original alternatives remain in snapshots and runtime
+Zod validation. Original Zod schemas still validate arguments before effects and terminal commits;
+wire union projection does not grant additional operations or permissions. Request
+snapshots retain the original declarations; the deterministic gateway projection
+does not modify those snapshots or historical events. Other endpoints retain their
+schemas. Custom gateways are not inferred from model names. SDK upgrades alone do
+not supply this adaptation. Redeploy the server/agent-worker consumers to activate
+it; no database or guest/browser image change is required. Real Kimi Code acceptance
+with the full advertised tool catalog remains a separate check.
+
 The endpoint and model IDs above are from [Kimi's official Kimi Code membership guide](https://www.kimi.com/en/help/kimi-code/membership-guide). Do not use `api.kimi.ai` (overseas Kimi Code), `api.moonshot.cn/v1` (Open Platform billing), or an Open Platform key for this subscription. Membership quota/rate limits are enforced by Kimi. Configure the app's pricing key only if its fixed catalog contains the applicable accounting rate; otherwise usage cost is displayed as unavailable and cost ceilings cannot use it.
 
 ## MiniMax model IDs

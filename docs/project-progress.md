@@ -5,6 +5,36 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Kimi empty Browser arguments follow-up — 2026-12-10
+
+- Reproduced the post-deployment `browser({})` failure using the retried turn’s
+  exact saved context and full tool catalog on Kimi CN `k3.1-pro`. A short prompt
+  succeeded, so the first synthetic transport tests did not establish the fix.
+- Root object unions now project to plain object fields, common required fields
+  and operation-specific parameter guidance. Original alternatives and strict
+  runtime validation remain authoritative. The same live context now returns
+  `web_fetch` with the supplied URL and no extraneous fields. No tool effect or
+  Telegram send was executed by these diagnostic model calls.
+- Focused regressions: 64 passed; core typecheck, changed-file ESLint and diff
+  checks passed. Redeployed all Podman services at 23:06 HKT; API and control-worker
+  health returned ok, and server/worker adapter SHA-256 matched this checkout. Two
+  consecutive live replays returned valid `web_fetch` calls. A subsequent ordinary
+  source-read acceptance remains open.
+
+### Kimi tool schema compatibility — 2026-12-10
+
+- Added endpoint-scoped gateway schema adaptation for Kimi Code and Moonshot:
+  `oneOf` → `anyOf`, `const` → singleton `enum`, including nested schemas and
+  terminal output. Original registry/terminal validation remains authoritative;
+  no tool, policy, event or provider-route changes. References were inspected
+  read-only; no OpenCode implementation was imported.
+- Focused tests cover the real Browser union, unchanged defaults/validation,
+  unchanged unrelated endpoints, nested schema/data separation, and actual SDK
+  Responses request serialization plus parsed nonempty Browser arguments for CN
+  and overseas Kimi Code. Full suite: 2,283 passed, 122 skipped; workspace
+  typecheck, lint, changed-file formatting and diff checks passed. Deployment and
+  live-provider acceptance remain open.
+
 ### Account conversation mode and Main date heading — 2026-12-09
 
 - Main's header follows the date at the top of the visible transcript, using the
@@ -103,6 +133,16 @@ callbacks, expiry, account disablement and restart. Live channel acceptance
 is deferred. See the next entry for Telegram inbound and approved messages.
 
 ### Telegram Rich Messages — 2026-12-05
+
+2026-12-10: Attachment captions now convert supported Markdown through the
+Telegram adapter for both inbound replies and approved agent messages. Single
+documents and document groups use caption-compatible HTML with `parse_mode=HTML`;
+headings/lists use bold text and line breaks, and tables use preformatted text.
+Long-summary attachments and single-dispatch delivery remain intact. Regression
+coverage includes authored HTML reports, workspace files, grouped uploads,
+capacity overflow, Unicode and unsafe HTML/links. Control-worker tests: 33 passed,
+2 opt-in checks skipped; package typecheck, changed-file ESLint/Prettier and
+whitespace checks passed. Deployment and live-device acceptance remain open.
 
 The Telegram adapter uses Bot API `sendRichMessage` for chat replies, approved
 `send_message` calls and Work notices. Markdown tables render as native tables.

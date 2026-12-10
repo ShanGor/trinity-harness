@@ -26,19 +26,31 @@ function parseMarkdown(text: string): MarkdownDocument {
   });
 }
 
-function renderMarkdown(text: string, ast: MarkdownDocument): string | null {
+function renderMarkdown(text: string, ast: MarkdownDocument, caption = false): string | null {
   let blocks = 0;
   let limitExceeded = false;
-  const render = (node: MarkdownNode, depth: number): string => {
+  const render = (node: MarkdownNode, depth: number, inQuote = false): string => {
     if (depth > 16 || blocks > 500) {
       limitExceeded = true;
       return '';
     }
 
     const children = (): string =>
-      'children' in node ? node.children.map((child) => render(child, depth + 1)).join('') : '';
+      'children' in node
+        ? node.children
+            .map((child) => render(child, depth + 1, inQuote || node.type === 'blockquote'))
+            .join('')
+        : '';
     const block = (tag: string, content: string, attributes = ''): string => {
       blocks++;
+      // Document captions accept entity HTML, not rich-message block tags.
+      if (caption) {
+        if (tag === 'p') return `${content}\n\n`;
+        if (/^h[1-6]$/.test(tag)) return `<b>${content}</b>\n\n`;
+        if (tag === 'li') return `${content.trimEnd()}\n`;
+        if (tag === 'ul' || tag === 'ol') return `${content.trimEnd()}\n\n`;
+        if (tag === 'pre' || tag === 'blockquote') return `<${tag}>${content}</${tag}>\n\n`;
+      }
       return `<${tag}${attributes}>${content}</${tag}>`;
     };
 
@@ -66,19 +78,31 @@ function renderMarkdown(text: string, ast: MarkdownDocument): string | null {
           : label;
       }
       case 'list':
+        if (caption)
+          return block(
+            node.ordered ? 'ol' : 'ul',
+            node.children
+              .map(
+                (child, index) =>
+                  `${node.ordered ? `${(node.start ?? 1) + index}.` : '•'} ${render(child, depth + 1, inQuote)}`,
+              )
+              .join(''),
+          );
         return node.ordered
           ? block('ol', children(), ` start="${node.start ?? 1}"`)
           : block('ul', children());
       case 'listItem':
         return block('li', children());
       case 'blockquote':
-        return block('blockquote', children());
+        // Telegram caption entities do not allow nested quotations.
+        if (caption && inQuote) return children();
+        return block('blockquote', caption ? children().trimEnd() : children());
       case 'thematicBreak':
         blocks++;
-        return '<hr/>';
+        return caption ? '———\n\n' : '<hr/>';
       case 'table': {
         const widths = node.children.map((row) => row.children.length);
-        if (Math.max(...widths) > 20) {
+        if (caption || Math.max(...widths) > 20) {
           const source = text.slice(node.position?.start.offset, node.position?.end.offset);
           return block('pre', escapeHtml(source));
         }
@@ -96,17 +120,25 @@ function renderMarkdown(text: string, ast: MarkdownDocument): string | null {
           .join('')}</table>`;
       }
       case 'break':
-        return '<br>';
+        return caption ? '\n' : '<br>';
       case 'html':
       case 'text':
-        return inlineText(node.value);
+        return caption ? escapeHtml(node.value) : inlineText(node.value);
       default:
         return children();
     }
   };
 
   const html = ast.children.map((node) => render(node, 1)).join('');
-  return !html.trim() || limitExceeded || blocks > 500 ? null : html;
+  return !html.trim() || limitExceeded || blocks > 500 ? null : caption ? html.trimEnd() : html;
+}
+
+export function formatTelegramCaption(text: string): string {
+  try {
+    return renderMarkdown(text, parseMarkdown(text), true) ?? escapeHtml(text);
+  } catch {
+    return escapeHtml(text);
+  }
 }
 
 export function formatTelegramReply(text: string, markdown: boolean): { html: string } {

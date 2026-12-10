@@ -1,4 +1,5 @@
 import {
+  formatTelegramCaption,
   formatTelegramReply,
   prepareTelegramChatReply,
   telegramReportArtifact,
@@ -210,10 +211,14 @@ export function telegramWorkChannel(
         const form = new FormData();
         form.set('chat_id', chatId);
         if (parameters) form.set('reply_parameters', JSON.stringify(parameters));
+        const caption = text ? formatTelegramCaption(text) : '';
         if (artifacts.length === 1) {
           const file = artifacts[0]!;
           form.set('document', file.document, file.filename);
-          if (text) form.set('caption', text);
+          if (caption) {
+            form.set('caption', caption);
+            form.set('parse_mode', 'HTML');
+          }
           return send('sendDocument', form, signal);
         }
         const media = artifacts.map(({ filename, document }, index) => {
@@ -222,7 +227,7 @@ export function telegramWorkChannel(
           return {
             type: 'document',
             media: `attach://${field}`,
-            ...(index === 0 && text ? { caption: text } : {}),
+            ...(index === 0 && caption ? { caption, parse_mode: 'HTML' } : {}),
           };
         });
         form.set('media', JSON.stringify(media));
