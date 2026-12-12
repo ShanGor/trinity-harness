@@ -4,6 +4,18 @@
 > Walk top to bottom before declaring a release ready; record evidence
 > (command output / screenshot) next to each item.
 
+## Workspace revisions and immutable artifacts (2026-12-11)
+
+- [x] Apply `0050` and `0051` locally and verify execution ownership, fence advancement, retryable eviction and delivery pins against PostgreSQL. Render Helm with and without S3 and reject missing credentials.
+- [ ] Upgrade all event readers for `turn/finalizing` and storage readers for the new eviction states before deploying writers. Include the workspace lock pools in the PostgreSQL connection budget.
+- [x] Generate, review and apply migration `0049` locally. Preserve append-only session events and legacy path/hash-only delivery compatibility. Source suite: 2,292 passed, 122 skipped; typecheck and ESLint passed.
+- [x] Exercise Local/Remote fixed scripts with Bash-created files, binary/mode preservation, deletion, hard-link objects, complete restore and symlink failure without a visible partial revision. Exercise durable offload, replacement-directory materialization, safety restore, artifact pins and offline SigV4 immutable conflicts.
+- [ ] Deploy matching server, agent-worker, control-worker, Web and guest readers before writers. Drain or explicitly fail legacy active latest-at-dispatch file intents; do not relabel them as pinned. Confirm old and new binaries never run mixed storage writers.
+- [ ] Rebuild/deploy the Firecracker guest payload and scratch tmpfs through the maintenance gate with a fresh generation, preserving data/profile disks. Exercise the actual fixed script, turn/interrupted commits, shared-workspace restore/editor conflicts and scratch exclusion in the guest.
+- [ ] Configure real S3/MinIO, verify shared topology and credentials isolation, then replace a provisioned empty VM disk and materialize the latest durable tree. Verify dirty source-disk state is preserved and newer local-only loss is reported explicitly. Local fixtures do not establish cross-host placement/migration or production isolation.
+- [ ] Exercise final response, explicit `send_message`, manual Send to IM and Telegram reply/rate-limit/explicit-failure retries against the live channel. Edit workspace files after each checkpoint and confirm identical pinned bytes and reply lineage; confirm unknown sends never repeat and active-delivery deletion conflicts are visible.
+- [ ] Verify soft delete/lineage delete/undelete, retention-expiry GC, purged `410` behavior, Viewer/tenant/team authorization and object references under concurrent restore/delivery. Run repeated real-model report/edit/delete/restore tasks; deterministic tests do not establish semantic artifact selection or task quality.
+
 ## Kimi empty Browser arguments follow-up (2026-12-10)
 
 - [x] Reproduce empty Browser arguments on Kimi CN with the exact retried context

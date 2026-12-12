@@ -101,6 +101,7 @@ export class PgSessionStore implements SessionStore {
         events.some(
           (event) =>
             event.type === 'steering/accepted' ||
+            event.type === 'turn/finalizing' ||
             (event.type === 'turn/end' && event.reason === 'completed'),
         )
       ) {

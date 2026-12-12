@@ -51,3 +51,5 @@ export * from './deferred-tool-approval.js';
 export * from './telegram-integration.js';
 export * from './messaging-continuity.js';
 export * from './companion.js';
+export * from './workspace.js';
+export * from './artifacts.js';

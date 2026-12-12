@@ -14,6 +14,7 @@ import {
   defaultCalendarPreferences,
   sendMessageParametersSchema,
   privateMessageArtifactsSchema,
+  workspaceArtifactVersionsSchema,
   privateMessageApprovalSummary,
   isPrivateMessageTimeAllowed,
   parsePermissionPolicy,
@@ -25,6 +26,7 @@ import {
   type PrivateMessageSource,
   type PrivateMessageSender,
   type ReadPrivateMessageArtifacts,
+  type PreparePrivateMessageArtifacts,
   type SendMessageParameters,
   type WorkChannelBinding,
 } from '@trinity-harness/contracts';
@@ -39,8 +41,10 @@ import {
   sessionEvents,
   sessions,
   users,
+  artifactDeliveryReferences,
 } from './schema.js';
 import { PgSessionStore } from './session-store.js';
+import { pinArtifactDeliveries } from './artifact-revision-store.js';
 
 type OwnerScope = Pick<PrivateMessageSource, 'sessionId' | 'userId' | 'tenantId'>;
 type QueryDb = Pick<Db, 'select'>;
@@ -83,6 +87,7 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
     private readonly readArtifacts?: ReadPrivateMessageArtifacts,
     private readonly renderDocument?: (document: ReplyDocument) => PrivateMessageArtifact,
     private readonly attachmentReader?: MessageAttachmentPort,
+    private readonly prepareArtifacts?: PreparePrivateMessageArtifacts,
   ) {}
 
   private async sendPolicy(
@@ -151,6 +156,67 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       : undefined;
   }
 
+  private async enqueueAdmission(
+    db: Db,
+    scope: PrivateMessageSource,
+    message: SendMessageParameters,
+  ): Promise<
+    | {
+        policy: string;
+        destination: string;
+        channel: PrivateChannel;
+        responseDocument?: ReplyDocument;
+      }
+    | { deliveryId: string; state: string }
+    | null
+  > {
+    const [owner] = await ownedPersonal(db, scope).for('share', { of: [sessions, users] });
+    const policy = await this.sendPolicy(db, owner, scope);
+    if (!policy) return null;
+    const source = and(
+      eq(messages.sessionId, scope.sessionId),
+      eq(messages.promptId, scope.promptId),
+      eq(messages.callId, scope.callId),
+    );
+    const [existing] = await db
+      .select({ deliveryId: messages.id, state: messages.state })
+      .from(messages)
+      .where(source);
+    if (existing) return existing;
+    const target = await privateMessageDestination(db, scope);
+    if (
+      !target ||
+      ((message.artifacts?.length || message.responsePromptId) && !target.acceptsArtifacts)
+    )
+      return null;
+    const { destination, channel } = target;
+    if (!(await this.sourceExists(db, scope, { ...message, destination }))) return null;
+    const selectedResponse = message.responsePromptId
+      ? forwardingContent(await new PgSessionStore(db).load(scope.sessionId), {
+          promptId: message.responsePromptId,
+          role: 'assistant',
+        })
+      : undefined;
+    if (message.responsePromptId && !selectedResponse?.document) return null;
+    if (!isPrivateMessageTimeAllowed(message.sendAt, new Date())) return null;
+    if (message.deferApproval) {
+      const [pending] = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(eq(messages.sessionId, scope.sessionId), eq(messages.state, 'awaiting_approval')),
+        )
+        .limit(1);
+      if (pending) return null;
+    }
+    return {
+      policy,
+      destination,
+      channel,
+      ...(selectedResponse?.document ? { responseDocument: selectedResponse.document } : {}),
+    };
+  }
+
   async enqueue(
     scope: PrivateMessageSource,
     input: SendMessageParameters,
@@ -159,48 +225,35 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
     state: string;
   } | null> {
     const message = sendMessageParametersSchema.parse(input);
+    const shouldPrepare = !!(message.artifacts?.length && this.prepareArtifacts);
+    if (shouldPrepare) {
+      const preflight = await this.db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${scope.sessionId}))`);
+        return this.enqueueAdmission(tx, scope, message);
+      });
+      if (!preflight || 'deliveryId' in preflight) return preflight;
+    }
+    // Publication performs workspace and event-log I/O. Keep it outside the
+    // session admission lock, then repeat every admission fence before insert.
+    const preparedArtifacts = shouldPrepare
+      ? workspaceArtifactVersionsSchema.parse(
+          await this.prepareArtifacts!(scope, message.artifacts!),
+        )
+      : undefined;
+    if (
+      preparedArtifacts &&
+      (preparedArtifacts.length !== message.artifacts?.length ||
+        preparedArtifacts.some(
+          (artifact) => !artifact.artifactId || !message.artifacts?.includes(artifact.path),
+        ))
+    )
+      throw new Error('Pinned artifact revisions unavailable');
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${scope.sessionId}))`);
-      const [owner] = await ownedPersonal(tx, scope).for('share', { of: [sessions, users] });
-      const policy = await this.sendPolicy(tx, owner, scope);
-      if (!policy) return null;
-      const source = and(
-        eq(messages.sessionId, scope.sessionId),
-        eq(messages.promptId, scope.promptId),
-        eq(messages.callId, scope.callId),
-      );
-      const [existing] = await tx
-        .select({ deliveryId: messages.id, state: messages.state })
-        .from(messages)
-        .where(source);
-      if (existing) return existing;
-      const target = await privateMessageDestination(tx, scope);
-      if (
-        !target ||
-        ((message.artifacts?.length || message.responsePromptId) && !target.acceptsArtifacts)
-      )
-        return null;
-      const { destination, channel } = target;
-      if (!(await this.sourceExists(tx, scope, { ...message, destination }))) return null;
-      const selectedResponse = message.responsePromptId
-        ? forwardingContent(await new PgSessionStore(tx).load(scope.sessionId), {
-            promptId: message.responsePromptId,
-            role: 'assistant',
-          })
-        : undefined;
-      if (message.responsePromptId && !selectedResponse?.document) return null;
+      const admission = await this.enqueueAdmission(tx, scope, message);
+      if (!admission || 'deliveryId' in admission) return admission;
+      const { policy, destination, channel } = admission;
       const at = new Date();
-      if (!isPrivateMessageTimeAllowed(message.sendAt, at)) return null;
-      if (message.deferApproval) {
-        const [pending] = await tx
-          .select({ id: messages.id })
-          .from(messages)
-          .where(
-            and(eq(messages.sessionId, scope.sessionId), eq(messages.state, 'awaiting_approval')),
-          )
-          .limit(1);
-        if (pending) return null;
-      }
       const now = at.toISOString();
       const id = newId();
       const state = message.deferApproval ? 'awaiting_approval' : 'queued';
@@ -217,12 +270,21 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
             : message.artifacts?.length
               ? message.artifacts
               : null,
+          artifactRevisions: preparedArtifacts ?? null,
           policy,
           state,
           createdAt: now,
           nextAt: message.sendAt ? new Date(message.sendAt).toISOString() : now,
         })
         .returning({ deliveryId: messages.id, state: messages.state });
+      if (queued && preparedArtifacts?.some((artifact) => artifact.artifactId))
+        await pinArtifactDeliveries(tx, {
+          deliveryKind: 'outbox',
+          deliveryId: id,
+          revisionIds: preparedArtifacts.flatMap((artifact) =>
+            artifact.artifactId ? [artifact.artifactId] : [],
+          ),
+        });
       if (queued)
         await journalDelivery(
           tx,
@@ -232,8 +294,11 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
       if (queued && message.deferApproval) {
         const argsPreview =
           privateMessageApprovalSummary(message, channel) +
-          (selectedResponse?.document
-            ? `\nDocument: ${selectedResponse.document.filename}\nSource SHA-256: ${createHash('sha256').update(selectedResponse.document.content).digest('hex')}`
+          (admission.responseDocument
+            ? `\nDocument: ${admission.responseDocument.filename}\nSource SHA-256: ${createHash('sha256').update(admission.responseDocument.content).digest('hex')}`
+            : '') +
+          (preparedArtifacts?.length
+            ? `\nPinned workspace versions:\n${preparedArtifacts.map((item) => `- ${item.path}: ${item.version}`).join('\n')}`
             : '');
         await tx.insert(approvals).values({
           id,
@@ -412,6 +477,15 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
             : { state: 'cancelled', text: null, artifacts: null },
         )
         .where(eq(messages.id, id));
+      if (outcome !== 'allowed')
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'outbox'),
+              eq(artifactDeliveryReferences.deliveryId, id),
+            ),
+          );
       await tx
         .update(approvals)
         .set({ outcome, decidedBy, decidedAt: now })
@@ -464,7 +538,17 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           .set({ text: null, artifacts: null, state })
           .where(and(eq(messages.id, row.id), eq(messages.state, row.state), expired))
           .returning();
-        if (changed) await journalDelivery(tx, changed, state);
+        if (changed) {
+          await tx
+            .delete(artifactDeliveryReferences)
+            .where(
+              and(
+                eq(artifactDeliveryReferences.deliveryKind, 'outbox'),
+                eq(artifactDeliveryReferences.deliveryId, changed.id),
+              ),
+            );
+          await journalDelivery(tx, changed, state);
+        }
       });
     }
   }
@@ -536,6 +620,14 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           .update(messages)
           .set({ state: 'cancelled', text: null, artifacts: null })
           .where(eq(messages.id, claim.id));
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'outbox'),
+              eq(artifactDeliveryReferences.deliveryId, claim.id),
+            ),
+          );
         await journalDelivery(tx, claim, 'cancelled');
         return;
       }
@@ -583,6 +675,14 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           .update(messages)
           .set({ state: 'cancelled', text: null, artifacts: null })
           .where(eq(messages.id, claim.id));
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'outbox'),
+              eq(artifactDeliveryReferences.deliveryId, claim.id),
+            ),
+          );
         await journalDelivery(tx, claim, 'cancelled');
         return;
       }
@@ -612,7 +712,16 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
             : { status: 'failed' as const };
       } else if (paths.length) {
         // A read failure has no Telegram effect. Never send the text on its own.
-        const artifacts = await this.readArtifacts?.(claim, paths, signal).catch(() => undefined);
+        const artifacts = await this.readArtifacts?.(
+          {
+            ...claim,
+            artifactVersions: claim.artifactRevisions
+              ? workspaceArtifactVersionsSchema.parse(claim.artifactRevisions)
+              : undefined,
+          },
+          paths,
+          signal,
+        ).catch(() => undefined);
         signal.throwIfAborted();
         result =
           claim.channel === 'telegram' && artifacts?.length === paths.length
@@ -646,11 +755,19 @@ export class PgPrivateMessageOutbox implements PrivateMessageOutbox, DeferredMes
           .set({
             state: result.status === 'rate_limited' ? 'failed' : result.status,
             attempts,
-            text: null,
-            artifacts: null,
+            text: result.status === 'failed' ? claim.text : null,
+            artifacts: result.status === 'failed' ? claim.artifacts : null,
             receipt: result.status === 'accepted' ? (result.receipt ?? null) : null,
           })
           .where(eq(messages.id, claim.id));
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'outbox'),
+              eq(artifactDeliveryReferences.deliveryId, claim.id),
+            ),
+          );
         await journalDelivery(
           tx,
           claim,

@@ -14,7 +14,11 @@ import type {
 import { matchesCommandPrefix } from './tools/command-prefix.js';
 
 import { classifyBashCommand } from './tools/bash-classifier.js';
-import { bashReferencesSensitiveFile, isSensitiveFilePath } from './tools/sensitive-files.js';
+import {
+  bashReferencesPrivateContext,
+  bashReferencesSensitiveFile,
+  isSensitiveFilePath,
+} from './tools/sensitive-files.js';
 import { browserActionOperations } from '@trinity-harness/contracts';
 
 /**
@@ -62,6 +66,7 @@ export class PolicyToolRegistry implements ToolRegistry {
     const policy = this.policy;
     const rawCommand = (call.args as { command?: unknown } | null)?.command;
     const command = typeof rawCommand === 'string' ? rawCommand : undefined;
+    if (call.name === 'bash' && bashReferencesPrivateContext(command)) return 'denied';
     if (call.name === 'browser') {
       const operation = (call.args as { operation?: unknown } | null)?.operation;
       if (
@@ -75,9 +80,22 @@ export class PolicyToolRegistry implements ToolRegistry {
     }
     const configuredDecision = policy?.tools[call.name] ?? policy?.tools['*'];
     if (configuredDecision === 'denied') return 'denied';
+    if (
+      call.name === 'revision' &&
+      (call.args as { operation?: unknown } | null)?.operation === 'restore'
+    ) {
+      const decisions = [
+        configuredDecision,
+        policy?.tools['revision.restore'],
+        policy?.tools['write_file'],
+        policy?.tools['delete_file'],
+      ];
+      if (decisions.includes('denied')) return 'denied';
+      if (decisions.includes('ask')) return 'ask';
+    }
     const readPath = (call.args as { path?: unknown } | null)?.path;
     if (
-      (call.name === 'read_file' &&
+      (['read_file', 'write_file', 'edit_file', 'delete_file'].includes(call.name) &&
         typeof readPath === 'string' &&
         isSensitiveFilePath(readPath)) ||
       (call.name === 'bash' && bashReferencesSensitiveFile(command))

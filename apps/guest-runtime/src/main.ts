@@ -22,7 +22,7 @@ async function main(): Promise<void> {
   const runtime = new GuestRuntime(
     environmentId,
     generation,
-    async (workspace) => {
+    async (workspace, sessionId) => {
       let current = workspaceRoot;
       const root = await lstat(current);
       if (!root.isDirectory() || root.isSymbolicLink())
@@ -36,7 +36,11 @@ async function main(): Promise<void> {
         if (!stat.isDirectory() || stat.isSymbolicLink())
           throw new Error('Guest workspace path is unsafe');
       }
-      return new LocalSandbox(rootFor(workspace), { envMode: 'minimal' });
+      return new LocalSandbox(rootFor(workspace), {
+        envMode: 'minimal',
+        scratchRoot: path.join(process.env['SCRATCH_ROOT'] ?? '/tmp/trinity-scratch', sessionId),
+        scratchQuotaBytes: Number(process.env['SCRATCH_QUOTA_BYTES'] ?? 1024 ** 3),
+      });
     },
     new FileSkillCatalog({
       bundledDirectories: [fileURLToPath(new URL('../../../skills/', import.meta.url))],
@@ -48,7 +52,11 @@ async function main(): Promise<void> {
     120_000,
     (sessionId, signal) =>
       openGuestBrowser(
-        new LocalSandbox(workspaceRoot, { envMode: 'minimal' }),
+        new LocalSandbox(workspaceRoot, {
+          envMode: 'minimal',
+          scratchRoot: path.join(process.env['SCRATCH_ROOT'] ?? '/tmp/trinity-scratch', sessionId),
+          scratchQuotaBytes: Number(process.env['SCRATCH_QUOTA_BYTES'] ?? 1024 ** 3),
+        }),
         {
           binary,
           profileRoot,

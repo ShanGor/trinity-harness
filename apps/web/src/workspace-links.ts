@@ -29,6 +29,18 @@ export function workspaceLinkPath(
     return null;
   }
 }
+export function openWorkspaceArtifact(
+  sessionId: string,
+  path: string,
+  selectedArtifactId: string,
+): void {
+  window.dispatchEvent(
+    new CustomEvent('trinity:workspace-open', {
+      detail: { sessionId, path, selectedArtifactId },
+    }),
+  );
+}
+
 export function openWorkspaceDocument(
   sessionId: string,
   path: string,

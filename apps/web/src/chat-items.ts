@@ -455,6 +455,42 @@ export function applyTimelineEvent(items: ChatItem[], event: ServerEvent): ChatI
         : item,
     );
   }
+  if (
+    event.type === 'artifact/revision' &&
+    event.state === 'published' &&
+    event.artifacts?.length
+  ) {
+    const published = event.artifacts;
+    let index = -1;
+    for (let itemIndex = items.length - 1; itemIndex >= 0; itemIndex--) {
+      const item = items[itemIndex]!;
+      if (
+        item.role === 'assistant' &&
+        item.artifacts?.some((path) => published.some((artifact) => artifact.path === path))
+      ) {
+        index = itemIndex;
+        break;
+      }
+    }
+    if (index < 0) return items;
+    return items.map((item, itemIndex) => {
+      if (itemIndex !== index) return item;
+      const versions = [...(item.artifactVersions ?? [])];
+      for (const artifact of published) {
+        const existing = versions.findIndex((version) => version.path === artifact.path);
+        const next = {
+          path: artifact.path,
+          version: artifact.version,
+          artifactId: artifact.artifactId,
+          lineageId: artifact.lineageId,
+          artifactVersion: artifact.artifactVersion,
+        };
+        if (existing < 0) versions.push(next);
+        else versions[existing] = next;
+      }
+      return { ...item, artifactVersions: versions };
+    });
+  }
   if (event.type === 'session/steering')
     return items.map((item) => {
       if (item.role !== 'user' || item.messageId !== event.promptId) return item;

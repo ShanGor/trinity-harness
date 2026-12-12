@@ -1,6 +1,7 @@
 import { workspacePathSchema } from '@trinity-harness/shared';
 import { WorkspaceDocumentView } from './workspace-document';
 import { WorkspaceMoreMenu } from './workspace-more-menu';
+import { ArtifactHistory, WorkspaceRevisions } from './workspace-revisions';
 import './workspace-browser.css';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, Breadcrumb, Button, Drawer, Empty, Flex, List, Modal, Spin } from 'antd';
@@ -35,6 +36,11 @@ export function WorkspaceBrowser({
     });
   };
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<'files' | 'revisions' | 'artifacts'>('files');
+  const [artifactSelection, setArtifactSelection] = useState<{
+    id: string;
+    nonce: number;
+  }>();
   const [path, setPath] = useState('');
   const [directory, setDirectory] = useState<WorkspaceDirectory | null>(null);
   const [file, setFile] = useState<string | null>(null);
@@ -127,6 +133,23 @@ export function WorkspaceBrowser({
         return;
       const parsed = workspacePathSchema.safeParse(detail.path);
       if (!parsed.success || !parsed.data) return;
+      const selectedArtifactId =
+        'selectedArtifactId' in detail && typeof detail.selectedArtifactId === 'string'
+          ? detail.selectedArtifactId
+          : 'artifactId' in detail && typeof detail.artifactId === 'string'
+            ? detail.artifactId
+            : undefined;
+      if (selectedArtifactId) {
+        leave(() => {
+          setArtifactSelection((current) => ({
+            id: selectedArtifactId,
+            nonce: (current?.nonce ?? 0) + 1,
+          }));
+          setView('artifacts');
+          setOpen(true);
+        });
+        return;
+      }
       leave(() => {
         setDirectory(null);
         setFile(parsed.data);
@@ -162,113 +185,153 @@ export function WorkspaceBrowser({
         destroyOnHidden
       >
         <Flex vertical gap={16}>
-          <Flex className="workspace-navigation" justify="space-between" align="center" gap={8}>
-            <Breadcrumb
-              className="workspace-breadcrumbs"
-              items={[
-                {
-                  title: (
-                    <Button type="link" size="small" onClick={() => navigate('')}>
-                      Workspace
-                    </Button>
-                  ),
-                },
-                ...segments.map((part, index) => ({
-                  title: (
-                    <Button
-                      type="link"
-                      size="small"
-                      title={part}
-                      onClick={() => navigate(segments.slice(0, index + 1).join('/'))}
-                    >
-                      {part}
-                    </Button>
-                  ),
-                })),
-              ]}
-            />
-            {file === null && (
-              <Flex gap={4}>
-                <Button
-                  type="text"
-                  icon={<ReloadOutlined />}
-                  onClick={() => setRevision((value) => value + 1)}
-                  aria-label="Refresh workspace"
-                />
-                <WorkspaceMoreMenu
-                  absolutePath={absolutePath}
-                  items={[
-                    {
-                      key: 'download-folder',
-                      label: archiving ? 'Preparing ZIP…' : 'Download folder as ZIP',
-                      icon: <DownloadOutlined />,
-                      disabled: archiving || loading || !directory,
-                      onClick: () => void downloadFolder(),
-                    },
-                  ]}
-                />
-              </Flex>
-            )}
+          <Flex gap={8} wrap="wrap">
+            <Button
+              type={view === 'files' ? 'primary' : 'default'}
+              onClick={() => setView('files')}
+            >
+              Files
+            </Button>
+            <Button
+              type={view === 'revisions' ? 'primary' : 'default'}
+              onClick={() => setView('revisions')}
+            >
+              Workspace revisions
+            </Button>
+            <Button
+              type={view === 'artifacts' ? 'primary' : 'default'}
+              onClick={() => setView('artifacts')}
+            >
+              Artifacts
+            </Button>
           </Flex>
-          {archiving && <Alert type="info" message="Preparing folder ZIP…" showIcon />}
-          {loading && (
-            <Spin tip="Loading workspace…">
-              <div style={{ height: 80 }} />
-            </Spin>
-          )}
-          {error && <Alert type="error" message={error} showIcon />}
-          {directory && (
-            <>
-              <List
-                dataSource={directory.entries}
-                locale={{ emptyText: <Empty description="This folder is empty" /> }}
-                renderItem={(entry) => (
-                  <List.Item>
-                    <Button
-                      type="text"
-                      disabled={entry.kind === 'other'}
-                      icon={entry.kind === 'directory' ? <FolderOutlined /> : <FileOutlined />}
-                      style={{
-                        width: '100%',
-                        textAlign: 'left',
-                        justifyContent: 'flex-start',
-                        height: 'auto',
-                        whiteSpace: 'normal',
-                        overflowWrap: 'anywhere',
-                      }}
-                      onClick={() => {
-                        const next = path ? `${path}/${entry.name}` : entry.name;
-                        if (entry.kind === 'directory') navigate(next);
-                        else {
-                          setDirectory(null);
-                          setFile(next);
-                          setExpectedVersion(undefined);
-                        }
-                      }}
-                    >
-                      {entry.name}
-                      {entry.kind === 'other' ? ' (unavailable)' : ''}
-                    </Button>
-                  </List.Item>
-                )}
-              />
-              {directory.truncated && (
-                <Alert type="info" message="Showing the first 500 entries in this folder." />
-              )}
-            </>
-          )}
-          {file !== null && !loading && (
-            <WorkspaceDocumentView
-              key={sessionId + ':' + file + ':' + revision}
+          {view === 'revisions' && (
+            <WorkspaceRevisions
               client={client}
               sessionId={sessionId}
-              path={file}
-              expectedVersion={expectedVersion}
-              absolutePath={absolutePath}
-              onRefresh={() => leave(() => setRevision((value) => value + 1))}
-              onDirtyChange={setDirty}
+              guard={leave}
+              onRestored={() => setRevision((value) => value + 1)}
             />
           )}
+          {view === 'artifacts' && (
+            <ArtifactHistory
+              client={client}
+              sessionId={sessionId}
+              guard={leave}
+              selectedArtifactId={artifactSelection?.id}
+              selectionNonce={artifactSelection?.nonce}
+              onRestored={() => setRevision((value) => value + 1)}
+            />
+          )}
+          <div style={{ display: view === 'files' ? undefined : 'none', width: '100%' }}>
+            <Flex className="workspace-navigation" justify="space-between" align="center" gap={8}>
+              <Breadcrumb
+                className="workspace-breadcrumbs"
+                items={[
+                  {
+                    title: (
+                      <Button type="link" size="small" onClick={() => navigate('')}>
+                        Workspace
+                      </Button>
+                    ),
+                  },
+                  ...segments.map((part, index) => ({
+                    title: (
+                      <Button
+                        type="link"
+                        size="small"
+                        title={part}
+                        onClick={() => navigate(segments.slice(0, index + 1).join('/'))}
+                      >
+                        {part}
+                      </Button>
+                    ),
+                  })),
+                ]}
+              />
+              {file === null && (
+                <Flex gap={4}>
+                  <Button
+                    type="text"
+                    icon={<ReloadOutlined />}
+                    onClick={() => setRevision((value) => value + 1)}
+                    aria-label="Refresh workspace"
+                  />
+                  <WorkspaceMoreMenu
+                    absolutePath={absolutePath}
+                    items={[
+                      {
+                        key: 'download-folder',
+                        label: archiving ? 'Preparing ZIP…' : 'Download folder as ZIP',
+                        icon: <DownloadOutlined />,
+                        disabled: archiving || loading || !directory,
+                        onClick: () => void downloadFolder(),
+                      },
+                    ]}
+                  />
+                </Flex>
+              )}
+            </Flex>
+            {archiving && <Alert type="info" message="Preparing folder ZIP…" showIcon />}
+            {loading && (
+              <Spin tip="Loading workspace…">
+                <div style={{ height: 80 }} />
+              </Spin>
+            )}
+            {error && <Alert type="error" message={error} showIcon />}
+            {directory && (
+              <>
+                <List
+                  dataSource={directory.entries}
+                  locale={{ emptyText: <Empty description="This folder is empty" /> }}
+                  renderItem={(entry) => (
+                    <List.Item>
+                      <Button
+                        type="text"
+                        disabled={entry.kind === 'other'}
+                        icon={entry.kind === 'directory' ? <FolderOutlined /> : <FileOutlined />}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          justifyContent: 'flex-start',
+                          height: 'auto',
+                          whiteSpace: 'normal',
+                          overflowWrap: 'anywhere',
+                        }}
+                        onClick={() => {
+                          const next = path ? `${path}/${entry.name}` : entry.name;
+                          if (entry.kind === 'directory') navigate(next);
+                          else {
+                            setDirectory(null);
+                            setFile(next);
+                            setExpectedVersion(undefined);
+                          }
+                        }}
+                      >
+                        {entry.name}
+                        {entry.kind === 'other' ? ' (unavailable)' : ''}
+                      </Button>
+                    </List.Item>
+                  )}
+                />
+                {directory.truncated && (
+                  <Alert type="info" message="Showing the first 500 entries in this folder." />
+                )}
+              </>
+            )}
+            {file !== null && !loading && (
+              <WorkspaceDocumentView
+                key={sessionId + ':' + file + ':' + revision}
+                client={client}
+                sessionId={sessionId}
+                path={file}
+                expectedVersion={expectedVersion}
+                absolutePath={absolutePath}
+                onRefresh={() => leave(() => setRevision((value) => value + 1))}
+                onDirtyChange={setDirty}
+              />
+            )}
+          </div>
         </Flex>
       </Drawer>
     </>

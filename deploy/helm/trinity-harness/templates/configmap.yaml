@@ -54,6 +54,24 @@ data:
   CONTEXT_KEEP_TOKENS: {{ .Values.config.contextKeepTokens | quote }}
   SPILL_THRESHOLD_BYTES: {{ .Values.config.spillThresholdBytes | quote }}
   SANDBOX_ENV_MODE: {{ .Values.config.sandboxEnvMode | quote }}
+  WORKSPACE_REVISION_LIMIT: {{ .Values.config.workspaceRevisionLimit | quote }}
+  WORKSPACE_QUOTA_BYTES: {{ .Values.config.workspaceQuotaBytes | quote }}
+  WORKSPACE_MAX_FILE_BYTES: {{ .Values.config.workspaceMaxFileBytes | quote }}
+  WORKSPACE_MAX_ENTRIES: {{ .Values.config.workspaceMaxEntries | quote }}
+  WORKSPACE_MAX_DEPTH: {{ .Values.config.workspaceMaxDepth | quote }}
+  SCRATCH_ROOT: {{ .Values.config.scratchRoot | quote }}
+  SCRATCH_QUOTA_BYTES: {{ .Values.config.scratchQuotaBytes | quote }}
+  ARTIFACT_DELETED_RETENTION: {{ .Values.config.artifactDeletedRetention | quote }}
+  {{- if .Values.config.s3Bucket }}
+  S3_BUCKET: {{ .Values.config.s3Bucket | quote }}
+  S3_REGION: {{ .Values.config.s3Region | quote }}
+  {{- if .Values.config.s3Endpoint }}
+  S3_ENDPOINT: {{ .Values.config.s3Endpoint | quote }}
+  {{- end }}
+  {{- if .Values.config.s3Prefix }}
+  S3_PREFIX: {{ .Values.config.s3Prefix | quote }}
+  {{- end }}
+  {{- end }}
   LSP_ENABLED: {{ .Values.agentWorker.lsp.enabled | quote }}
   LSP_MAX_SERVERS: {{ .Values.agentWorker.lsp.maxServers | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.config.otelExporterOtlpEndpoint | quote }}

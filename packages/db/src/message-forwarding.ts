@@ -6,8 +6,10 @@ import {
   manualSendSchema,
   messageSourceSchema,
   privateChannelSchema,
+  privateMessageArtifactsSchema,
   reportDelivery,
   sendMessageParametersSchema,
+  workspaceArtifactVersionsSchema,
   type DeliveryView,
   type ManualMessagePort,
   type ManualSend,
@@ -15,6 +17,8 @@ import {
   type MessageAttachmentPort,
   type MessageSource,
   type MessagingOwner,
+  type PreparePrivateMessageArtifacts,
+  type WorkspaceArtifactVersions,
   type SessionEvent,
 } from '@trinity-harness/contracts';
 import { newId } from '@trinity-harness/shared';
@@ -26,12 +30,18 @@ import {
   telegramChatTurns,
   telegramConnections,
 } from './schema.js';
+import { pinArtifactDeliveries } from './artifact-revision-store.js';
 import { messageOwner } from './messaging-owner.js';
 import { PgCapabilityChanges } from './capability-changes.js';
 import { journalDelivery } from './delivery-journal.js';
 import { PgSessionStore } from './session-store.js';
 
 /** Immutable source resolution shared by review, admission and dispatch. */
+function isArtifactPinRejection(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'ARTIFACT_DELETED' || code === 'ARTIFACT_DELIVERY_UNAVAILABLE';
+}
+
 export function forwardingContent(
   events: readonly SessionEvent[],
   source: MessageSource,
@@ -41,6 +51,7 @@ export function forwardingContent(
   document?: MessagePreview['document'];
   attachments?: string[];
   artifacts?: MessagePreview['artifacts'];
+  artifactVersions?: WorkspaceArtifactVersions;
 } | null {
   if (events.some((e) => e.type === 'message/removed' && e.promptId === source.promptId))
     return null;
@@ -75,6 +86,9 @@ export function forwardingContent(
         eventId: final.eventId,
         ...(final.report ? reportDelivery(text, final.report) : { text }),
         ...(final.artifacts?.length ? { artifacts: final.artifacts } : {}),
+        ...(final.artifactVersions !== undefined
+          ? { artifactVersions: final.artifactVersions }
+          : {}),
       }
     : null;
 }
@@ -83,6 +97,7 @@ export class PgMessageForwarding implements ManualMessagePort {
   constructor(
     private readonly db: Db,
     private readonly attachmentReader?: MessageAttachmentPort,
+    private readonly prepareArtifacts?: PreparePrivateMessageArtifacts,
   ) {}
 
   async preview(owner: MessagingOwner, raw: MessageSource): Promise<MessagePreview | null> {
@@ -137,62 +152,114 @@ export class PgMessageForwarding implements ManualMessagePort {
     };
   }
 
-  async send(owner: MessagingOwner, raw: ManualSend): Promise<DeliveryView | null> {
-    const input = manualSendSchema.parse(raw);
-    return this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${owner.sessionId}))`);
-      if (!(await messageOwner(tx, owner))) return null;
-      const [existing] = await tx
-        .select()
-        .from(privateMessageOutbox)
-        .where(eq(privateMessageOutbox.id, input.operationId));
-      if (existing) {
-        return existing.sessionId === owner.sessionId &&
-          existing.userId === owner.userId &&
-          existing.tenantId === owner.tenantId &&
-          existing.destination === input.destination &&
-          existing.manualSource &&
-          messageSourceSchema.parse(existing.manualSource).promptId === input.source.promptId &&
-          messageSourceSchema.parse(existing.manualSource).role === input.source.role
-          ? deliveryViewSchema.parse({
+  private async sendAdmission(
+    db: Db,
+    owner: MessagingOwner,
+    input: ManualSend,
+  ): Promise<
+    | {
+        binding: typeof privateMessageBindings.$inferSelect;
+        content: NonNullable<ReturnType<typeof forwardingContent>>;
+      }
+    | { delivery: DeliveryView }
+    | null
+  > {
+    if (!(await messageOwner(db, owner))) return null;
+    const [existing] = await db
+      .select()
+      .from(privateMessageOutbox)
+      .where(eq(privateMessageOutbox.id, input.operationId));
+    if (existing) {
+      const matches =
+        existing.sessionId === owner.sessionId &&
+        existing.userId === owner.userId &&
+        existing.tenantId === owner.tenantId &&
+        existing.destination === input.destination &&
+        existing.manualSource &&
+        messageSourceSchema.parse(existing.manualSource).promptId === input.source.promptId &&
+        messageSourceSchema.parse(existing.manualSource).role === input.source.role;
+      return matches
+        ? {
+            delivery: deliveryViewSchema.parse({
               deliveryId: existing.id,
               promptId: existing.promptId,
               channel: existing.channel,
               kind: 'manual',
               sourceRole: input.source.role,
               state: existing.state,
-            })
-          : null;
-      }
-      const [binding] = await tx
-        .select()
-        .from(privateMessageBindings)
-        .where(
-          and(
-            eq(privateMessageBindings.destination, input.destination),
-            eq(privateMessageBindings.userId, owner.userId),
-            eq(privateMessageBindings.tenantId, owner.tenantId),
-            gte(privateMessageBindings.expiresAt, new Date().toISOString()),
-          ),
-        )
-        .for('share');
-      const content = forwardingContent(
-        await new PgSessionStore(tx).load(owner.sessionId),
-        input.source,
-      );
-      if (
-        !binding ||
-        !content ||
-        ((content.document || content.attachments?.length || content.artifacts?.length) &&
-          !binding.acceptsArtifacts)
+            }),
+          }
+        : null;
+    }
+    const [binding] = await db
+      .select()
+      .from(privateMessageBindings)
+      .where(
+        and(
+          eq(privateMessageBindings.destination, input.destination),
+          eq(privateMessageBindings.userId, owner.userId),
+          eq(privateMessageBindings.tenantId, owner.tenantId),
+          gte(privateMessageBindings.expiresAt, new Date().toISOString()),
+        ),
       )
-        return null;
-      const attachmentChecks = await Promise.all(
-        (content.attachments ?? []).map((uri) =>
-          this.attachmentReader?.describe(owner.sessionId, uri),
+      .for('share');
+    const content = forwardingContent(
+      await new PgSessionStore(db).load(owner.sessionId),
+      input.source,
+    );
+    if (
+      !binding ||
+      !content ||
+      ((content.document || content.attachments?.length || content.artifacts?.length) &&
+        !binding.acceptsArtifacts)
+    )
+      return null;
+    const attachmentChecks = await Promise.all(
+      (content.attachments ?? []).map((uri) =>
+        this.attachmentReader?.describe(owner.sessionId, uri),
+      ),
+    );
+    if (attachmentChecks.some((file) => !file)) return null;
+    return { binding, content };
+  }
+
+  async send(owner: MessagingOwner, raw: ManualSend): Promise<DeliveryView | null> {
+    const input = manualSendSchema.parse(raw);
+    const preflight = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${owner.sessionId}))`);
+      return this.sendAdmission(tx, owner, input);
+    });
+    if (!preflight || 'delivery' in preflight) return preflight?.delivery ?? null;
+    let preparedArtifacts: WorkspaceArtifactVersions | undefined;
+    if (preflight.content.artifacts?.length && this.prepareArtifacts)
+      // As with agent sends, workspace/event I/O stays outside the session lock.
+      preparedArtifacts = workspaceArtifactVersionsSchema.parse(
+        await this.prepareArtifacts(
+          { ...owner, promptId: input.source.promptId, callId: `manual:${input.operationId}` },
+          preflight.content.artifacts,
+          preflight.content.artifactVersions,
         ),
       );
-      if (attachmentChecks.some((file) => !file)) return null;
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${owner.sessionId}))`);
+      const admission = await this.sendAdmission(tx, owner, input);
+      if (!admission || 'delivery' in admission) return admission?.delivery ?? null;
+      const { binding, content } = admission;
+      if (
+        preparedArtifacts &&
+        (preparedArtifacts.length !== content.artifacts?.length ||
+          preparedArtifacts.some(
+            (artifact) => !artifact.artifactId || !content.artifacts?.includes(artifact.path),
+          ))
+      )
+        return null;
+      if (
+        content.artifactVersions !== undefined &&
+        (!preparedArtifacts ||
+          preparedArtifacts.length !== content.artifacts?.length ||
+          preparedArtifacts.some((artifact) => !artifact.artifactId))
+      )
+        return null;
       const at = new Date().toISOString();
       await tx.insert(privateMessageOutbox).values({
         id: input.operationId,
@@ -204,11 +271,20 @@ export class PgMessageForwarding implements ManualMessagePort {
         policy: 'manual',
         manualSource: input.source,
         artifacts: content.artifacts ?? null,
+        artifactRevisions: preparedArtifacts ?? null,
         text: content.text,
         state: 'queued',
         createdAt: at,
         nextAt: at,
       });
+      if (preparedArtifacts?.some((artifact) => artifact.artifactId))
+        await pinArtifactDeliveries(tx, {
+          deliveryKind: 'outbox',
+          deliveryId: input.operationId,
+          revisionIds: preparedArtifacts.flatMap((artifact) =>
+            artifact.artifactId ? [artifact.artifactId] : [],
+          ),
+        });
       const delivery = deliveryViewSchema.parse({
         deliveryId: input.operationId,
         promptId: input.source.promptId,
@@ -329,10 +405,32 @@ export class PgMessageForwarding implements ManualMessagePort {
         if (!binding) return false;
         let text: string;
         let artifacts: string[] | { responsePromptId: string } | null = null;
-        if (row.manualSource) {
+        if (row.artifactRevisions) {
+          if (!row.text || !Array.isArray(row.artifacts)) return false;
+          text = row.text;
+          const paths = privateMessageArtifactsSchema.parse(row.artifacts);
+          artifacts = paths;
+          const pinned = workspaceArtifactVersionsSchema.parse(row.artifactRevisions);
+          if (
+            pinned.length !== paths.length ||
+            pinned.some((artifact) => !artifact.artifactId || !paths.includes(artifact.path))
+          )
+            return false;
+          try {
+            await pinArtifactDeliveries(tx, {
+              deliveryKind: 'outbox',
+              deliveryId: row.id,
+              revisionIds: pinned.map((artifact) => artifact.artifactId!),
+            });
+          } catch (error) {
+            if (isArtifactPinRejection(error)) return false;
+            throw error;
+          }
+        } else if (row.manualSource) {
           const content = forwardingContent(events, messageSourceSchema.parse(row.manualSource));
           if (
             !content ||
+            content.artifactVersions !== undefined ||
             ((content.document || content.attachments?.length || content.artifacts?.length) &&
               !binding.acceptsArtifacts)
           )
@@ -401,11 +499,36 @@ export class PgMessageForwarding implements ManualMessagePort {
           ),
         )
         .for('update', { of: telegramChatTurns });
-      if (
-        !reply ||
-        !forwardingContent(events, { promptId: reply.turn.promptId, role: 'assistant' })
-      )
-        return false;
+      const content = reply
+        ? forwardingContent(events, { promptId: reply.turn.promptId, role: 'assistant' })
+        : null;
+      if (!reply || !content) return false;
+      if (reply.turn.artifactRevisions) {
+        const pinned = workspaceArtifactVersionsSchema.parse(reply.turn.artifactRevisions);
+        if (
+          pinned.length !== content.artifacts?.length ||
+          pinned.some(
+            (artifact) =>
+              !artifact.artifactId ||
+              !content.artifacts?.includes(artifact.path) ||
+              content.artifactVersions?.some(
+                (expected) =>
+                  expected.path === artifact.path && expected.version !== artifact.version,
+              ),
+          )
+        )
+          return false;
+        try {
+          await pinArtifactDeliveries(tx, {
+            deliveryKind: 'telegram_reply',
+            deliveryId: reply.turn.promptId,
+            revisionIds: pinned.map((artifact) => artifact.artifactId!),
+          });
+        } catch (error) {
+          if (isArtifactPinRejection(error)) return false;
+          throw error;
+        }
+      }
       await tx
         .update(telegramChatTurns)
         .set({ state: 'pending', admittedAt: new Date(at), nextAt: new Date(at) })

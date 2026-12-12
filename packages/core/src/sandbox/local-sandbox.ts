@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { workspaceArchiveScript } from './workspace-archive-script.js';
 import { workspaceDocumentScript } from './workspace-document-script.js';
+import { workspaceRevisionScript } from './workspace-revision-script.js';
+import { workspaceDeleteScript } from './workspace-delete-script.js';
 import {
+  workspaceRevisionRequestSchema,
+  workspaceRevisionResultSchema,
+  type WorkspaceRevisionRequest,
+  type WorkspaceRevisionResult,
   workspaceDocumentRequestSchema,
   workspaceDocumentSchema,
   type WorkspaceDocumentRequest,
@@ -15,14 +21,22 @@ import {
   mkdir,
   lstat,
   readFile,
-  writeFile,
   open,
   unlink,
   stat,
   realpath,
   opendir,
+  rename,
 } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import {
+  constants,
+  mkdirSync,
+  readdirSync,
+  lstatSync,
+  unlinkSync,
+  openSync,
+  closeSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import type {
@@ -57,6 +71,9 @@ export type SandboxEnvMode = 'minimal' | 'inherit';
 
 export interface LocalSandboxOptions {
   envMode?: SandboxEnvMode | undefined;
+  /** Operator-owned per-session root outside the workspace. */
+  scratchRoot?: string | undefined;
+  scratchQuotaBytes?: number | undefined;
 }
 
 /**
@@ -66,12 +83,33 @@ export interface LocalSandboxOptions {
  */
 export class LocalSandbox implements SandboxPort {
   private readonly envMode: SandboxEnvMode;
+  private readonly scratchRoot?: string;
+  private readonly scratchQuotaBytes: number;
 
   constructor(
     private readonly workspaceRoot: string,
     opts?: LocalSandboxOptions,
   ) {
     this.envMode = opts?.envMode ?? 'minimal';
+    this.scratchRoot = opts?.scratchRoot ? path.resolve(opts.scratchRoot) : undefined;
+    this.scratchQuotaBytes = opts?.scratchQuotaBytes ?? 1024 * 1024 * 1024;
+    if (this.scratchRoot) {
+      const workspace = path.resolve(workspaceRoot);
+      const insideWorkspace = path.relative(workspace, this.scratchRoot);
+      const containsWorkspace = path.relative(this.scratchRoot, workspace);
+      if (
+        insideWorkspace === '' ||
+        containsWorkspace === '' ||
+        (!insideWorkspace.startsWith('..' + path.sep) &&
+          insideWorkspace !== '..' &&
+          !path.isAbsolute(insideWorkspace)) ||
+        (!containsWorkspace.startsWith('..' + path.sep) &&
+          containsWorkspace !== '..' &&
+          !path.isAbsolute(containsWorkspace))
+      )
+        throw new Error('Scratch and workspace roots must be disjoint');
+      mkdirSync(this.scratchRoot, { recursive: true, mode: 0o700 });
+    }
   }
 
   /**
@@ -81,8 +119,12 @@ export class LocalSandbox implements SandboxPort {
    * secrets — stays server-side.
    */
   private childEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+    const fixed: NodeJS.ProcessEnv = {
+      TRINITY_WORKSPACE: this.workspaceRoot,
+      ...(this.scratchRoot ? { TRINITY_SCRATCH_DIR: this.scratchRoot } : {}),
+    };
     if (this.envMode === 'inherit') {
-      return { ...process.env, ...extra };
+      return { ...process.env, ...extra, ...fixed };
     }
     const minimal: NodeJS.ProcessEnv = {};
     for (const key of [
@@ -99,8 +141,95 @@ export class LocalSandbox implements SandboxPort {
       const value = process.env[key];
       if (value !== undefined) minimal[key] = value;
     }
-    minimal['TRINITY_WORKSPACE'] = this.workspaceRoot;
-    return { ...minimal, ...extra };
+    return { ...minimal, ...extra, ...fixed };
+  }
+
+  private maintainScratch(): void {
+    if (!this.scratchRoot) return;
+    const root = openSync(
+      this.scratchRoot,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    const at = (fd: number): string => `/proc/self/fd/${fd}`;
+    const files: { path: string; size: number; mtime: number }[] = [];
+    let visited = 0;
+    let total = 0;
+    let truncated = false;
+    const missing = (error: unknown): boolean =>
+      error instanceof Error && 'code' in error && error.code === 'ENOENT';
+    const parentFor = (relative: string): number => {
+      let current = root;
+      const parts = relative.split('/');
+      for (const part of parts.slice(0, -1)) {
+        const next = openSync(
+          `${at(current)}/${part}`,
+          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+        );
+        if (current !== root) closeSync(current);
+        current = next;
+      }
+      return current;
+    };
+    const walk = (fd: number, prefix: string): void => {
+      if (truncated) return;
+      for (const entry of readdirSync(at(fd), { withFileTypes: true })) {
+        if (++visited > 100_000) {
+          truncated = true;
+          return;
+        }
+        const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const target = `${at(fd)}/${entry.name}`;
+        let info;
+        try {
+          info = lstatSync(target);
+        } catch (error) {
+          if (missing(error)) continue;
+          throw error;
+        }
+        if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) {
+          try {
+            unlinkSync(target);
+          } catch (error) {
+            if (!missing(error)) throw error;
+          }
+          continue;
+        }
+        if (info.isDirectory()) {
+          const child = openSync(
+            target,
+            constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+          );
+          try {
+            walk(child, relative);
+          } finally {
+            closeSync(child);
+          }
+          continue;
+        }
+        total += info.size;
+        files.push({ path: relative, size: info.size, mtime: info.mtimeMs });
+      }
+    };
+    try {
+      walk(root, '');
+      files.sort((a, b) => a.mtime - b.mtime || a.path.localeCompare(b.path));
+      let removals = 0;
+      for (const file of files) {
+        if (total <= this.scratchQuotaBytes && (!truncated || removals >= 1000)) break;
+        const parent = parentFor(file.path);
+        try {
+          unlinkSync(`${at(parent)}/${file.path.split('/').at(-1)}`);
+          total -= file.size;
+          removals += 1;
+        } catch (error) {
+          if (!missing(error)) throw error;
+        } finally {
+          if (parent !== root) closeSync(parent);
+        }
+      }
+    } finally {
+      closeSync(root);
+    }
   }
 
   /** Resolves a workspace-relative path and refuses escapes. */
@@ -110,6 +239,11 @@ export class LocalSandbox implements SandboxPort {
       throw new Error(`path escapes workspace: ${relativePath}`);
     }
     return abs;
+  }
+
+  private assertPublicPath(relativePath: string): void {
+    if (relativePath.split(/[\\/]/).some((part) => part === 'model-context'))
+      throw new Error('Private model-context storage is unavailable');
   }
 
   async exec(command: string, opts?: ExecOptions): Promise<ExecResult> {
@@ -156,6 +290,7 @@ export class LocalSandbox implements SandboxPort {
     opts: ExecOptions | undefined,
     maxBytes: number,
   ): Promise<BoundedExecResult> {
+    this.maintainScratch();
     const cwd = opts?.cwd ? this.resolve(opts.cwd) : this.workspaceRoot;
     const signals = [
       AbortSignal.timeout(opts?.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS),
@@ -232,6 +367,7 @@ export class LocalSandbox implements SandboxPort {
   }
 
   async readFile(relativePath: string, opts?: ReadFileOptions): Promise<ReadFileResult> {
+    this.assertPublicPath(relativePath);
     opts?.signal?.throwIfAborted();
     const abs = await this.existingPath(relativePath);
     const handle = await open(
@@ -275,9 +411,13 @@ export class LocalSandbox implements SandboxPort {
   }
 
   async readBytes(relativePath: string, maxBytes: number): Promise<Uint8Array> {
+    this.assertPublicPath(relativePath);
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > STAT_MAX_BYTES)
       throw new Error('invalid binary file limit');
-    const file = await open(this.resolve(relativePath), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const file = await open(
+      await this.existingPath(relativePath),
+      constants.O_RDONLY | constants.O_NOFOLLOW,
+    );
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > maxBytes) throw new Error('binary file exceeds limit');
@@ -291,11 +431,18 @@ export class LocalSandbox implements SandboxPort {
   }
 
   async removeFile(relativePath: string): Promise<void> {
-    try {
-      await unlink(this.resolve(relativePath));
-    } catch (err) {
-      if (!(err instanceof Error && 'code' in err && err.code === 'ENOENT')) throw err;
-    }
+    const result = await this.execArgv(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        workspaceDeleteScript,
+        JSON.stringify({ operation: 'delete', path: relativePath }),
+      ],
+      { maxOutputBytes: 64 * 1024, timeoutMs: 30_000 },
+    );
+    if (result.exitCode !== 0 || result.outputOverflow)
+      throw new Error(result.stderr || 'Workspace file deletion failed');
   }
 
   async writeBytes(relativePath: string, content: Uint8Array): Promise<void> {
@@ -326,12 +473,49 @@ export class LocalSandbox implements SandboxPort {
   }
 
   async writeFile(relativePath: string, content: string): Promise<void> {
+    this.assertPublicPath(relativePath);
     const abs = this.resolve(relativePath);
-    await mkdir(path.dirname(abs), { recursive: true });
-    await writeFile(abs, content, 'utf8');
+    let directory = this.workspaceRoot;
+    for (const segment of path
+      .relative(this.workspaceRoot, path.dirname(abs))
+      .split(path.sep)
+      .filter(Boolean)) {
+      directory = path.join(directory, segment);
+      await mkdir(directory, { mode: 0o700 }).catch((error: unknown) => {
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+      });
+      const info = await lstat(directory);
+      if (!info.isDirectory() || info.isSymbolicLink())
+        throw new Error('Unsafe workspace directory');
+    }
+    let mode = 0o600;
+    try {
+      const current = await lstat(abs);
+      if (!current.isFile() || current.isSymbolicLink()) throw new Error('Unsafe workspace file');
+      mode = current.mode & 0o777;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+    const temporary = path.join(path.dirname(abs), `.workspace-write-${randomUUID()}`);
+    const handle = await open(
+      temporary,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      mode,
+    );
+    try {
+      await handle.writeFile(content, 'utf8');
+      await handle.sync();
+      await rename(temporary, abs);
+    } finally {
+      await handle.close();
+      await unlink(temporary).catch((error: unknown) => {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+      });
+    }
   }
 
   async editFile(relativePath: string, oldText: string, newText: string): Promise<EditFileResult> {
+    this.assertPublicPath(relativePath);
     const bytes = await readFile(this.resolve(relativePath));
     if (bytes.byteLength > STAT_MAX_BYTES)
       throw new Error(`file too large to edit (${bytes.byteLength} bytes): ${relativePath}`);
@@ -366,6 +550,26 @@ export class LocalSandbox implements SandboxPort {
     if (canonical !== root && !canonical.startsWith(root + path.sep))
       throw new Error('Path outside workspace');
     return canonical;
+  }
+
+  async workspaceRevision(
+    request: WorkspaceRevisionRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceRevisionResult> {
+    workspaceRevisionRequestSchema.parse(request);
+    const result = await this.execArgv(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        workspaceRevisionScript,
+        ...(JSON.stringify(request).match(/[\s\S]{1,4000}/gu) ?? []),
+      ],
+      { maxOutputBytes: 2 * 1024 * 1024, timeoutMs: 120_000, signal },
+    );
+    if (result.exitCode !== 0 || result.outputOverflow)
+      throw new Error(result.stderr || 'Workspace revision operation failed');
+    return workspaceRevisionResultSchema.parse(JSON.parse(result.stdout));
   }
 
   async workspaceDocument(
@@ -439,7 +643,7 @@ export class LocalSandbox implements SandboxPort {
     // node:fs glob yields an async iterator of workspace-relative paths.
     const matches: string[] = [];
     for await (const match of fsGlob(pattern, { cwd: this.workspaceRoot })) {
-      matches.push(match);
+      if (!match.split('/').includes('model-context')) matches.push(match);
     }
     return matches;
   }
@@ -450,6 +654,7 @@ export class LocalSandbox implements SandboxPort {
    * raw byte chunks and does its own framing (LSP Content-Length headers).
    */
   openProcess(command: string, args: string[], opts?: OpenProcessOptions): LongRunningProcess {
+    this.maintainScratch();
     if (opts?.processGroup && process.platform === 'win32')
       throw new Error('Browser process groups require POSIX');
     const cwd = opts?.cwd ? this.resolve(opts.cwd) : this.workspaceRoot;

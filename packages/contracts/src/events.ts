@@ -314,6 +314,80 @@ export const steeringAppliedEventSchema = z.object({
   inputIds: z.array(z.uuid()).min(1).max(32),
 });
 
+export const workspaceRevisionCommittedEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('workspace/revision_committed'),
+  workspaceId: z.uuid(),
+  revisionId: z.uuid(),
+  sequence: z.number().int().positive(),
+  sourceKind: z.enum(['turn', 'interrupted', 'editor', 'restore', 'artifact_restore', 'recovery']),
+  manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+  summary: z.object({
+    added: z.number().int().nonnegative(),
+    modified: z.number().int().nonnegative(),
+    deleted: z.number().int().nonnegative(),
+    files: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+  }),
+});
+export const workspaceRevisionDurableEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('workspace/revision_durable'),
+  workspaceId: z.uuid(),
+  revisionId: z.uuid(),
+  topology: z.enum(['single-node', 'shared']),
+});
+export const workspaceRevisionFailedEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('workspace/revision_failed'),
+  workspaceId: z.uuid(),
+  revisionId: z.uuid().optional(),
+  failureCode: z.string().min(1).max(100),
+});
+export const workspaceRevisionRestoredEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('workspace/revision_restored'),
+  workspaceId: z.uuid(),
+  revisionId: z.uuid(),
+  targetRevisionId: z.uuid(),
+  safetyRevisionId: z.uuid(),
+});
+export const artifactRevisionPublishedEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('artifact/revision_published'),
+  workspaceId: z.uuid(),
+  artifacts: z
+    .array(
+      z
+        .object({
+          artifactId: z.uuid(),
+          lineageId: z.uuid(),
+          version: z.number().int().positive(),
+          path: z.string().min(1).max(180),
+          hash: z.string().regex(/^[a-f0-9]{64}$/),
+          size: z.number().int().nonnegative(),
+        })
+        .strict(),
+    )
+    .min(1)
+    .max(4),
+});
+export const artifactDeletedEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('artifact/deleted'),
+  workspaceId: z.uuid(),
+  lineageId: z.uuid(),
+  artifactId: z.uuid().optional(),
+  purgeAfter: z.iso.datetime(),
+});
+export const artifactUndeletedEventSchema = z.object({
+  ...baseFields,
+  type: z.literal('artifact/undeleted'),
+  workspaceId: z.uuid(),
+  lineageId: z.uuid(),
+  artifactId: z.uuid().optional(),
+});
+
 export const sessionEventSchema = z.discriminatedUnion('type', [
   z.object({ ...baseFields, type: z.literal('message/delivery_retry'), deliveryId: z.uuid() }),
   z.object({
@@ -411,6 +485,12 @@ export const sessionEventSchema = z.discriminatedUnion('type', [
   sessionWorkspaceBoundEventSchema,
   sessionAttachmentEventSchema,
   turnStartEventSchema,
+  z.object({
+    ...baseFields,
+    type: z.literal('turn/finalizing'),
+    promptId: z.uuid(),
+    attemptId: z.uuid(),
+  }),
   turnCancelRequestedEventSchema,
   turnGuidanceEventSchema,
   turnEndEventSchema,
@@ -423,6 +503,13 @@ export const sessionEventSchema = z.discriminatedUnion('type', [
   approvalRequestedEventSchema,
   approvalResolvedEventSchema,
   commandApprovalGrantedEventSchema,
+  workspaceRevisionCommittedEventSchema,
+  workspaceRevisionDurableEventSchema,
+  workspaceRevisionFailedEventSchema,
+  workspaceRevisionRestoredEventSchema,
+  artifactRevisionPublishedEventSchema,
+  artifactDeletedEventSchema,
+  artifactUndeletedEventSchema,
 ]);
 export type SessionEvent = z.infer<typeof sessionEventSchema>;
 export type SessionEventType = SessionEvent['type'];

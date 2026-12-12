@@ -471,3 +471,17 @@ it('forwards and preserves byte continuation through RemoteSandbox', async () =>
   expect(result).toMatchObject({ startsMidLine: true, continuation: { byteOffset: 8 } });
   expect(result.totalLines).toBeUndefined();
 });
+
+it('resolves unbound workspace reads once and never upgrades a stale attempt', async () => {
+  const currentWorkspaceFence = vi.fn(async () => 9);
+  const f = fixture({ currentWorkspaceFence });
+  const viewer = new RemoteSandbox(f.router, f.meta.id);
+  await viewer.readFile('a.txt');
+  const attempt = new RemoteSandbox(f.router, f.meta.id);
+  attempt.setWorkspaceFence(4);
+  await attempt.withSignal().readFile('b.txt');
+  expect(currentWorkspaceFence).toHaveBeenCalledTimes(1);
+  expect(
+    f.fetcher.mock.calls.map(([, opts]) => JSON.parse(opts!.body as string).request.workspaceFence),
+  ).toEqual([9, 4]);
+});

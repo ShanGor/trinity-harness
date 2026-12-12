@@ -75,6 +75,7 @@ it.each(['workspace-write', 'read-only'])(
       () => textChunks('Research done.'),
     );
     const loop = new CoreAgentLoop({
+      workspaceFinalization: async () => undefined,
       llm,
       model: 'fake/model',
       tools,

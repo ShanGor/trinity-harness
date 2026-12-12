@@ -26,6 +26,7 @@ spec:
           image: {{ include "trinity-harness.image" (dict "image" .Values.server.image "global" .Values.global) | quote }}
           imagePullPolicy: IfNotPresent
           {{- include "trinity-harness.envFrom" . | nindent 10 }}
+          {{- include "trinity-harness.s3EnvFrom" . | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ .Values.server.service.port }}

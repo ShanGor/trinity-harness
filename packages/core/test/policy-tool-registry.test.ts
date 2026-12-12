@@ -43,11 +43,53 @@ describe('PolicyToolRegistry', () => {
     expect(core.schemas().map((s) => s.name)).toEqual(['read_file', 'write_file']);
   });
 
+  it('does not let revision or wildcard grants override restore restrictions', () => {
+    const restore = call('revision', { operation: 'restore' });
+    for (const decision of ['ask', 'denied'] as const) {
+      const registry = new PolicyToolRegistry(inner(), {
+        ...parsePermissionPolicy('workspace-write'),
+        tools: {
+          '*': 'allowed',
+          revision: 'allowed',
+          'revision.restore': 'allowed',
+          write_file: decision,
+        },
+      });
+      expect(registry.decide(restore)).toBe(decision);
+      expect(registry.decide(call('revision', { operation: 'list' }))).toBe('allowed');
+    }
+    expect(
+      new PolicyToolRegistry(inner(), parsePermissionPolicy('read-only')).decide(restore),
+    ).toBe('ask');
+  });
+
+  it.each(['cat model-context/private', 'cat ./model-"context"/a', 'cat model\\-context/file'])(
+    'denies private Bash references in %s',
+    (command) => {
+      expect(
+        new PolicyToolRegistry(inner(), parsePermissionPolicy('danger-full-access')).decide(
+          call('bash', { command }),
+        ),
+      ).toBe('denied');
+    },
+  );
+
+  it('blocks writes without a revision service even without a policy', async () => {
+    const registry = new PolicyToolRegistry(inner(), undefined);
+    const result = await registry.execute(call('write_file', { path: 'a', content: 'b' }), {
+      sessionId: 's',
+      workspaceRoot: '/ws',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.value).toMatchObject({ message: expect.stringContaining('Workspace revisions') });
+  });
+
   it('is transparent without a policy (M1/M2 behavior)', async () => {
     const registry = new PolicyToolRegistry(inner(), undefined);
     const result = await registry.execute(call('write_file', { path: 'a', content: 'b' }), {
       sessionId: 's',
       workspaceRoot: '/ws',
+      workspaceRevisionsAvailable: true,
     });
     expect(result.isError).toBe(false);
   });

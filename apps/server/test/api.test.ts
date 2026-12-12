@@ -37,6 +37,7 @@ function makeApp(isReady?: () => Promise<boolean>) {
     workspaceRoot: WS_DIR,
     createLoop: (_sessionId, workspaceRoot) =>
       new CoreAgentLoop({
+        workspaceFinalization: async () => undefined,
         llm,
         model: 'fake/model',
         tools,

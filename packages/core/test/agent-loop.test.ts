@@ -26,6 +26,7 @@ function makeLoop(scripts: FakeLLM, sandbox = new FakeSandbox(), extra?: { maxSt
   const registry = new CoreToolRegistry(sandbox);
   registry.register(writeFileTool);
   const loop = new CoreAgentLoop({
+    workspaceFinalization: async () => undefined,
     llm: scripts,
     model: 'fake/model',
     systemPrompt: 'you are a test agent',

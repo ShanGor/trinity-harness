@@ -147,6 +147,7 @@ export const workspaceDocumentRequestSchema = z.discriminatedUnion('operation', 
       operation: z.literal('save'),
       path: workspacePathSchema,
       expectedVersion: z.string().regex(/^[a-f0-9]{64}$/),
+      operationId: z.uuid().optional(),
       content: z.string().max(5 * 1024 * 1024),
     })
     .strict(),
@@ -177,7 +178,149 @@ export const workspaceDocumentSchema = z
   .strict();
 export type WorkspaceDocument = z.infer<typeof workspaceDocumentSchema>;
 
+const revisionId = z.uuid();
+const revisionHash = z.string().regex(/^[a-f0-9]{64}$/);
+const revisionStagingPath = z
+  .string()
+  .regex(/^model-context\/workspace-revisions\/imports\/[a-f0-9-]{36}\.bin$/);
+
+/** Fixed-script revision operations; no model-supplied executable or storage root. */
+export const workspaceRevisionRequestSchema = z.discriminatedUnion('operation', [
+  z
+    .object({
+      operation: z.literal('commit'),
+      workspaceId: revisionId,
+      revisionId,
+      sequence: z.number().int().positive(),
+      parentRevisionId: revisionId.optional(),
+      parentManifestHash: revisionHash.optional(),
+      quotaBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      maxFileBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      maxEntries: z.number().int().positive().max(1_000_000),
+      maxDepth: z.number().int().positive().max(256),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('read'),
+      target: z.enum(['manifest', 'changes', 'object']),
+      revisionId: revisionId.optional(),
+      hash: revisionHash.optional(),
+      offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      maxBytes: z
+        .number()
+        .int()
+        .min(1)
+        .max(1024 * 1024),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('import'),
+      importId: revisionId,
+      hash: revisionHash,
+      stagingPath: revisionStagingPath,
+      offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      complete: z.boolean(),
+      totalSize: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('install'),
+      materializing: z.literal(true).optional(),
+      workspaceId: revisionId,
+      revisionId,
+      sequence: z.number().int().positive(),
+      manifestHash: revisionHash,
+      changesHash: revisionHash.optional(),
+      manifestStagingPath: revisionStagingPath.optional(),
+      changesStagingPath: revisionStagingPath.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('restore'),
+      revisionId,
+      /** Optional exact target fences; legacy ID-only restore requests remain valid. */
+      expectedWorkspaceId: revisionId.optional(),
+      expectedRevisionId: revisionId.optional(),
+      expectedSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+      expectedManifestHash: revisionHash.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('restore_artifact'),
+      hash: revisionHash,
+      path: workspacePathSchema.refine((value) => value.length > 0),
+      mode: z.number().int().nonnegative().max(0o777),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('verify'),
+      revisionId,
+      expectedWorkspaceId: revisionId.optional(),
+      expectedRevisionId: revisionId.optional(),
+      expectedSequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+      expectedManifestHash: revisionHash.optional(),
+    })
+    .strict(),
+  z.object({ operation: z.literal('recover') }).strict(),
+  z.object({ operation: z.literal('delete'), revisionId }).strict(),
+  z.object({ operation: z.literal('collect'), hashes: z.array(revisionHash).max(100) }).strict(),
+  z.object({ operation: z.literal('inspect') }).strict(),
+]);
+export type WorkspaceRevisionRequest = z.infer<typeof workspaceRevisionRequestSchema>;
+
+export const workspaceRevisionResultSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('committed'),
+      revisionId,
+      manifestHash: revisionHash,
+      parentManifestHash: revisionHash.optional(),
+      summary: z
+        .object({
+          added: z.number().int().nonnegative(),
+          modified: z.number().int().nonnegative(),
+          deleted: z.number().int().nonnegative(),
+          files: z.number().int().nonnegative(),
+          bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('bytes'),
+      offset: z.number().int().nonnegative(),
+      nextOffset: z.number().int().nonnegative(),
+      size: z.number().int().nonnegative(),
+      base64: z.string().max(Math.ceil((1024 * 1024) / 3) * 4 + 4),
+    })
+    .strict(),
+  z.object({ kind: z.literal('ok') }).strict(),
+  z
+    .object({
+      kind: z.literal('inspection'),
+      materializing: z.literal(true).optional(),
+      latestRevisionId: revisionId.optional(),
+      latestManifestHash: revisionHash.optional(),
+      hasWorkspaceEntries: z.boolean(),
+      currentMatchesLatest: z.boolean().optional(),
+    })
+    .strict(),
+]);
+export type WorkspaceRevisionResult = z.infer<typeof workspaceRevisionResultSchema>;
+
 export interface SandboxPort {
+  /** Protected fixed-script workspace snapshots, restore and object transfer. */
+  workspaceRevision?(
+    request: WorkspaceRevisionRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceRevisionResult>;
   workspaceDocument?(
     request: WorkspaceDocumentRequest,
     signal?: AbortSignal,
@@ -185,6 +328,8 @@ export interface SandboxPort {
   /** Human-only bounded preview; adapters may use the existing guest argv protocol. */
   previewFile?(path: string, signal?: AbortSignal): Promise<ReadFileResult>;
   listDirectory?(path: string, signal?: AbortSignal): Promise<WorkspaceDirectory>;
+  /** Bind remote effects to the current durable workspace execution fence. */
+  setWorkspaceFence?(fence: number): void;
   /** Bind one tool invocation cancellation to every remote I/O operation. */
   withSignal?(signal?: AbortSignal): SandboxPort;
   exec(command: string, opts?: ExecOptions): Promise<ExecResult>;

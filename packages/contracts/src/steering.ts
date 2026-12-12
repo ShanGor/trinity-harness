@@ -45,7 +45,8 @@ export function assertSteeringAppend(
           .slice(source + 1)
           .some(
             (item) =>
-              (item.type === 'turn/end' && item.promptId === event.promptId) ||
+              ((item.type === 'turn/end' || item.type === 'turn/finalizing') &&
+                item.promptId === event.promptId) ||
               (item.type === 'turn/cancel_requested' && item.throughPromptSeq >= source + 1) ||
               item.type === 'message/user',
           )
@@ -63,7 +64,11 @@ export function assertSteeringAppend(
           code: 'STEERING_LIMIT',
         });
     }
-    if (event.type === 'turn/end' && event.reason === 'completed' && event.promptId) {
+    if (
+      (event.type === 'turn/finalizing' ||
+        (event.type === 'turn/end' && event.reason === 'completed')) &&
+      event.promptId
+    ) {
       const source = history.findIndex(
         (item) => item.type === 'message/user' && item.eventId === event.promptId,
       );
@@ -76,8 +81,8 @@ export function assertSteeringAppend(
         throw new DOMException('The task was cancelled before completion.', 'AbortError');
     }
     if (
-      event.type === 'turn/end' &&
-      event.reason === 'completed' &&
+      (event.type === 'turn/finalizing' ||
+        (event.type === 'turn/end' && event.reason === 'completed')) &&
       event.promptId &&
       pendingSteering(history, event.promptId).length
     )

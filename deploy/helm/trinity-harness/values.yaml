@@ -39,6 +39,10 @@ secrets:
   webPushPrivateKey: ''
   webPushSubject: ''
   webPushAllowedOrigins: '' # exact HTTPS origins; retain explicit networkPolicy egress
+  # Rendered into a dedicated Secret attached only to server/agent-worker/control-worker.
+  s3AccessKeyId: ''
+  s3SecretAccessKey: ''
+  s3SessionToken: ''
 
 server:
   image:
@@ -143,6 +147,18 @@ config:
   contextKeepTokens: 40000
   spillThresholdBytes: 50000
   sandboxEnvMode: 'minimal' # 'inherit' only for local convenience (§12.3)
+  workspaceRevisionLimit: 20
+  workspaceQuotaBytes: 10737418240
+  workspaceMaxFileBytes: 67108864
+  workspaceMaxEntries: 100000
+  workspaceMaxDepth: 64
+  scratchRoot: /tmp/trinity-scratch
+  scratchQuotaBytes: 1073741824
+  artifactDeletedRetention: 7d # Supports h/d/y units; platform-wide, including undelete/GC.
+  s3Bucket: '' # Empty selects single-node LocalBlobStore.
+  s3Region: us-east-1
+  s3Endpoint: ''
+  s3Prefix: ''
   otelExporterOtlpEndpoint: '' # e.g. http://otel-collector.monitoring:4317
   otelPrometheusPort: '' # e.g. 9464 → /metrics on each workload
 

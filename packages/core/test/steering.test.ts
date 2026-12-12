@@ -82,6 +82,33 @@ describe('durable steering', () => {
     expect(await store.append(sessionId, [input])).toEqual(range);
   });
 
+  it('fences workspace finalization against late supplements before committing an answer', async () => {
+    const store = new MemorySessionStore();
+    const sessionId = newId();
+    const promptId = await active(store, sessionId);
+    const checkpoint: SessionEvent = {
+      ...fields(),
+      type: 'turn/finalizing',
+      promptId,
+      attemptId: newId(),
+    };
+    const input = accepted(promptId);
+    await store.append(sessionId, [input]);
+    await expect(store.append(sessionId, [checkpoint])).rejects.toMatchObject({
+      code: 'STEERING_PENDING',
+    });
+    await store.append(sessionId, [
+      { ...fields(), type: 'steering/applied', promptId, inputIds: [input.inputId] },
+    ]);
+    await store.append(sessionId, [checkpoint]);
+    await expect(store.append(sessionId, [accepted(promptId)])).rejects.toMatchObject({
+      code: 'STEERING_TASK_ENDED',
+    });
+    await store.append(sessionId, [
+      { ...fields(), type: 'turn/end', promptId, reason: 'completed' },
+    ]);
+  });
+
   it('rejects cancellation and stale task targets', async () => {
     const store = new MemorySessionStore();
     const sessionId = newId();

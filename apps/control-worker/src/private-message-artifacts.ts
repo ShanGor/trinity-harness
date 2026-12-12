@@ -13,6 +13,11 @@ export function privateMessageArtifacts(
   metas: Pick<SessionMetaStore, 'get'>,
   workspaceRoot: string,
   guest?: GuestRequestPort,
+  readPinned?: (
+    sessionId: string,
+    artifactId: string,
+    signal: AbortSignal,
+  ) => Promise<{ filename: string; bytes: Uint8Array; mimeType: string }>,
 ): ReadPrivateMessageArtifacts {
   return async (source, requested, signal) => {
     const paths = privateMessageArtifactsSchema.parse(requested);
@@ -26,6 +31,36 @@ export function privateMessageArtifacts(
       meta.tenantId !== source.tenantId
     )
       throw new Error('Workspace unavailable');
+
+    if (
+      source.artifactVersions?.some(
+        (item) => item.artifactId || item.lineageId || item.artifactVersion,
+      )
+    ) {
+      if (
+        !readPinned ||
+        source.artifactVersions.length !== paths.length ||
+        source.artifactVersions.some((item) => !item.artifactId)
+      )
+        throw new Error('Pinned artifact revisions unavailable');
+      const files = await Promise.all(
+        paths.map(async (relativePath) => {
+          const expected = source.artifactVersions?.find((item) => item.path === relativePath);
+          if (!expected?.artifactId) throw new Error('Pinned artifact revision unavailable');
+          const file = await readPinned(source.sessionId, expected.artifactId, signal);
+          if (createHash('sha256').update(file.bytes).digest('hex') !== expected.version)
+            throw new Error('Pinned artifact integrity failure');
+          return {
+            filename: path.posix.basename(relativePath),
+            document: new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }),
+          };
+        }),
+      );
+      const current = await metas.get(source.sessionId);
+      if (current?.closedAt || current?.workspaceUri !== meta.workspaceUri)
+        throw new Error('Workspace access changed');
+      return files;
+    }
 
     const relativeWorkspace = path.relative(
       path.resolve(workspaceRoot),

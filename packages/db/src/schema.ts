@@ -850,6 +850,7 @@ export const privateMessageOutbox = pgTable(
     policy: text('policy').notNull(),
     text: text('text'),
     artifacts: jsonb('artifacts'),
+    artifactRevisions: jsonb('artifact_revisions'),
     state: text('state').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull(),
     nextAt: timestamp('next_at', { withTimezone: true, mode: 'string' }).notNull(),
@@ -914,6 +915,7 @@ export const telegramChatTurns = pgTable(
     promptId: uuid('prompt_id').primaryKey(),
     admittedAt: timestamp('admitted_at', { withTimezone: true }).notNull(),
     state: text('state').notNull().default('pending'),
+    artifactRevisions: jsonb('artifact_revisions'),
     nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
   },
   (table) => [
@@ -1007,5 +1009,132 @@ export const companionEpisodes = pgTable(
   (t) => [
     uniqueIndex('companion_episodes_prompt_key').on(t.sessionId, t.promptId),
     index('companion_episodes_owner_idx').on(t.tenantId, t.userId, t.space, t.id),
+  ],
+);
+
+/** Stable workspace identity, independent of the sessions that share it. */
+export const workspaceCatalog = pgTable(
+  'workspace_catalog',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    workspaceUri: text('workspace_uri').notNull(),
+    latestRevisionId: uuid('latest_revision_id'),
+    latestDurableRevisionId: uuid('latest_durable_revision_id'),
+    nextSequence: bigint('next_sequence', { mode: 'number' }).notNull().default(1),
+    generation: bigint('generation', { mode: 'number' }).notNull().default(0),
+    activeAttemptId: uuid('active_attempt_id'),
+    activeSessionId: uuid('active_session_id'),
+    activePromptId: uuid('active_prompt_id'),
+    executionFence: bigint('execution_fence', { mode: 'number' }).notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [uniqueIndex('workspace_catalog_identity').on(t.tenantId, t.workspaceUri)],
+);
+
+export const workspaceRevisions = pgTable(
+  'workspace_revisions',
+  {
+    id: uuid('id').primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    sequence: bigint('sequence', { mode: 'number' }).notNull(),
+    operationId: uuid('operation_id').notNull(),
+    source: jsonb('source').notNull(),
+    state: text('state').notNull(),
+    manifestHash: text('manifest_hash'),
+    manifestUri: text('manifest_uri'),
+    changesUri: text('changes_uri'),
+    summary: jsonb('summary').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .notNull()
+      .defaultNow(),
+    committedAt: timestamp('committed_at', { withTimezone: true, mode: 'string' }),
+    durableAt: timestamp('durable_at', { withTimezone: true, mode: 'string' }),
+    failureCode: text('failure_code'),
+    offloadAttempts: integer('offload_attempts').notNull().default(0),
+    offloadAfter: timestamp('offload_after', { withTimezone: true, mode: 'string' }),
+  },
+  (t) => [
+    uniqueIndex('workspace_revision_sequence').on(t.workspaceId, t.sequence),
+    uniqueIndex('workspace_revision_operation').on(t.workspaceId, t.operationId),
+    index('workspace_revision_catalog').on(t.workspaceId, t.sequence),
+    index('workspace_revision_offload').on(t.state, t.offloadAfter),
+    check(
+      'workspace_revision_state',
+      sql`${t.state} in ('committing','local_committed','durable','failed','evicting','evicted')`,
+    ),
+  ],
+);
+
+export const workspaceRevisionObjects = pgTable(
+  'workspace_revision_objects',
+  {
+    revisionId: uuid('revision_id').notNull(),
+    hash: text('hash').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.revisionId, t.hash] }),
+    index('workspace_revision_object_hash').on(t.hash),
+  ],
+);
+
+export const artifactLineages = pgTable(
+  'artifact_lineages',
+  {
+    id: uuid('id').primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    path: text('path').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .notNull()
+      .defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'string' }),
+    purgeAfter: timestamp('purge_after', { withTimezone: true, mode: 'string' }),
+  },
+  (t) => [uniqueIndex('artifact_lineage_path').on(t.workspaceId, t.path)],
+);
+
+export const artifactRevisions = pgTable(
+  'artifact_revisions',
+  {
+    id: uuid('id').primaryKey(),
+    lineageId: uuid('lineage_id').notNull(),
+    workspaceId: uuid('workspace_id').notNull(),
+    operationId: uuid('operation_id').notNull(),
+    version: bigint('version', { mode: 'number' }).notNull(),
+    hash: text('hash').notNull(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    mimeType: text('mime_type').notNull(),
+    sourcePath: text('source_path').notNull(),
+    sourceWorkspaceRevisionId: uuid('source_workspace_revision_id'),
+    source: jsonb('source').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .notNull()
+      .defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'string' }),
+    purgeAfter: timestamp('purge_after', { withTimezone: true, mode: 'string' }),
+    purgedAt: timestamp('purged_at', { withTimezone: true, mode: 'string' }),
+  },
+  (t) => [
+    uniqueIndex('artifact_revision_version').on(t.lineageId, t.version),
+    uniqueIndex('artifact_revision_operation').on(t.workspaceId, t.operationId, t.sourcePath),
+    index('artifact_revision_workspace').on(t.workspaceId, t.createdAt),
+    index('artifact_revision_hash').on(t.workspaceId, t.hash),
+    index('artifact_revision_gc').on(t.purgeAfter, t.purgedAt),
+  ],
+);
+
+export const artifactDeliveryReferences = pgTable(
+  'artifact_delivery_references',
+  {
+    deliveryKind: text('delivery_kind').notNull(),
+    deliveryId: text('delivery_id').notNull(),
+    artifactId: uuid('artifact_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.deliveryKind, t.deliveryId, t.artifactId] }),
+    index('artifact_delivery_artifact').on(t.artifactId),
+    check('artifact_delivery_kind', sql`${t.deliveryKind} in ('outbox','telegram_reply')`),
   ],
 );

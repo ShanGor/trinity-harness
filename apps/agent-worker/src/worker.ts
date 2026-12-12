@@ -47,6 +47,7 @@ export interface TurnHandlerDeps {
 export function createTurnFailureHandler(deps: {
   store: SessionStore;
   sessionRuns: SessionRunPort;
+  finalizeWorkspace?: (sessionId: string, promptId: string, hasTerminal: boolean) => Promise<void>;
   signal?: AbortSignal;
 }): (task: TurnTask) => Promise<void> {
   return (task) =>
@@ -58,8 +59,16 @@ export function createTurnFailureHandler(deps: {
         const events = await deps.store.load(ordered.sessionId);
         const prompt = events[ordered.promptSeq - 1];
         if (prompt?.type !== 'message/user') return;
-        if (events.some((event) => event.type === 'turn/end' && event.promptId === prompt.eventId))
-          return;
+        const hasTerminal = events.some(
+          (event) => event.type === 'turn/end' && event.promptId === prompt.eventId,
+        );
+        let finalizationFailed = false;
+        try {
+          await deps.finalizeWorkspace?.(ordered.sessionId, prompt.eventId, hasTerminal);
+        } catch {
+          finalizationFailed = true;
+        }
+        if (hasTerminal) return;
         await deps.store.append(
           ordered.sessionId,
           [
@@ -69,8 +78,9 @@ export function createTurnFailureHandler(deps: {
               at: new Date().toISOString(),
               promptId: prompt.eventId,
               reason: 'error',
-              detail:
-                'Worker execution stopped and queue recovery was exhausted. The task is unfinished; send a follow-up to resume the original objective. Tool outcomes may be unknown; inspect state before repeating effects.',
+              detail: finalizationFailed
+                ? 'Worker execution stopped and workspace revision finalization failed. The task is unfinished and the latest changes may only exist on the source disk; inspect recovery status before repeating effects.'
+                : 'Worker execution stopped and queue recovery was exhausted. The task is unfinished; send a follow-up to resume the original objective. Tool outcomes may be unknown; inspect state before repeating effects.',
             },
           ],
           { actor: 'agent-worker' },

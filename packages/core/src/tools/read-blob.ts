@@ -54,6 +54,13 @@ export function createReadBlobTool(
           value: { message: 'Model context snapshots are private runtime artifacts.' },
           isError: true,
         };
+      if (key.split('/').includes('workspace-revisions'))
+        return {
+          value: {
+            message: 'Workspace revision objects require the authenticated revision/artifact port.',
+          },
+          isError: true,
+        };
       if (
         key.split('/').some((part) => ['browser', 'web-research', '..'].includes(part)) ||
         key.includes('\\')

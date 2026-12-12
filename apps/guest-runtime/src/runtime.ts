@@ -22,15 +22,26 @@ interface ProcessRecord {
   exitCode: number | null;
   changed: EventEmitter;
   idle: AbortController;
+  browser: boolean;
+  workspaceFence?: number | undefined;
 }
 /** Per-VM stateful execution infrastructure; no control-plane credentials. */
 export class GuestRuntime {
   private readonly processes = new Map<string, ProcessRecord>();
+  private readonly workspaceExecutions = new Map<
+    string,
+    {
+      fence: number;
+      abort: AbortController;
+      ready: Promise<void>;
+      pending: Set<Promise<GuestValue>>;
+    }
+  >();
   private readonly shutdown = new AbortController();
   constructor(
     private readonly environmentId: string,
     private readonly generation: string,
-    private readonly sandboxFor: (workspace: string) => Promise<SandboxPort>,
+    private readonly sandboxFor: (workspace: string, sessionId: string) => Promise<SandboxPort>,
     private readonly skills: SkillCatalogPort,
     private readonly rootFor: (workspace: string) => string,
     private readonly idleMs = 120_000,
@@ -90,7 +101,57 @@ export class GuestRuntime {
   async execute(request: GuestEnvelope, signal?: AbortSignal): Promise<GuestValue> {
     if (request.environmentId !== this.environmentId || request.generation !== this.generation)
       throw new Error('Stale guest generation');
-    const active = AbortSignal.any([this.shutdown.signal, ...(signal ? [signal] : [])]);
+    const op = request.operation;
+    const browser =
+      op.kind === 'browserOpen' || ('processId' in op && this.processes.get(op.processId)?.browser);
+    if (browser) return this.dispatch(request, signal);
+    const previous = this.workspaceExecutions.get(request.workspace);
+    const fence = request.workspaceFence ?? 0;
+    if (previous && fence < previous.fence) throw new Error('Stale workspace execution fence');
+    let execution = previous;
+    if (!previous || fence > previous.fence) {
+      // Publish the higher fence before yielding. All requests for this fence
+      // wait for non-cancellable writes and previous process exits to settle.
+      const stale = [...this.processes.values()].filter(
+        (record) =>
+          !record.browser &&
+          record.workspace === request.workspace &&
+          (record.workspaceFence ?? 0) < fence,
+      );
+      const ready = Promise.all([
+        previous?.ready,
+        Promise.allSettled(previous?.pending ?? []),
+        ...stale.map((record) => record.child.exited),
+      ]).then(() => undefined);
+      execution = { fence, abort: new AbortController(), ready, pending: new Set() };
+      this.workspaceExecutions.set(request.workspace, execution);
+      previous?.abort.abort();
+      for (const record of stale) {
+        record.child.kill();
+        record.idle.abort();
+      }
+    }
+    if (!execution) throw new Error('Workspace execution unavailable');
+    await execution.ready;
+    execution.abort.signal.throwIfAborted();
+    const running = this.dispatch(request, signal, execution.abort.signal);
+    execution.pending.add(running);
+    try {
+      return await running;
+    } finally {
+      execution.pending.delete(running);
+    }
+  }
+  private async dispatch(
+    request: GuestEnvelope,
+    signal?: AbortSignal,
+    execution?: AbortSignal,
+  ): Promise<GuestValue> {
+    const active = AbortSignal.any([
+      this.shutdown.signal,
+      ...(execution ? [execution] : []),
+      ...(signal ? [signal] : []),
+    ]);
     active.throwIfAborted();
     const op = request.operation;
     if (op.kind === 'desktopFrame' || op.kind === 'desktopInput')
@@ -147,7 +208,8 @@ export class GuestRuntime {
         exitCode: record.exitCode,
       };
     }
-    const sandbox = await this.sandboxFor(request.workspace);
+    const sandbox = await this.sandboxFor(request.workspace, request.sessionId);
+    active.throwIfAborted();
     const root = this.rootFor(request.workspace);
     switch (op.kind) {
       case 'exec': {
@@ -228,6 +290,7 @@ export class GuestRuntime {
           sessionId: request.sessionId,
           workspace: request.workspace,
           child,
+          browser: op.kind === 'browserOpen',
           buffer: Buffer.alloc(0),
           floor: 0,
           sent: 0,
@@ -237,6 +300,9 @@ export class GuestRuntime {
           exitCode: null,
           changed: new EventEmitter(),
           idle: new AbortController(),
+          ...(request.workspaceFence !== undefined
+            ? { workspaceFence: request.workspaceFence }
+            : {}),
         };
         this.processes.set(id, record);
         this.arm(record);

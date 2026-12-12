@@ -177,6 +177,7 @@ describe.skipIf(!hasInfra)('M2 distributed topology (integration)', () => {
           },
         };
         await new CoreAgentLoop({
+          workspaceFinalization: async () => undefined,
           llm,
           model: 'fake/model',
           tools,

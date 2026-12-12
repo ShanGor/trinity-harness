@@ -45,6 +45,12 @@ export function telegramToolPolicy(
     'telegram.channel-origin': 'allowed',
     send_message: 'ask',
   };
+  const reversibleWorkspaceChanges = new Set([
+    'write_file',
+    'edit_file',
+    'delete_file',
+    'revision',
+  ]);
   const ordinaryReads = new Set([
     'research',
     'recall',
@@ -64,7 +70,8 @@ export function telegramToolPolicy(
       tools.browser = 'allowed';
       tools[TELEGRAM_LIVE_BROWSER] = 'allowed';
     } else {
-      tools[name] = ordinaryReads.has(name) ? 'allowed' : 'ask';
+      tools[name] =
+        ordinaryReads.has(name) || reversibleWorkspaceChanges.has(name) ? 'allowed' : 'ask';
     }
   }
   return {

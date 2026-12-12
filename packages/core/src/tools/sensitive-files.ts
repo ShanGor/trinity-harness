@@ -81,6 +81,13 @@ export function isSensitiveFilePath(value: string): boolean {
   });
 }
 
+export function bashReferencesPrivateContext(command: string | undefined): boolean {
+  if (!command) return false;
+  // Adjacent quoted segments and escaped literals form one shell word.
+  const literal = command.replace(/["'\\]/g, '');
+  return /(?:^|[^a-zA-Z0-9_.-])model-context(?:$|[^a-zA-Z0-9_.-])/.test(literal);
+}
+
 /** Detect literal sensitive path tokens in a Bash command before auto-allow. */
 export function bashReferencesSensitiveFile(command: string | undefined): boolean {
   if (!command) return false;

@@ -9,6 +9,7 @@ import {
   guestResponseSchema,
   guestOperationSchema,
   GUEST_WIRE_BYTES,
+  type EnvironmentRecord,
   type EnvironmentPort,
   type EnvironmentStore,
   type EnvironmentNode,
@@ -46,6 +47,8 @@ export class GuestOperationError extends Error {
 
 /** Authenticated metadata, never model arguments, selects physical execution. */
 export class FirecrackerGuestRouter implements GuestRequestPort {
+  private readonly materialized = new Map<string, string>();
+
   constructor(
     private readonly environments: EnvironmentPort,
     private readonly store: Pick<EnvironmentStore, 'get'>,
@@ -56,25 +59,47 @@ export class FirecrackerGuestRouter implements GuestRequestPort {
     private readonly workspaceRoot: string,
     private readonly fetcher: typeof fetch = fetch,
     private readonly startup: {
+      currentWorkspaceFence?: (identity: {
+        tenantId: string;
+        workspaceUri: string;
+      }) => Promise<number>;
       onWaiting?: (sessionId: string) => Promise<void>;
+      onLocalOnlyLoss?: (sessionId: string) => Promise<void>;
       wait?: (signal: AbortSignal) => Promise<void>;
+      materialize?: (input: {
+        sessionId: string;
+        tenantId: string;
+        workspaceUri: string;
+        rpc: GuestRequestPort;
+        signal?: AbortSignal | undefined;
+      }) => Promise<{ localOnlyLoss: boolean } | void>;
     } = {},
   ) {
     if (token.length < 32 || nodes.length === 0) throw new GuestUnavailableError();
     nodes.forEach((node) => environmentNodeSchema.parse(node));
   }
-  async call(sessionId: string, input: GuestOperation, signal?: AbortSignal): Promise<GuestValue> {
-    return this.callOnRoute(sessionId, input, false, signal);
+  async call(
+    sessionId: string,
+    input: GuestOperation,
+    signal?: AbortSignal,
+    workspaceFence?: number,
+  ): Promise<GuestValue> {
+    return this.callOnRoute(sessionId, input, false, signal, false, workspaceFence);
   }
   /** Only the browser composition root receives this restricted route. */
   browser(): GuestRequestPort {
-    return { call: (sessionId, input, signal) => this.callOnRoute(sessionId, input, true, signal) };
+    return {
+      call: (sessionId, input, signal) => this.callOnRoute(sessionId, input, true, signal, false),
+    };
   }
   private async callOnRoute(
     sessionId: string,
     input: GuestOperation,
     browser: boolean,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    skipMaterialization: boolean,
+    workspaceFence?: number,
+    pinned?: { environment: EnvironmentRecord; node: EnvironmentNode },
   ): Promise<GuestValue> {
     const operation = guestOperationSchema.parse(input);
     if (
@@ -100,7 +125,15 @@ export class FirecrackerGuestRouter implements GuestRequestPort {
         let status = 'error';
         try {
           signal?.throwIfAborted();
-          const value = await this.route(sessionId, operation, browser, signal);
+          const value = await this.route(
+            sessionId,
+            operation,
+            browser,
+            signal,
+            skipMaterialization,
+            workspaceFence,
+            pinned,
+          );
           status = 'ok';
           return value;
         } finally {
@@ -134,7 +167,10 @@ export class FirecrackerGuestRouter implements GuestRequestPort {
     sessionId: string,
     operation: GuestOperation,
     browser: boolean,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    skipMaterialization: boolean,
+    workspaceFence?: number,
+    pinned?: { environment: EnvironmentRecord; node: EnvironmentNode },
   ): Promise<GuestValue> {
     const { meta, user } = await this.measure(operation, 'metadata', async () => {
       const meta = await this.metas.get(sessionId);
@@ -152,57 +188,103 @@ export class FirecrackerGuestRouter implements GuestRequestPort {
       user.role === 'viewer'
     )
       throw new GuestUnavailableError();
+    // Resolve an unbound control-plane request once. Never upgrade an old
+    // attempt or rebind a materialization page to a new execution.
+    if (
+      !browser &&
+      !skipMaterialization &&
+      workspaceFence === undefined &&
+      this.startup.currentWorkspaceFence
+    ) {
+      const current = await this.startup.currentWorkspaceFence({
+        tenantId: meta.tenantId,
+        workspaceUri: meta.workspaceUri,
+      });
+      if (current > 0) workspaceFence = current;
+    }
     const workspace = path.relative(
       path.resolve(this.workspaceRoot),
       path.resolve(meta.workspaceUri),
     );
     guestEnvelopeSchema.shape.workspace.parse(workspace);
     const identity = { tenantId: meta.tenantId, userId: meta.userId, role: user.role };
-    const environment = await this.measure(operation, 'environment', async () => {
-      let environment = await this.store.get(identity);
-      if (
-        (!environment || environment.state === 'stopped') &&
-        ['processRead', 'processWrite', 'processKill', 'desktopFrame', 'desktopInput'].includes(
-          operation.kind,
-        )
-      )
-        throw new GuestUnavailableError();
-      if (!environment || ['stopped', 'starting'].includes(environment.state)) {
-        await this.startup.onWaiting?.(sessionId);
-        const active = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(60_000)]);
-        try {
-          if (!environment || environment.state === 'stopped')
-            environment = await this.environments.wake(identity, active);
-          while (environment?.state === 'starting') {
-            await (this.startup.wait ?? ((abort) => delay(500, undefined, { signal: abort })))(
-              active,
-            );
-            active.throwIfAborted();
-            environment = await this.environments.get(identity, active);
+    const environment = pinned
+      ? pinned.environment
+      : await this.measure(operation, 'environment', async () => {
+          let environment = await this.store.get(identity);
+          if (
+            (!environment || environment.state === 'stopped') &&
+            ['processRead', 'processWrite', 'processKill', 'desktopFrame', 'desktopInput'].includes(
+              operation.kind,
+            )
+          )
+            throw new GuestUnavailableError();
+          if (!environment || ['stopped', 'starting'].includes(environment.state)) {
+            await this.startup.onWaiting?.(sessionId);
+            const active = AbortSignal.any([
+              ...(signal ? [signal] : []),
+              AbortSignal.timeout(60_000),
+            ]);
+            try {
+              if (!environment || environment.state === 'stopped')
+                environment = await this.environments.wake(identity, active);
+              while (environment?.state === 'starting') {
+                await (this.startup.wait ?? ((abort) => delay(500, undefined, { signal: abort })))(
+                  active,
+                );
+                active.throwIfAborted();
+                environment = await this.environments.get(identity, active);
+              }
+              active.throwIfAborted();
+              if (environment?.state !== 'running') throw new Error('VM startup did not complete');
+            } catch (error) {
+              signal?.throwIfAborted();
+              const message =
+                error instanceof Error && 'code' in error && error.code === 'WAITING_CAPACITY'
+                  ? 'There is no capacity to start your PC right now. Please try again later.'
+                  : 'Your PC could not finish starting. Please try again later.';
+              throw Object.assign(new Error(message), {
+                code: 'GUEST_STARTUP_FAILED',
+                cause: error,
+              });
+            }
           }
-          active.throwIfAborted();
-          if (environment?.state !== 'running') throw new Error('VM startup did not complete');
-        } catch (error) {
-          signal?.throwIfAborted();
-          const message =
-            error instanceof Error && 'code' in error && error.code === 'WAITING_CAPACITY'
-              ? 'There is no capacity to start your PC right now. Please try again later.'
-              : 'Your PC could not finish starting. Please try again later.';
-          throw Object.assign(new Error(message), {
-            code: 'GUEST_STARTUP_FAILED',
-            cause: error,
-          });
-        }
-      }
-      if (environment?.state !== 'running') throw new GuestUnavailableError();
-      return environment;
-    });
-    const node = this.nodes.find((candidate) => candidate.id === environment.nodeId);
+          if (environment?.state !== 'running') throw new GuestUnavailableError();
+          return environment;
+        });
+    const node =
+      pinned?.node ?? this.nodes.find((candidate) => candidate.id === environment.nodeId);
     if (!node) throw new GuestUnavailableError();
+    if (
+      !browser &&
+      !skipMaterialization &&
+      this.startup.materialize &&
+      this.materialized.get(sessionId) !== environment.generation
+    ) {
+      const raw: GuestRequestPort = {
+        call: (rawSessionId, rawInput, rawSignal) => {
+          if (rawSessionId !== sessionId) throw new GuestUnavailableError();
+          return this.callOnRoute(rawSessionId, rawInput, false, rawSignal, true, workspaceFence, {
+            environment,
+            node,
+          });
+        },
+      };
+      const materialized = await this.startup.materialize({
+        sessionId,
+        tenantId: meta.tenantId,
+        workspaceUri: meta.workspaceUri,
+        rpc: raw,
+        signal,
+      });
+      if (materialized?.localOnlyLoss) await this.startup.onLocalOnlyLoss?.(sessionId);
+      this.materialized.set(sessionId, environment.generation);
+    }
     const request = guestEnvelopeSchema.parse({
       requestId: randomUUID(),
       environmentId: environment.id,
       generation: environment.generation,
+      ...(workspaceFence !== undefined ? { workspaceFence } : {}),
       sessionId,
       workspace,
       operation,

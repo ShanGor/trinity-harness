@@ -32,6 +32,7 @@ spec:
           image: {{ include "trinity-harness.image" (dict "image" .Values.agentWorker.image "global" .Values.global) | quote }}
           imagePullPolicy: IfNotPresent
           {{- include "trinity-harness.envFrom" . | nindent 10 }}
+          {{- include "trinity-harness.s3EnvFrom" . | nindent 12 }}
           resources:
             {{- toYaml .Values.agentWorker.resources | nindent 12 }}
           volumeMounts:

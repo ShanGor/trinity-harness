@@ -177,7 +177,15 @@ Use successful export receipts for mechanical publication checks and inspect bou
 
 Export task diagnostics now include bounded rejection reason/repair codes and event sequences from the shared eligibility projection. CSS grid cells represented by block spans remain inert HTML with `layout-html`; do not infer table semantics or repeat capture to clear representation warnings. See [the acceptance report](docs/export-verification-acceptance-2026-11-14.md).
 
-Human workspace editor revisions use the authenticated Sandbox document capability and private durable workspace snapshots; preserve complete-text bounds, optimistic version checks, no-follow descriptor traversal and fail-closed interrupted locks. Captured/proposed snapshots are not a successful-save audit or automatic history of tool writes. See design “Human workspace preview and editor revisions”.
+Human workspace editor revisions use the authenticated Sandbox document capability and private durable workspace snapshots; preserve complete-text bounds, optimistic version checks, no-follow descriptor traversal and fail-closed interrupted locks. Legacy captured/proposed per-path snapshots are not complete workspace revisions. See design “Human workspace preview and editor revisions”.
+
+### Workspace revisions and immutable artifacts
+
+Follow [improve-20261211-workspace.md](docs/improve-20261211-workspace.md) and design §21.15. Professional root turns, interrupted recovery, queue exhaustion and human editor saves commit exactly one complete revision per applicable boundary through the shared fixed Sandbox script. Preserve per-workspace execution/revision locks, operation-ID idempotency, full-snapshot quotas, durable safety before restore, lock-owner liveness checks and append-only events. Never rerun file effects to repair revision/offload bookkeeping. Retain the latest durable recovery point and check all revision/artifact/delivery references before collecting objects.
+
+Workspace `write_file`, `edit_file` and single-file `delete_file` do not use request-text authorization or routine approval under `workspace-write`; explicit `read-only`/`ask`/`denied`, sensitive paths, containment and private `model-context` remain fail-closed. Destructive Bash retains consequence approval. Scratch is per-session, outside workspace, fixed by the operator and excluded structurally from manifests/viewers/archives/artifacts.
+
+Publish immutable artifact revisions only at accepted final-response/message/manual-send checkpoints. Keep outbox/Telegram pins atomic with intents/claims, preserve exact bytes across retries, never repeat uncertain sends, and retain independent revision/lineage tombstones for delete/undelete. Local BlobStore is single-node; only the configured S3/MinIO adapter advertises shared recovery. Guests never receive PG/object-store credentials. Migrations 0049–0051, matching control-plane readers/writers and the updated guest fixed-script payload precede activation; real S3, replacement-VM, guest and channel acceptance remain separate gates.
 
 Workspace artifact links open the originating session drawer. Keep full human previews separate from model read excerpts; CodeMirror renders editor viewports while complete UTF-8 file edits are bounded to 5 MiB. Preserve private Sandbox staging and revision/conflict checks for large saves.
 

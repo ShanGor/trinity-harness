@@ -54,6 +54,7 @@ function harness(llm: LLMPort, options: Partial<AgentLoopOptions> = {}) {
   tools.register(bashTool);
   tools.register(createTaskTool(store));
   const loop = new CoreAgentLoop({
+    workspaceFinalization: async () => undefined,
     llm,
     model: 'fake/model',
     workspaceRoot: '/ws',

@@ -2,11 +2,23 @@ import { describe, expect, it } from 'vitest';
 
 import type { ToolContext } from '@trinity-harness/contracts';
 
-import { bashTool, editFileTool, globTool, readFileTool, writeFileTool } from '../src/index.js';
+import {
+  bashTool,
+  deleteFileTool,
+  editFileTool,
+  globTool,
+  readFileTool,
+  writeFileTool,
+} from '../src/index.js';
 import { FakeSandbox } from '../src/testing/fake-sandbox.js';
 
 function makeCtx(sandbox: FakeSandbox): ToolContext {
-  return { sessionId: 's1', workspaceRoot: '/ws', sandbox };
+  return {
+    sessionId: 's1',
+    workspaceRoot: '/ws',
+    workspaceRevisionsAvailable: true,
+    sandbox,
+  };
 }
 
 describe('builtin tools over FakeSandbox', () => {
@@ -49,6 +61,21 @@ describe('builtin tools over FakeSandbox', () => {
       editFileTool.execute({ path: 'f.ts', old_text: 'aa', new_text: 'q' }, makeCtx(sandbox)),
     ).rejects.toThrow(/exactly one|2 locations/);
     expect(sandbox.files.get('f.ts')).toBe('aa aa'); // unchanged
+  });
+
+  it('delete_file removes text and binary files through Sandbox', async () => {
+    const sandbox = new FakeSandbox();
+    sandbox.files.set('report.txt', 'draft');
+    sandbox.binaryFiles.set('image.png', new Uint8Array([1, 2]));
+    expect((await deleteFileTool.execute({ path: 'report.txt' }, makeCtx(sandbox))).value).toEqual({
+      path: 'report.txt',
+      deleted: true,
+    });
+    expect((await deleteFileTool.execute({ path: 'image.png' }, makeCtx(sandbox))).isError).toBe(
+      false,
+    );
+    expect(sandbox.files.has('report.txt')).toBe(false);
+    expect(sandbox.binaryFiles.has('image.png')).toBe(false);
   });
 
   it('glob lists matching files deterministically', async () => {

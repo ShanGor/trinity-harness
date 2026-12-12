@@ -95,6 +95,14 @@ import {
   workspaceDocumentRequestSchema,
   type WorkspaceDocumentRequest,
   type WorkspaceDocument,
+  workspaceRevisionListResponseSchema,
+  publicWorkspaceRevisionDetailsSchema,
+  workspaceRevisionRestoreResponseSchema,
+  workspaceArtifactListResponseSchema,
+  artifactContentResponseSchema,
+  type WorkspaceRevisionListResponse,
+  type WorkspaceArtifactListResponse,
+  type ArtifactContentResponse,
 } from '@trinity-harness/shared';
 import {
   toolPreferencesSchema,
@@ -298,12 +306,16 @@ export class AcpClient {
     request: WorkspaceDocumentRequest,
     signal?: AbortSignal,
   ): Promise<WorkspaceDocument> {
+    const payload =
+      request.operation === 'save' && !request.operationId
+        ? { ...request, operationId: newId() }
+        : request;
     const response = await fetch(
       `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/workspace/document`,
       {
         method: 'POST',
         headers: { ...this.authHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify(workspaceDocumentRequestSchema.parse(request)),
+        body: JSON.stringify(workspaceDocumentRequestSchema.parse(payload)),
         signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]),
       },
     );
@@ -312,6 +324,112 @@ export class AcpClient {
         'Document unavailable or changed. Reload before saving; your draft is retained.',
       );
     return workspaceDocumentSchema.parse(await response.json());
+  }
+
+  private async workspaceRevisionRequest(
+    sessionId: string,
+    suffix: string,
+    signal?: AbortSignal,
+    body?: { operationId: string },
+  ): Promise<unknown> {
+    const response = await fetch(
+      `${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/workspace/${suffix}`,
+      {
+        method: body ? 'POST' : 'GET',
+        headers: { ...this.authHeaders(), ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        cache: 'no-store',
+        signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]),
+      },
+    );
+    if (!response.ok) throw new Error(`Workspace revision operation failed (${response.status})`);
+    return response.json();
+  }
+  async listWorkspaceRevisions(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceRevisionListResponse> {
+    return workspaceRevisionListResponseSchema.parse(
+      await this.workspaceRevisionRequest(sessionId, 'revisions', signal),
+    );
+  }
+  async workspaceRevisionDetails(sessionId: string, revisionId: string, signal?: AbortSignal) {
+    return publicWorkspaceRevisionDetailsSchema.parse(
+      await this.workspaceRevisionRequest(
+        sessionId,
+        `revisions/${encodeURIComponent(revisionId)}`,
+        signal,
+      ),
+    );
+  }
+  async restoreWorkspaceRevision(
+    sessionId: string,
+    revisionId: string,
+    operationId: string,
+    signal?: AbortSignal,
+  ) {
+    return workspaceRevisionRestoreResponseSchema.parse(
+      await this.workspaceRevisionRequest(
+        sessionId,
+        `revisions/${encodeURIComponent(revisionId)}/restore`,
+        signal,
+        { operationId },
+      ),
+    );
+  }
+  async listWorkspaceArtifacts(
+    sessionId: string,
+    includeDeleted = false,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceArtifactListResponse> {
+    return workspaceArtifactListResponseSchema.parse(
+      await this.workspaceRevisionRequest(
+        sessionId,
+        `artifacts?includeDeleted=${includeDeleted}`,
+        signal,
+      ),
+    );
+  }
+  async workspaceArtifactContent(
+    sessionId: string,
+    artifactId: string,
+    signal?: AbortSignal,
+  ): Promise<ArtifactContentResponse> {
+    return artifactContentResponseSchema.parse(
+      await this.workspaceRevisionRequest(
+        sessionId,
+        `artifact-revisions/${encodeURIComponent(artifactId)}/content`,
+        signal,
+      ),
+    );
+  }
+  async workspaceArtifactAction(
+    sessionId: string,
+    artifactId: string,
+    action: 'delete' | 'undelete' | 'restore',
+    operationId: string,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    return this.workspaceRevisionRequest(
+      sessionId,
+      `artifact-revisions/${encodeURIComponent(artifactId)}/${action}`,
+      signal,
+      { operationId },
+    );
+  }
+  async workspaceLineageAction(
+    sessionId: string,
+    lineageId: string,
+    action: 'delete' | 'undelete',
+    operationId: string,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    return this.workspaceRevisionRequest(
+      sessionId,
+      `artifacts/${encodeURIComponent(lineageId)}/${action}`,
+      signal,
+      { operationId },
+    );
   }
 
   async readWorkspaceFile(

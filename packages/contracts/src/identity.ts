@@ -187,6 +187,8 @@ export const configurableToolSchema = z.enum([
   'glob',
   'write_file',
   'edit_file',
+  'delete_file',
+  'revision',
   'bash',
   'skill',
   'subagent',

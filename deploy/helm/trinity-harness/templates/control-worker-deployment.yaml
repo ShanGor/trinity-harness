@@ -30,6 +30,7 @@ spec:
           image: {{ include "trinity-harness.image" (dict "image" .Values.controlWorker.image "global" .Values.global) | quote }}
           imagePullPolicy: IfNotPresent
           {{- include "trinity-harness.envFrom" . | nindent 10 }}
+          {{- include "trinity-harness.s3EnvFrom" . | nindent 12 }}
           {{- if or .Values.controlWorker.telegramWorkSecret .Values.controlWorker.wechatWorkSecret .Values.controlWorker.telegramIntegrationsPublicOrigin }}
           env:
             {{- with .Values.controlWorker.telegramIntegrationsPublicOrigin }}

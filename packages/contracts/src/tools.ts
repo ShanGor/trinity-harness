@@ -71,6 +71,8 @@ export interface ToolContext {
   /** Runtime-generated execution status; persisted as progress, never as evidence. */
   reportProgress?: ((message: string) => Promise<void>) | undefined;
   sessionId: string;
+  /** Server-verified complete revision lifecycle; required before relaxed workspace mutations. */
+  workspaceRevisionsAvailable?: boolean | undefined;
   /** Server-assigned originating call; never taken from model arguments. */
   callId?: string;
   /** Set by the Loop only after per-call policy/approval succeeds. */

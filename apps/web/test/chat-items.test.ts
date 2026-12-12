@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
+const artifactEvent = {
+  type: 'artifact/revision' as const,
+  sessionId: 's',
+  workspaceId: '11111111-1111-4111-8111-111111111111',
+  state: 'published' as const,
+  artifacts: [
+    {
+      artifactId: '22222222-2222-4222-8222-222222222222',
+      lineageId: '33333333-3333-4333-8333-333333333333',
+      artifactVersion: 1,
+      path: 'report.txt',
+      version: 'a'.repeat(64),
+    },
+  ],
+};
+
 import {
   applyTimelineEvent,
   mergeModelUsage,
@@ -388,5 +404,22 @@ describe('usage attribution', () => {
       applyTimelineEvent(updated, { type: 'web/usage', sessionId: 's', usage: settled })[1]
         ?.webResearchUsage,
     ).toEqual([settled]);
+  });
+});
+
+describe('published workspace artifacts', () => {
+  it('binds the committed response button to immutable artifact metadata', () => {
+    const response: ChatItem = {
+      ...assistant(),
+      streaming: false,
+      artifacts: ['report.txt'],
+      artifactVersions: [{ path: 'report.txt', version: 'a'.repeat(64) }],
+    };
+    const updated = applyTimelineEvent([response], artifactEvent);
+    expect(updated[0]?.artifactVersions?.[0]).toMatchObject({
+      artifactId: artifactEvent.artifacts[0]!.artifactId,
+      lineageId: artifactEvent.artifacts[0]!.lineageId,
+      artifactVersion: 1,
+    });
   });
 });

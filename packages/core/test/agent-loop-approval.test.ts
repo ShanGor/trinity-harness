@@ -200,6 +200,7 @@ describe('CoreAgentLoop permission gate (M3)', () => {
     const ids: string[] = [];
     const run = async (llm: FakeLLM, allow: boolean) => {
       const loop = new CoreAgentLoop({
+        workspaceFinalization: async () => undefined,
         llm,
         store,
         tools,

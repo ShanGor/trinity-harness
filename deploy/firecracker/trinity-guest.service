@@ -14,6 +14,9 @@ WorkingDirectory=/opt/trinity
 Environment=WORKSPACE_ROOT=/workspace
 Environment=ZENDRIVER_BINARY=/usr/local/bin/zendriver-mcp
 Environment=BROWSER_PROFILE_DIR=/var/lib/trinity/browser
+Environment=SCRATCH_ROOT=/scratch/trinity
+Environment=SCRATCH_QUOTA_BYTES=1073741824
+TemporaryFileSystem=/scratch:uid=trinity,gid=trinity,mode=0700,size=1G
 ExecStart=/usr/bin/node /opt/trinity/apps/guest-runtime/node_modules/tsx/dist/cli.mjs /opt/trinity/apps/guest-runtime/src/main.ts
 KillMode=control-group
 Restart=on-failure

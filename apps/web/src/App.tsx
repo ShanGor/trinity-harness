@@ -2,7 +2,7 @@ import { CompanionMemory } from './companion-memory';
 import { renderReplyDocument } from '@trinity-harness/shared';
 import { PersonalCalendar } from './personal-calendar';
 import { sidebarConversations } from './history-sidebar';
-import { workspaceLinkPath, openWorkspaceDocument } from './workspace-links';
+import { workspaceLinkPath, openWorkspaceDocument, openWorkspaceArtifact } from './workspace-links';
 import { chatDateHeadings } from './chat-dates';
 import { saveHistoryTimezone, useHistoryTimezone } from './history-timezone';
 import { publishResponseSpeech } from './response-speech-events';
@@ -133,6 +133,7 @@ const TOKEN_KEY = 'trinity.token';
 
 type Role = 'admin' | 'expert' | 'member' | 'viewer';
 type MeUser = { id: string; email: string; role: Role };
+type RelatedConversationSource = Pick<SessionSummary, 'sessionId' | 'scope' | 'scheduledRun'>;
 
 type AuditRow = {
   id: string;
@@ -390,7 +391,8 @@ export default function App() {
       if (
         event.type === 'session/steering' ||
         event.type === 'session/capability' ||
-        event.type === 'message/delivery'
+        event.type === 'message/delivery' ||
+        event.type === 'artifact/revision'
       ) {
         setItems((items) => applyTimelineEvent(items, event));
         return;
@@ -815,6 +817,68 @@ export default function App() {
     setCreationPending(false);
     creationOperation.current = newId();
   }, [saveCurrentView]);
+
+  const startRelatedConversation = useCallback(
+    (session: RelatedConversationSource, sourceItems: ChatItem[]) => {
+      const brief = session.scheduledRun
+        ? `Discuss the result of scheduled run ${session.sessionId}:\n\n${
+            [...sourceItems]
+              .reverse()
+              .find((item) => item.role === 'assistant' && item.final)
+              ?.content?.slice(0, 2000) ?? 'Open the linked run for its result.'
+          }`
+        : session.scope === 'team'
+          ? ''
+          : ([...sourceItems].reverse().find((item) => item.role === 'user')?.content ?? '');
+      if (brief) {
+        composerDrafts.current.set('new', brief);
+        if (user) sessionStorage.setItem(`trinity.draft:${user.id}:new`, brief);
+      }
+      newChat();
+      setDraftOrigin(session.sessionId);
+    },
+    [newChat, user],
+  );
+
+  const createRelatedConversation = useCallback(
+    async (session: RelatedConversationSource): Promise<void> => {
+      try {
+        let sourceItems = session.sessionId === sessionRef.current ? currentView.current.items : [];
+        if (session.scope !== 'team' && session.sessionId !== sessionRef.current) {
+          const timeline = await loadTimelineWithPrompt(client, session.sessionId);
+          sourceItems = timeline.events.reduce(applyTimelineEvent, [] as ChatItem[]);
+        }
+        startRelatedConversation(session, sourceItems);
+      } catch (error: unknown) {
+        message.error(String(error));
+      }
+    },
+    [message, startRelatedConversation],
+  );
+
+  const shareAnswerLink = useCallback(
+    async (session: SessionSummary): Promise<void> => {
+      try {
+        let sourceItems = session.sessionId === sessionRef.current ? currentView.current.items : [];
+        if (session.sessionId !== sessionRef.current) {
+          const timeline = await loadTimelineWithPrompt(client, session.sessionId);
+          sourceItems = timeline.events.reduce(applyTimelineEvent, [] as ChatItem[]);
+        }
+        const answer = [...sourceItems]
+          .reverse()
+          .find((item) => item.role === 'assistant' && item.final && item.messageId);
+        if (!answer?.messageId) {
+          message.error('No completed answer is available to share.');
+          return;
+        }
+        await client.shareBack(session.sessionId, answer.messageId);
+        message.success('Answer link shared to Main chat.');
+      } catch (error: unknown) {
+        message.error(String(error));
+      }
+    },
+    [message],
+  );
 
   useEffect(() => {
     if (!user) return;
@@ -1783,6 +1847,8 @@ export default function App() {
             user={user}
             teams={teams}
             onSelect={switchSession}
+            onCreateRelated={createRelatedConversation}
+            onShareAnswer={shareAnswerLink}
             onExport={exportSession}
             onDelete={confirmDeleteSession}
           />
@@ -1948,52 +2014,19 @@ export default function App() {
               {activeSession?.scheduledRun && page === 'conversation' && (
                 <Button onClick={() => setPage('scheduled')}>Back to Run history</Button>
               )}
-              {sessionId && (
+              {sessionId && (isMain || activeSession?.scheduledRun) && (
                 <Button
-                  onClick={() => {
-                    const source = sessionId;
-                    const brief = activeSession?.scheduledRun
-                      ? `Discuss the result of scheduled run ${source}:\n\n${
-                          [...items]
-                            .reverse()
-                            .find((item) => item.role === 'assistant' && item.final)
-                            ?.content?.slice(0, 2000) ?? 'Open the linked run for its result.'
-                        }`
-                      : activeSession?.scope === 'team'
-                        ? ''
-                        : ([...items].reverse().find((item) => item.role === 'user')?.content ??
-                          '');
-                    if (brief) {
-                      composerDrafts.current.set('new', brief);
-                      if (user) sessionStorage.setItem(`trinity.draft:${user.id}:new`, brief);
-                    }
-                    newChat();
-                    setDraftOrigin(source);
-                  }}
+                  onClick={() =>
+                    void createRelatedConversation(
+                      activeSession ?? { sessionId, scope: 'personal' },
+                    )
+                  }
                 >
                   {activeSession?.scheduledRun
                     ? 'Discuss this result'
                     : 'Create related conversation'}
                 </Button>
               )}
-              {sessionId &&
-                !isMain &&
-                items.some((item) => item.role === 'assistant' && item.final && item.messageId) && (
-                  <Button
-                    onClick={() => {
-                      const answer = [...items]
-                        .reverse()
-                        .find((item) => item.role === 'assistant' && item.final && item.messageId);
-                      if (answer?.messageId)
-                        void client
-                          .shareBack(sessionId, answer.messageId)
-                          .then(() => message.success('Answer link shared to Main chat.'))
-                          .catch((error: unknown) => message.error(String(error)));
-                    }}
-                  >
-                    Share answer link
-                  </Button>
-                )}
               {sessionId && page === 'conversation' && activeSession?.workspaceUri && (
                 <WorkspaceBrowser
                   key={sessionId}
@@ -2218,6 +2251,8 @@ const RecentConversations = memo(function RecentConversations({
   user,
   teams,
   onSelect,
+  onCreateRelated,
+  onShareAnswer,
   onExport,
   onDelete,
 }: {
@@ -2226,6 +2261,8 @@ const RecentConversations = memo(function RecentConversations({
   user: MeUser;
   teams: TeamView[];
   onSelect: (id: string) => void;
+  onCreateRelated: (session: SessionSummary) => Promise<void>;
+  onShareAnswer: (session: SessionSummary) => Promise<void>;
   onExport: (id: string) => Promise<void>;
   onDelete: (id: string) => void;
 }): ReactElement {
@@ -2267,8 +2304,11 @@ const RecentConversations = memo(function RecentConversations({
             actions={[
               <Dropdown
                 key="actions"
+                trigger={['click']}
                 menu={{
                   items: [
+                    { key: 'related', label: 'Create related conversation' },
+                    { key: 'share', label: 'Share answer link' },
                     { key: 'export', label: 'Export JSON' },
                     {
                       key: 'delete',
@@ -2282,6 +2322,8 @@ const RecentConversations = memo(function RecentConversations({
                   ],
                   onClick: ({ key, domEvent }) => {
                     domEvent.stopPropagation();
+                    if (key === 'related') void onCreateRelated(s);
+                    if (key === 'share') void onShareAnswer(s);
                     if (key === 'export') void onExport(s.sessionId);
                     if (key === 'delete') onDelete(s.sessionId);
                   },
@@ -2637,6 +2679,13 @@ function AssistantContent({
     }
   }, [speechState, content, message, stopSpeech, browserSessionId]);
 
+  const openWorkspacePath = (path: string): void => {
+    if (!browserSessionId) return;
+    const selected = item.artifactVersions?.find((file) => file.path === path);
+    if (selected?.artifactId) openWorkspaceArtifact(browserSessionId, path, selected.artifactId);
+    else openWorkspaceDocument(browserSessionId, path, selected?.version);
+  };
+
   return (
     <article className="assistant-response" aria-label="Trinity response">
       <div className="response-heading">
@@ -2669,7 +2718,7 @@ function AssistantContent({
                     href={href}
                     onClick={(event) => {
                       event.preventDefault();
-                      openWorkspaceDocument(browserSessionId, path);
+                      openWorkspacePath(path);
                     }}
                   >
                     {children}
@@ -2716,13 +2765,7 @@ function AssistantContent({
               key={path}
               type="link"
               icon={<FileOutlined />}
-              onClick={() =>
-                openWorkspaceDocument(
-                  browserSessionId,
-                  path,
-                  item.artifactVersions?.find((file) => file.path === path)?.version,
-                )
-              }
+              onClick={() => openWorkspacePath(path)}
             >
               {path}
             </Button>

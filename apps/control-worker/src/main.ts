@@ -1,11 +1,17 @@
 import path from 'node:path';
-import { AttachmentService, LocalBlobStore } from '@trinity-harness/core';
+import { randomUUID } from 'node:crypto';
+import {
+  AttachmentService,
+  LocalBlobStore,
+  S3BlobStore,
+  readArtifactBytes,
+} from '@trinity-harness/core';
 import { PgAttachmentCatalog } from '@trinity-harness/db';
 import { telegramReportArtifact } from './telegram-format.js';
 import { createTelegramFetch } from '@trinity-harness/core';
 import { reconcileTelegramIntegrations } from './telegram-integrations.js';
 import { PgDeferredToolApprovalStore } from '@trinity-harness/db';
-import { memoryEvolutionEnvShape } from '@trinity-harness/contracts';
+import { memoryEvolutionEnvShape, workspaceStorageEnvShape } from '@trinity-harness/contracts';
 import { reconcileEmbeddings } from '@trinity-harness/memory';
 import {
   AiSdkEmbeddingGateway,
@@ -16,6 +22,8 @@ import {
   FirecrackerGuestRouter,
   guestDeploymentEnvShape,
   HttpNodeRuntime,
+  RemoteSandbox,
+  WorkspaceRevisionService,
 } from '@trinity-harness/core';
 import {
   PgEpisodeVectorStore,
@@ -30,6 +38,8 @@ import {
   PgTelegramIntegrationStore,
   PgTelegramChatStore,
   PgEnvironmentStore,
+  PgWorkspaceRevisionStore,
+  PgArtifactRevisionStore,
 } from '@trinity-harness/db';
 import {
   llmInfrastructureEnvShape,
@@ -54,6 +64,7 @@ async function main(): Promise<void> {
       ...memoryEvolutionEnvShape,
       ...llmInfrastructureEnvShape,
       ...guestDeploymentEnvShape,
+      ...workspaceStorageEnvShape,
       WORKSPACE_ROOT: z.string().min(1).optional(),
       DATABASE_URL: z.string().min(1),
       SCHEDULING_ENABLED: z.literal('true'),
@@ -113,6 +124,38 @@ async function main(): Promise<void> {
           env.FIRECRACKER_NODES,
           env.NODE_RUNTIME_TOKEN,
           env.WORKSPACE_ROOT,
+          fetch,
+          {
+            currentWorkspaceFence: async (identity) =>
+              (await workspaceCatalog.ensure(identity)).executionFence,
+            materialize: async ({ sessionId, tenantId, workspaceUri, rpc, signal }) => {
+              if (!controlWorkspaceRevisions)
+                throw new Error('Workspace revision service unavailable');
+              return controlWorkspaceRevisions.materialize({
+                workspace: { tenantId, workspaceUri },
+                sandbox: new RemoteSandbox(rpc, sessionId),
+                sessionId,
+                signal,
+              });
+            },
+            onLocalOnlyLoss: async (sessionId) => {
+              await new PgSessionStore(db).append(sessionId, [
+                {
+                  type: 'message/assistant',
+                  eventId: randomUUID(),
+                  at: new Date().toISOString(),
+                  phase: 'progress',
+                  surfaceOp: 'append',
+                  content: [
+                    {
+                      kind: 'text',
+                      text: 'The replacement VM recovered the latest durable workspace revision. Newer local-only changes were not recoverable from the lost source disk.',
+                    },
+                  ],
+                },
+              ]);
+            },
+          },
         )
       : undefined;
   const store = new PgScheduleStore(db);
@@ -197,9 +240,74 @@ async function main(): Promise<void> {
         () => console.error('[control-worker] Work notification reconciliation unavailable'),
       )
     : Promise.resolve();
+  if (env.S3_BUCKET && (!env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY))
+    throw new Error('S3 credentials are required when S3_BUCKET is configured');
+  const artifactBlobs = env.S3_BUCKET
+    ? new S3BlobStore({
+        bucket: env.S3_BUCKET,
+        region: env.S3_REGION ?? 'us-east-1',
+        endpoint: env.S3_ENDPOINT,
+        prefix: env.S3_PREFIX,
+        maxBytes: Math.max(env.WORKSPACE_MAX_FILE_BYTES, 128 * 1024 * 1024),
+        credentials: {
+          accessKeyId: env.S3_ACCESS_KEY_ID!,
+          secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+          sessionToken: env.S3_SESSION_TOKEN,
+        },
+      })
+    : env.WORKSPACE_ROOT
+      ? new LocalBlobStore(path.join(env.WORKSPACE_ROOT, '.trinity', 'blobs'))
+      : undefined;
+  const workspaceCatalog = new PgWorkspaceRevisionStore(db);
+  const artifactCatalog = new PgArtifactRevisionStore(db);
+  const controlWorkspaceRevisions = artifactBlobs
+    ? new WorkspaceRevisionService(
+        workspaceCatalog,
+        artifactCatalog,
+        artifactBlobs,
+        {
+          revisionLimit: env.WORKSPACE_REVISION_LIMIT,
+          quotaBytes: env.WORKSPACE_QUOTA_BYTES,
+          maxFileBytes: env.WORKSPACE_MAX_FILE_BYTES,
+          maxEntries: env.WORKSPACE_MAX_ENTRIES,
+          maxDepth: env.WORKSPACE_MAX_DEPTH,
+          topology: artifactBlobs.topology ?? 'single-node',
+          scratchConfigured: true,
+        },
+        new PgSessionStore(db),
+      )
+    : undefined;
   const readArtifacts =
-    env.WORKSPACE_ROOT && (env.EXECUTION_DRIVER === 'local' || guest)
-      ? privateMessageArtifacts(metaStore, env.WORKSPACE_ROOT, guest)
+    artifactBlobs && (env.EXECUTION_DRIVER === 'local' || guest)
+      ? privateMessageArtifacts(
+          metaStore,
+          env.WORKSPACE_ROOT ?? process.cwd(),
+          guest,
+          async (sessionId, artifactId, signal) => {
+            signal.throwIfAborted();
+            const meta = await metaStore.get(sessionId);
+            if (!meta?.workspaceUri || meta.closedAt) throw new Error('Workspace unavailable');
+            const catalog = await workspaceCatalog.ensure({
+              tenantId: meta.tenantId,
+              workspaceUri: meta.workspaceUri,
+            });
+            const { revision, bytes } = await readArtifactBytes(
+              artifactCatalog,
+              artifactBlobs,
+              catalog.id,
+              artifactId,
+            );
+            signal.throwIfAborted();
+            const current = await metaStore.get(sessionId);
+            if (current?.closedAt || current?.workspaceUri !== meta.workspaceUri)
+              throw new Error('Workspace access changed');
+            return {
+              filename: path.posix.basename(revision.sourcePath),
+              bytes,
+              mimeType: revision.mimeType,
+            };
+          },
+        )
       : undefined;
   const outbox = new PgPrivateMessageOutbox(
     db,
@@ -207,7 +315,7 @@ async function main(): Promise<void> {
     telegramReportArtifact,
     env.WORKSPACE_ROOT
       ? new AttachmentService(
-          new LocalBlobStore(path.join(env.WORKSPACE_ROOT, '.trinity', 'blobs')),
+          artifactBlobs!,
           new PgAttachmentCatalog(db, pool),
           new PgSessionStore(db),
         )

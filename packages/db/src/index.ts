@@ -35,3 +35,5 @@ export * from './telegram-chat-store.js';
 export * from './message-forwarding.js';
 export * from './capability-changes.js';
 export * from './companion-store.js';
+export * from './workspace-revision-store.js';
+export * from './artifact-revision-store.js';

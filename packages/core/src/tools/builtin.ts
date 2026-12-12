@@ -10,10 +10,11 @@ import { prefixCommandArgv, literalCommandArgv, matchesCommandPrefix } from './c
 import { defineTool } from './define-tool.js';
 import { classifyBashCommand, isReadOnlyBashCommand } from './bash-classifier.js';
 import { bashReferencesSensitiveFile, isSensitiveFilePath } from './sensitive-files.js';
-import { assessFileChange, assessTargetedEdit } from './file-assessment.js';
+import { assessFileChange, assessTargetedEdit, assessWorkspacePath } from './file-assessment.js';
 
 export const readFileTool = defineTool({
   name: 'read_file',
+  assess: async (args) => assessWorkspacePath(args.path),
   effectFor: (args) => ({
     kind: 'read',
     scope: 'workspace',
@@ -92,8 +93,37 @@ export const editFileTool = defineTool({
   },
 });
 
+export const deleteFileTool = defineTool({
+  name: 'delete_file',
+  assess: (args, ctx) => assessFileChange(args.path, ctx, true),
+  effectFor: (args) => ({
+    kind: 'mutation',
+    scope: 'workspace',
+    evidence: 'none',
+    ...(effectResourcePathSchema.safeParse(args.path).success
+      ? { resourcePaths: [args.path] }
+      : {}),
+  }),
+  description:
+    'Delete one regular file inside the workspace. The turn-end workspace revision retains recoverable bytes. Directories, symlinks, private model-context and paths outside the workspace are not supported.',
+  parameters: z
+    .object({ path: z.string().min(1).describe('Workspace-relative file path') })
+    .strict(),
+  execute: async (args, ctx) => {
+    if (!ctx.sandbox.removeFile) throw new Error('Workspace file deletion unavailable');
+    await ctx.sandbox.removeFile(args.path);
+    return { value: { path: args.path, deleted: true }, isError: false };
+  },
+});
+
 export const globTool = defineTool({
   name: 'glob',
+  assess: async (args) =>
+    args.pattern.startsWith('/') ||
+    args.pattern.includes('\\') ||
+    args.pattern.split('/').some((part) => part === '..' || part === 'model-context')
+      ? { decision: 'unavailable', summary: 'Glob stays outside private model-context storage.' }
+      : { decision: 'allowed', summary: '' },
   effect: { kind: 'read', scope: 'workspace', evidence: 'observation' },
   description: 'Find files in the workspace matching a glob pattern (e.g. "src/**/*.ts").',
   parameters: z.object({
@@ -199,7 +229,7 @@ export const bashTool = defineTool({
     };
   },
   description:
-    'Run a shell command via `bash -c` inside the workspace. Use read_file to inspect workspace text files; sensitive-file access through Bash is approval-gated too. Reserve Bash for executing commands, tests, builds, and other shell tasks. Commands run with a timeout; exit code 124 means killed by timeout.',
+    'Run a shell command via `bash -c` inside the workspace. Use read_file to inspect workspace text files; sensitive-file access through Bash is approval-gated too. Reserve Bash for executing commands, tests, builds, and other shell tasks. Put clones, dependency/build caches and intermediate rendering under the fixed TRINITY_SCRATCH_DIR, which is ephemeral and excluded from workspace revisions/artifacts. Commands run with a timeout; exit code 124 means killed by timeout.',
   parameters: z.object({
     command: z.string().min(1),
     timeout_ms: z

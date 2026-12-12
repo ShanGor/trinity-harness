@@ -53,6 +53,7 @@ export const PERMISSION_PRESETS = {
       bash: 'denied',
       write_file: 'ask',
       edit_file: 'ask',
+      delete_file: 'ask',
     },
     allowWorkspaceInternalBash: false,
   },

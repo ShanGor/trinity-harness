@@ -1,4 +1,4 @@
-import { memoryEvolutionEnvShape } from '@trinity-harness/contracts';
+import { memoryEvolutionEnvShape, workspaceStorageEnvShape } from '@trinity-harness/contracts';
 import {
   browserCdpEndpointSchema,
   skillDirectoriesEnvSchema,
@@ -24,6 +24,7 @@ import { DEFAULT_SYSTEM_PROMPT, loadEnv } from '@trinity-harness/shared';
 const workerEnvSchema = z.object({
   ...llmInfrastructureEnvShape,
   ...guestDeploymentEnvShape,
+  ...workspaceStorageEnvShape,
   SCHEDULING_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

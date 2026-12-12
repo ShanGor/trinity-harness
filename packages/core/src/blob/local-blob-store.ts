@@ -12,6 +12,7 @@ import { newId } from '@trinity-harness/shared';
  * workspace disk); an S3/MinIO adapter implements the same BlobStore port.
  */
 export class LocalBlobStore implements BlobStore {
+  readonly topology = 'single-node' as const;
   constructor(private readonly root: string) {}
 
   private abs(key: string): string {

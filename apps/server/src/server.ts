@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { conversationPreferencesSchema } from '@trinity-harness/contracts';
 import { registerCompanionApi } from './companion-api.js';
 import {
@@ -54,9 +55,17 @@ import {
   matchesCommandPrefix,
   MemoryAttachmentCatalog,
   hasAttachmentReference,
+  workspaceOperationId,
 } from '@trinity-harness/core';
 import type { AttachmentCatalog } from '@trinity-harness/contracts';
-import type { SandboxPort } from '@trinity-harness/contracts';
+import type {
+  SandboxPort,
+  WorkspaceRevisionPort,
+  WorkspaceRevisionStore,
+  ArtifactRevisionPort,
+  ArtifactRevisionStore,
+} from '@trinity-harness/contracts';
+import { registerWorkspaceRevisionRoutes } from './workspace-revision-api.js';
 import {
   reportDelivery,
   turnMessageProjection,
@@ -610,6 +619,72 @@ export function logEventToServerEvent(sessionId: string, event: SessionEvent): S
       return { type: 'model/usage', sessionId, usage: event.usage };
     case 'web/usage':
       return { type: 'web/usage', sessionId, usage: event.usage };
+    case 'workspace/revision_committed':
+      return {
+        type: 'workspace/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        revisionId: event.revisionId,
+        state: 'committed',
+      };
+    case 'workspace/revision_durable':
+      return {
+        type: 'workspace/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        revisionId: event.revisionId,
+        state: 'durable',
+      };
+    case 'workspace/revision_failed':
+      return {
+        type: 'workspace/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        revisionId: event.revisionId ?? event.eventId,
+        state: 'failed',
+      };
+    case 'workspace/revision_restored':
+      return {
+        type: 'workspace/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        revisionId: event.revisionId,
+        state: 'restored',
+      };
+    case 'artifact/revision_published':
+      return {
+        type: 'artifact/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        artifactId: event.artifacts[0]?.artifactId,
+        lineageId: event.artifacts[0]?.lineageId,
+        artifacts: event.artifacts.map((artifact) => ({
+          artifactId: artifact.artifactId,
+          lineageId: artifact.lineageId,
+          artifactVersion: artifact.version,
+          path: artifact.path,
+          version: artifact.hash,
+        })),
+        state: 'published',
+      };
+    case 'artifact/deleted':
+      return {
+        type: 'artifact/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        artifactId: event.artifactId,
+        lineageId: event.lineageId,
+        state: 'deleted',
+      };
+    case 'artifact/undeleted':
+      return {
+        type: 'artifact/revision',
+        sessionId,
+        workspaceId: event.workspaceId,
+        artifactId: event.artifactId,
+        lineageId: event.lineageId,
+        state: 'undeleted',
+      };
     case 'message/user':
       return {
         type: 'message/committed',
@@ -794,6 +869,10 @@ export interface ServerDeps {
   store: SessionStore;
   workspaceRoot: string;
   workspaceSandbox?: (sessionId: string, root: string) => SandboxPort;
+  workspaceRevisions?: WorkspaceRevisionPort | undefined;
+  workspaceCatalog?: WorkspaceRevisionStore | undefined;
+  artifactRevisions?: ArtifactRevisionPort | undefined;
+  artifactCatalog?: ArtifactRevisionStore | undefined;
   /** Inline mode (M1/tests): runs the Loop in this process, sandboxed to the session workspace. */
   createLoop?: (sessionId: string, workspaceRoot: string) => AgentLoop | Promise<AgentLoop>;
   /** Distributed mode (M2): enqueue turns for agent-worker. */
@@ -2964,10 +3043,91 @@ export async function buildServer(
         const sandbox = deps.workspaceSandbox(sessionId, root);
         if (!sandbox.workspaceDocument)
           return reply.code(501).send({ error: 'Runtime update required' });
-        const result = await sandbox.workspaceDocument(
-          parsed.data,
-          AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
-        );
+        if (parsed.data.operation === 'save' && req.identity?.role === 'viewer')
+          return reply.code(403).send({ error: 'Viewer accounts are read-only' });
+        const save = async () => {
+          if (
+            parsed.data.operation === 'save' &&
+            deps.workspaceRevisions &&
+            deps.workspaceCatalog &&
+            granted.meta
+          ) {
+            const request = parsed.data;
+            const revisions = deps.workspaceRevisions;
+            const catalogStore = deps.workspaceCatalog;
+            const contentHash = createHash('sha256').update(request.content).digest('hex');
+            const operationId = workspaceOperationId(
+              JSON.stringify([
+                'editor',
+                sessionId,
+                request.operationId,
+                request.path,
+                request.expectedVersion,
+                contentHash,
+              ]),
+            );
+            const identity = { tenantId: granted.meta.tenantId, workspaceUri: root };
+            const catalog = await catalogStore.ensure(identity);
+            return revisions.exclusive(catalog.id, async () => {
+              const existing = await catalogStore.findByOperation(catalog.id, operationId);
+              if (existing) {
+                if (
+                  existing.source.kind !== 'editor' ||
+                  existing.source.sessionId !== sessionId ||
+                  !['local_committed', 'durable'].includes(existing.state)
+                )
+                  throw new Error('Editor save outcome unavailable');
+                const version = await revisions.fileVersion(
+                  catalog.id,
+                  existing.id,
+                  request.path,
+                  sandbox,
+                );
+                const current = await sandbox.workspaceDocument!(
+                  { operation: 'read', path: request.path },
+                  controller.signal,
+                );
+                if (version === contentHash && current.version === version) return { version };
+                throw new Error('Editor operation is no longer available in the current workspace');
+              }
+              await revisions.beginExecution({
+                workspace: identity,
+                sandbox,
+                attemptId: operationId,
+                sessionId,
+                promptId: operationId,
+                signal: controller.signal,
+              });
+              try {
+                const saved = await sandbox.workspaceDocument!(
+                  request,
+                  AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
+                );
+                const revision = await revisions.commit({
+                  workspace: identity,
+                  sandbox,
+                  source: { kind: 'editor', sessionId, reason: `Saved ${request.path}` },
+                  operationId,
+                  signal: AbortSignal.timeout(120_000),
+                });
+                if (revision.state === 'failed')
+                  throw Object.assign(new Error('Editor revision commit failed'), {
+                    code: revision.failureCode ?? 'WORKSPACE_REVISION_FAILED',
+                  });
+                await revisions.finishExecution(catalog.id, operationId, 'completed');
+                return saved;
+              } catch (error) {
+                await revisions.finishExecution(catalog.id, operationId, 'completed');
+                throw error;
+              }
+            });
+          }
+          return sandbox.workspaceDocument!(
+            parsed.data,
+            AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
+          );
+        };
+        const result = await save();
         if (!(await authorizeSession(sessionId, req.identity, reply))) return;
         return reply
           .header('cache-control', 'private, no-store')
@@ -2991,6 +3151,16 @@ export async function buildServer(
     authorizeSession,
     workspaceRootFor,
     workspaceSandbox: deps.workspaceSandbox,
+  });
+  registerWorkspaceRevisionRoutes(app, {
+    sessionIdOf,
+    authorizeSession,
+    workspaceRootFor,
+    workspaceSandbox: deps.workspaceSandbox,
+    revisions: deps.workspaceRevisions,
+    catalog: deps.workspaceCatalog,
+    artifacts: deps.artifactRevisions,
+    artifactCatalog: deps.artifactCatalog,
   });
 
   // ---- M4: attachments & blob storage (docs/design.md §10) ------------------
@@ -3129,6 +3299,10 @@ export async function buildServer(
         return reply
           .code(403)
           .send({ error: 'model context snapshots are private runtime artifacts' });
+      if (key.split('/').includes('workspace-revisions'))
+        return reply
+          .code(403)
+          .send({ error: 'workspace revision objects require the authenticated revision API' });
       if (key.split('/').includes('browser')) {
         return reply
           .code(403)
@@ -4311,6 +4485,18 @@ export async function buildServer(
             },
           },
         };
+      case 'workspace/revision':
+      case 'artifact/revision':
+        return {
+          method: 'session/update',
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: 'session_info_update',
+              _meta: { [`trinity.${event.type}`]: event },
+            },
+          },
+        };
       case 'message/committed':
         return {
           method: 'session/update',
@@ -4323,6 +4509,12 @@ export async function buildServer(
                 'trinity.phase': event.message.phase,
                 'trinity.citationList': event.message.citationList,
                 ...(event.message.document ? { 'trinity.document': event.message.document } : {}),
+                ...(event.message.artifacts
+                  ? { 'trinity.artifacts': event.message.artifacts }
+                  : {}),
+                ...(event.message.artifactVersions
+                  ? { 'trinity.artifactVersions': event.message.artifactVersions }
+                  : {}),
               },
             },
           },

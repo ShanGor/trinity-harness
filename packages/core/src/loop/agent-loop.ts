@@ -167,6 +167,35 @@ export interface AgentLoopOptions {
   tools: ToolRegistry;
   store: SessionStore;
   workspaceRoot: string;
+  /** Root professional turns hold a workspace lock from recovery through finalization. */
+  workspaceExecution?:
+    | ((
+        run: () => Promise<TurnOutcome>,
+        context: {
+          promptSeq?: number | undefined;
+          attemptId: string;
+          signal?: AbortSignal | undefined;
+        },
+      ) => Promise<TurnOutcome>)
+    | undefined;
+  publishArtifacts?:
+    | ((input: {
+        paths: readonly string[];
+        versions: readonly { path: string; version: string }[];
+        promptId: string;
+        operationId: string;
+        signal: AbortSignal;
+      }) => Promise<void>)
+    | undefined;
+  workspaceFinalization?:
+    | ((input: {
+        sessionId: string;
+        promptId: string;
+        outcome: 'completed' | 'aborted' | 'error';
+        operationId: string;
+        signal: AbortSignal;
+      }) => Promise<void>)
+    | undefined;
   skills?: SkillRuntimePort | undefined;
   maxSteps?: number | undefined;
   execution?: TaskExecutionPort | undefined;
@@ -266,6 +295,25 @@ export class CoreAgentLoop implements AgentLoop {
     sink: EventSink,
     runOpts?: RunTurnOptions,
   ): Promise<TurnOutcome> {
+    const attemptId = newId();
+    const execute = (): Promise<TurnOutcome> =>
+      this.runInternal(sessionId, prompt, sink, runOpts, attemptId);
+    return this.opts.workspaceExecution
+      ? this.opts.workspaceExecution(execute, {
+          promptSeq: runOpts?.promptSeq,
+          attemptId,
+          signal: runOpts?.signal,
+        })
+      : execute();
+  }
+
+  private async runInternal(
+    sessionId: string,
+    prompt: string,
+    sink: EventSink,
+    runOpts?: RunTurnOptions,
+    attemptId = newId(),
+  ): Promise<TurnOutcome> {
     let signal = runOpts?.signal;
     let taskBudget: TaskBudgetScope | undefined = runOpts?.taskBudget;
     const { store, llm } = this.opts;
@@ -300,6 +348,7 @@ export class CoreAgentLoop implements AgentLoop {
       tenantId,
       permissionPolicy: runOpts?.policy,
       paidWebRetrievalAllowed: !actor?.startsWith('subagent:'),
+      workspaceRevisionsAvailable: this.opts.workspaceFinalization !== undefined,
     };
     // M5 OTel: one span per turn/step/tool/approval (design.md §17). No-op
     // without a registered SDK (@opentelemetry/api global fallthrough).
@@ -1518,7 +1567,7 @@ export class CoreAgentLoop implements AgentLoop {
           const currentTurnMutationReceipt = currentTurnEvents.some(
             (event) =>
               event.type === 'tool/call' &&
-              ['write_file', 'edit_file'].includes(event.name) &&
+              ['write_file', 'edit_file', 'delete_file'].includes(event.name) &&
               currentTurnEvents.some(
                 (result) =>
                   result.type === 'tool/result' &&
@@ -1588,7 +1637,7 @@ export class CoreAgentLoop implements AgentLoop {
               : undefined,
             'Choose the smallest action that advances an unresolved user requirement. Reuse delivered evidence; tool availability and your earlier proposals do not create requirements. Before choosing a tool, resolve the requested outcome and relevant referent from the committed request and authorized conversation, then identify the material information still missing and how obtaining it would change the answer. This is an action-selection check, not a requirement to write a plan, expose private reasoning or call another tool. For explanations, translations and summaries of supplied or earlier text, use that text directly when sufficient. Explaining an earlier statement does not require renewing its research or auditing the whole earlier answer. Do not add new claims that create their own research needs. If a material fact needed for the explanation is uncertain, make a focused lookup using the observed name or wording; do not add an unverified identity to the query. State a discovered material correction briefly without expanding into unrelated checks. Answer once the requested explanation is supported; new source URLs and unread passages alone do not create missing requirements. Batch only independently necessary calls, and inspect prerequisites before dependent work. Avoid speculative probes, artificial test files or workspace changes unrelated to the requested outcome. Delegate focused questions with stopping conditions, without taking over the parent task. Available budget and compaction are capacity controls, not reasons to expand work.',
             'For retry or continue, recover the relevant user objective and failure from authorized conversation; do not automatically execute every action previously offered. Follow current corrections and runtime policy instead of historical assistant descriptions. Clarify only when materially different interpretations remain. After failure, inspect the cause and choose an evidence-based recovery; changing tools, arguments or domains does not itself repair infrastructure. Never automatically repeat an unknown effect: safely observe its state first. Answer with supported findings and material gaps when further work would not change the answer. Strategy warnings do not certify completion or automatically end the task.',
-            'Approval protects consequential effects, not tool syntax. Reading supplied files, public research, navigation, scrolling and search need no extra user confirmation. A request to change a file authorizes its necessary edits. Before payment, deletion, unrelated overwrite, external sending/publishing, private-data disclosure or access changes, establish the exact target and consequence and whether the current user request authorizes it. Do all safe preparation first. Do not ask users to interpret commands or pixel coordinates. Unknown effect means inspect or constrain the action, not request a vague approval. Do not repeat approvals or actions merely to repair bookkeeping. Use read_blob query or nextOffset for attachments; never hunt for them in runtime caches or outside the workspace.',
+            'Approval protects consequential effects, not tool syntax. Reading supplied files, public research, navigation, scrolling and search need no extra user confirmation. Ordinary workspace file creation, editing and single-file deletion are recoverable through workspace revisions and need no routine approval; explicit read-only/ask/denied policies and sensitive-file gates still apply. Before payment, destructive shell or external deletion, external sending/publishing, private-data disclosure or access changes, establish the exact target and consequence and whether the current user request authorizes it. Do all safe preparation first. Do not ask users to interpret commands or pixel coordinates. Unknown effect means inspect or constrain the action, not request a vague approval. Do not repeat approvals or actions merely to repair bookkeeping. Use read_blob query or nextOffset for attachments; never hunt for them in runtime caches or outside the workspace.',
             !isCompanion
               ? 'Tools operate within their configured sandbox. Describe the measured user environment accurately and never seek physical host access, host credentials or an escape from a personal guest VM.'
               : undefined,
@@ -1686,9 +1735,13 @@ export class CoreAgentLoop implements AgentLoop {
                       .schemas()
                       .filter(
                         (schema) =>
-                          !['write_file', 'edit_file', 'subagent', 'lsp_rename'].includes(
-                            schema.name,
-                          ),
+                          ![
+                            'write_file',
+                            'edit_file',
+                            'delete_file',
+                            'subagent',
+                            'lsp_rename',
+                          ].includes(schema.name),
                       )
                   : gate.schemas().filter((tool) => executionVersion < 3 || tool.name !== 'task'),
             response: terminalResponse,
@@ -2335,6 +2388,32 @@ export class CoreAgentLoop implements AgentLoop {
                 ...(outcome ? { outcomeId: outcome.eventId } : {}),
               });
             }
+            const completing = phase === 'final' && reason === 'completed';
+            const checkpoint =
+              completing && (this.opts.workspaceExecution || this.opts.publishArtifacts);
+            // Close supplement admission under the append lock before snapshotting
+            // or publishing. A losing candidate must leave no revision or final text.
+            if (checkpoint) {
+              try {
+                await store.append(
+                  sessionId,
+                  [{ ...meta(), type: 'turn/finalizing', promptId, attemptId }],
+                  appendOpts,
+                );
+              } catch (error) {
+                if (error instanceof Error && 'code' in error && error.code === 'STEERING_PENDING')
+                  continue;
+                throw error;
+              }
+            }
+            if (completing)
+              await this.opts.workspaceFinalization?.({
+                sessionId,
+                promptId,
+                outcome: 'completed',
+                operationId: attemptId,
+                signal: AbortSignal.timeout(120_000),
+              });
             const finalRange = await store
               .append(
                 sessionId,
@@ -2365,7 +2444,7 @@ export class CoreAgentLoop implements AgentLoop {
                     ],
                   },
                   ...completionEvents,
-                  ...(phase === 'final' && reason === 'completed'
+                  ...(completing && !checkpoint
                     ? [
                         {
                           ...meta(),
@@ -2384,10 +2463,31 @@ export class CoreAgentLoop implements AgentLoop {
                   return null;
                 throw error;
               });
-            if (phase === 'final' && reason === 'completed') {
-              terminalCommitted = finalRange !== null;
-              if (!terminalCommitted) continue;
+            if (completing && finalRange === null) continue;
+            if (checkpoint) {
+              if (artifacts?.length)
+                await this.opts.publishArtifacts?.({
+                  paths: artifacts,
+                  versions: artifactVersions ?? [],
+                  promptId,
+                  operationId: promptId,
+                  signal: AbortSignal.timeout(120_000),
+                });
+              await store.append(
+                sessionId,
+                [
+                  {
+                    ...meta(),
+                    type: 'turn/end',
+                    timings: terminalTimings(),
+                    promptId,
+                    reason: 'completed',
+                  },
+                ],
+                appendOpts,
+              );
             }
+            if (completing) terminalCommitted = true;
             if (text.length > 0) {
               sink.emit({
                 type: 'message/assistant',
@@ -3051,6 +3151,21 @@ export class CoreAgentLoop implements AgentLoop {
           ],
           appendOpts,
         );
+      }
+      if (!terminalCommitted) {
+        try {
+          await this.opts.workspaceFinalization?.({
+            sessionId,
+            promptId,
+            outcome:
+              reason === 'aborted' ? 'aborted' : reason === 'completed' ? 'completed' : 'error',
+            operationId: attemptId,
+            signal: AbortSignal.timeout(120_000),
+          });
+        } catch (error) {
+          if (reason === 'completed') reason = 'error';
+          detail ??= `Workspace revision finalization failed: ${errorMessage(error)}`;
+        }
       }
       if (!terminalCommitted)
         await store.append(

@@ -8,6 +8,7 @@ import {
   telegramChatInputSchema,
   telegramPreferencesSchema,
   telegramToolPolicy,
+  workspaceArtifactVersionsSchema,
   type TelegramPreferences,
   type SessionEvent,
   type TelegramChatInput,
@@ -22,9 +23,13 @@ import {
   sessions,
   telegramChatTurns as turns,
   telegramConnections as connections,
+  artifactRevisions as publishedArtifacts,
+  artifactDeliveryReferences,
+  workspaceCatalog,
   users,
 } from './schema.js';
 import { PgSessionStore } from './session-store.js';
+import { pinArtifactDeliveries } from './artifact-revision-store.js';
 
 const day = 86_400_000;
 const failureText =
@@ -325,7 +330,17 @@ export class PgTelegramChatStore implements TelegramChatStore {
           .set({ state: 'cancelled' })
           .where(and(eq(turns.promptId, row.promptId), eq(turns.state, 'pending')))
           .returning();
-        if (cancelled) await this.journal(tx, cancelled, 'cancelled');
+        if (cancelled) {
+          await tx
+            .delete(artifactDeliveryReferences)
+            .where(
+              and(
+                eq(artifactDeliveryReferences.deliveryKind, 'telegram_reply'),
+                eq(artifactDeliveryReferences.deliveryId, cancelled.promptId),
+              ),
+            );
+          await this.journal(tx, cancelled, 'cancelled');
+        }
       }
       // A crash after a durable claim leaves an uncertain send. Never replay it.
       const uncertain = await tx
@@ -340,12 +355,24 @@ export class PgTelegramChatStore implements TelegramChatStore {
         )
         .returning();
       // Claim recovery is serialized by the connection lock held by the control worker.
-      for (const row of uncertain) await this.journal(tx, row, 'unknown');
+      for (const row of uncertain) {
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'telegram_reply'),
+              eq(artifactDeliveryReferences.deliveryId, row.promptId),
+            ),
+          );
+        await this.journal(tx, row, 'unknown');
+      }
       const [candidate] = await tx
         .select({
           promptId: turns.promptId,
           messageId: turns.messageId,
           sessionId: turns.sessionId,
+          workspaceUri: sessions.workspaceUri,
+          pinned: turns.artifactRevisions,
           end: events.seq,
         })
         .from(turns)
@@ -397,6 +424,14 @@ export class PgTelegramChatStore implements TelegramChatStore {
           .update(turns)
           .set({ state: 'cancelled' })
           .where(eq(turns.promptId, candidate.promptId));
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'telegram_reply'),
+              eq(artifactDeliveryReferences.deliveryId, candidate.promptId),
+            ),
+          );
         await this.journal(tx, candidate, 'cancelled');
         return null;
       }
@@ -460,10 +495,110 @@ export class PgTelegramChatStore implements TelegramChatStore {
             .update(turns)
             .set({ state: 'failed' })
             .where(eq(turns.promptId, candidate.promptId));
+          await tx
+            .delete(artifactDeliveryReferences)
+            .where(
+              and(
+                eq(artifactDeliveryReferences.deliveryKind, 'telegram_reply'),
+                eq(artifactDeliveryReferences.deliveryId, candidate.promptId),
+              ),
+            );
           await this.journal(tx, candidate, 'failed', artifacts.length);
           return null;
         }
       }
+      const responseVersions =
+        event.success && event.data.type === 'message/assistant'
+          ? event.data.artifactVersions
+          : undefined;
+      let pinnedVersions = responseVersions ?? [];
+      let publicationError = false;
+      let shouldPin = false;
+      if (artifacts?.length) {
+        const stored = candidate.pinned
+          ? workspaceArtifactVersionsSchema.parse(candidate.pinned)
+          : undefined;
+        if (stored) {
+          pinnedVersions = stored;
+          publicationError =
+            stored.length !== artifacts.length ||
+            stored.some(
+              (item) =>
+                !item.artifactId ||
+                !artifacts.includes(item.path) ||
+                responseVersions?.some(
+                  (expected) => expected.path === item.path && expected.version !== item.version,
+                ),
+            );
+          shouldPin = !publicationError;
+        } else if (candidate.workspaceUri) {
+          const published = await tx
+            .select({ artifact: publishedArtifacts })
+            .from(publishedArtifacts)
+            .innerJoin(workspaceCatalog, eq(workspaceCatalog.id, publishedArtifacts.workspaceId))
+            .where(
+              and(
+                eq(workspaceCatalog.tenantId, connection.tenantId),
+                eq(workspaceCatalog.workspaceUri, candidate.workspaceUri),
+                eq(publishedArtifacts.operationId, candidate.promptId),
+              ),
+            );
+          if (published.length) {
+            publicationError =
+              published.length !== artifacts.length ||
+              published.some(
+                (row) =>
+                  !artifacts.includes(row.artifact.sourcePath) ||
+                  responseVersions?.some(
+                    (expected) =>
+                      expected.path === row.artifact.sourcePath &&
+                      expected.version !== row.artifact.hash,
+                  ),
+              );
+            if (!publicationError) {
+              pinnedVersions = artifacts.map((path) => {
+                const row = published.find((item) => item.artifact.sourcePath === path)!.artifact;
+                return {
+                  path,
+                  version: row.hash,
+                  artifactId: row.id,
+                  lineageId: row.lineageId,
+                  artifactVersion: row.version,
+                };
+              });
+              shouldPin = true;
+            }
+          } else {
+            publicationError = responseVersions !== undefined;
+          }
+        } else {
+          publicationError = responseVersions !== undefined;
+        }
+      }
+      if (publicationError) {
+        // New-format responses name immutable versions. Without their committed
+        // publication there is no authority to read mutable workspace bytes.
+        await tx
+          .update(turns)
+          .set({ state: 'failed' })
+          .where(eq(turns.promptId, candidate.promptId));
+        await tx
+          .delete(artifactDeliveryReferences)
+          .where(
+            and(
+              eq(artifactDeliveryReferences.deliveryKind, 'telegram_reply'),
+              eq(artifactDeliveryReferences.deliveryId, candidate.promptId),
+            ),
+          );
+        await this.journal(tx, candidate, 'failed', artifacts?.length ?? 0);
+        return null;
+      }
+      if (shouldPin)
+        await pinArtifactDeliveries(tx, {
+          deliveryKind: 'telegram_reply',
+          deliveryId: candidate.promptId,
+          revisionIds: pinnedVersions.flatMap((item) => (item.artifactId ? [item.artifactId] : [])),
+        });
       const text =
         event.success && event.data.type === 'message/assistant'
           ? event.data.content
@@ -474,6 +609,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
         .update(turns)
         .set({
           state: 'dispatching',
+          artifactRevisions: pinnedVersions.some((item) => item.artifactId) ? pinnedVersions : null,
           nextAt: new Date(+at + (artifacts?.length ? 180_000 : 60_000)),
         })
         .where(eq(turns.promptId, candidate.promptId));
@@ -491,9 +627,7 @@ export class PgTelegramChatStore implements TelegramChatStore {
         messageId: candidate.messageId,
         sessionId: candidate.sessionId,
         ...(artifacts?.length ? { artifacts } : {}),
-        ...(event.success && event.data.type === 'message/assistant' && event.data.artifactVersions
-          ? { artifactVersions: event.data.artifactVersions }
-          : {}),
+        ...(pinnedVersions.length ? { artifactVersions: pinnedVersions } : {}),
         ...(event.success && event.data.type === 'message/assistant' && event.data.report
           ? reportDelivery(text, event.data.report)
           : { text: text.trim() || failureText }),
@@ -551,7 +685,18 @@ export class PgTelegramChatStore implements TelegramChatStore {
         .set(outcome)
         .where(and(eq(turns.promptId, promptId), eq(turns.state, 'dispatching')))
         .returning();
-      if (settled) await this.journal(tx, settled, outcome.state);
+      if (settled) {
+        if (outcome.state !== 'pending')
+          await tx
+            .delete(artifactDeliveryReferences)
+            .where(
+              and(
+                eq(artifactDeliveryReferences.deliveryKind, 'telegram_reply'),
+                eq(artifactDeliveryReferences.deliveryId, promptId),
+              ),
+            );
+        await this.journal(tx, settled, outcome.state);
+      }
     });
   }
 }

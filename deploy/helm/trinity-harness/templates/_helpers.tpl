@@ -29,6 +29,14 @@ envFrom:
       name: {{ include "trinity-harness.fullname" . }}-secret
 {{- end -}}
 
+{{/* S3 credentials are attached only to workloads that directly access BlobStore. */}}
+{{- define "trinity-harness.s3EnvFrom" -}}
+{{- if .Values.config.s3Bucket }}
+- secretRef:
+    name: {{ include "trinity-harness.fullname" . }}-s3-secret
+{{- end }}
+{{- end -}}
+
 {{/* Hardened container securityContext (docs/design.md §12.3). */}}
 {{- define "trinity-harness.securityContext" -}}
 securityContext:

@@ -5,6 +5,22 @@
 
 ## Current milestone: M6 — Extensibility (next)
 
+### Workspace review follow-up — 2026-12-12
+
+- Applied migrations `0050` and `0051` to local PostgreSQL. Turn execution and editor saves share a workspace lock through finalization. The guest drains stale operations before admitting a newer execution. The finalization checkpoint serializes steering with publication.
+- New manifests include the change-list digest. Restores retain durable safety and result revisions. Interrupted eviction keeps pending hashes for a later cleanup pass. PostgreSQL tests cover delivery pins, missing publication, purge failure and retry.
+- The replacement-directory test interrupts recovery after manifest installation. A private marker allows recovery to install missing files without replacing conflicting content.
+- Local verification passed with 2,340 tests and 122 skips. Typecheck, lint, changed TypeScript formatting, Web build and migration generation passed. The local database matched all 52 journal hashes and all 475 snapshot column names and nullability settings.
+- Helm fixture rendering limits S3 Secret references to the server, agent worker and control worker. Live object storage, guest replacement, concurrent editor and external delivery checks remain open in the release checklist.
+
+### Workspace revisions and immutable artifact delivery — 2026-12-11
+
+- Implemented the target storage model from `improve-20261211-workspace.md`: stable PG workspace/revision catalogs, complete fixed-script snapshots including Bash writes/deletes, local/durable states, bounded retries, safe retention, per-workspace locking and replacement-workspace materialization. Added per-session scratch quotas and fixed `TRINITY_SCRATCH_DIR` for local/guest execution.
+- Removed request-text file authority under `workspace-write`; added recoverable single-file `delete_file` while retaining explicit `read-only`/`ask`/`denied`, sensitive paths, containment and private `model-context`. Added the model `revision` tool and authenticated Web/API timeline, diff and restore.
+- Added immutable artifact lineage/revision publication for accepted final responses, explicit messages, manual forwarding and Telegram reply claims. Delivery retries retain pinned IDs/bytes. Implemented independent version/lineage tombstones, undelete, active-delivery conflicts and reference-checked GC. Added local single-node and SigV4 S3/MinIO shared BlobStore adapters; credentials remain control-plane-only.
+- Generated, reviewed and applied migration `0049` to the configured local development database. Local and RemoteSandbox fixtures cover Bash/mode/binary/delete capture, complete restore and no visible partial revision. Service tests cover durable offload, replacement-directory materialization, safety restore, pinned artifact reads and undelete/restore. Offline S3 tests cover signing and immutable conflicts.
+- Repository verification after implementation: **2,292 passed, 122 skipped** across 234 passed/19 skipped test files; full workspace typecheck and ESLint passed. These results establish source mechanisms only. Matching rollout, real S3/MinIO, deployed Firecracker fixed-script/fresh-generation materialization, shared-workspace editor conflicts, live Telegram retries and real-model behavior remain open acceptance gates. No production deployment or live external send was performed.
+
 ### Kimi empty Browser arguments follow-up — 2026-12-10
 
 - Reproduced the post-deployment `browser({})` failure using the retried turn’s

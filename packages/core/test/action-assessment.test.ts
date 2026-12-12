@@ -17,11 +17,12 @@ import { FakeLLM, FakeSandbox, textChunks, toolCallThenFinish } from '../src/tes
 const ctx: ToolContextInput = {
   sessionId: 's',
   workspaceRoot: '/ws',
+  workspaceRevisionsAvailable: true,
   permissionPolicy: parsePermissionPolicy('workspace-write'),
 };
 
 describe('effect preflight', () => {
-  it('protects existing content but permits new files and explicitly requested named edits', async () => {
+  it('allows recoverable workspace writes independently of request wording', async () => {
     const sandbox = new FakeSandbox();
     sandbox.files.set('report.txt', 'old content');
     const core = new CoreToolRegistry(sandbox);
@@ -34,18 +35,18 @@ describe('effect preflight', () => {
       args: { path: 'report.txt', content: 'replacement' },
     };
     expect(await registry.assess(call, ctx)).toMatchObject({
-      decision: 'ask',
+      decision: 'allowed',
       summary: expect.stringContaining('report.txt'),
     });
-    expect((await registry.execute(call, ctx)).isError).toBe(true);
-    expect(sandbox.files.get('report.txt')).toBe('old content');
+    expect((await registry.execute(call, ctx)).isError).toBe(false);
+    expect(sandbox.files.get('report.txt')).toBe('replacement');
     expect(
       (await registry.assess(call, { ...ctx, userRequest: 'Update report.txt with the findings' }))
         .decision,
     ).toBe('allowed');
     expect(
       (await registry.assess(call, { ...ctx, userRequest: 'Do not update report.txt' })).decision,
-    ).toBe('ask');
+    ).toBe('allowed');
     expect(
       (await registry.assess({ ...call, args: { path: 'new.txt', content: 'new' } }, ctx)).decision,
     ).toBe('allowed');
@@ -60,7 +61,13 @@ describe('effect preflight', () => {
           ctx,
         )
       ).decision,
-    ).toBe('ask');
+    ).toBe('allowed');
+    const explicitAsk = new PolicyToolRegistry(core, {
+      ...ctx.permissionPolicy!,
+      tools: { write_file: 'ask', edit_file: 'ask' },
+    });
+    expect((await explicitAsk.assess(call, ctx)).decision).toBe('ask');
+    expect((await explicitAsk.execute(call, ctx)).isError).toBe(true);
   });
 
   it('fails closed on preflight failure and cannot override explicit denial', async () => {
@@ -181,7 +188,7 @@ describe('effect preflight', () => {
   });
 });
 
-it('does not turn alternate path spellings or a different named file into overwrite authority', async () => {
+it('rejects alternate path spellings without inferring authority from named files', async () => {
   const sandbox = new FakeSandbox();
   sandbox.files.set('report.txt', 'keep');
   const core = new CoreToolRegistry(sandbox);
@@ -199,7 +206,7 @@ it('does not turn alternate path spellings or a different named file into overwr
         { ...ctx, userRequest: 'Update my-report.txt' },
       )
     ).decision,
-  ).toBe('ask');
+  ).toBe('allowed');
   expect(
     (
       await gate.assess(
@@ -207,7 +214,7 @@ it('does not turn alternate path spellings or a different named file into overwr
         { ...ctx, userRequest: 'Update app.ts and read report.txt' },
       )
     ).decision,
-  ).toBe('ask');
+  ).toBe('allowed');
   expect(sandbox.files.get('report.txt')).toBe('keep');
 });
 
@@ -238,7 +245,7 @@ it('reuses exact current-command authority while respecting explicit asks and se
   ).toBe('ask');
 });
 
-it('permits targeted edits for an implementation request while protecting full-file replacement', async () => {
+it('permits targeted and whole-file edits without lexical request inference', async () => {
   const sandbox = new FakeSandbox();
   sandbox.files.set('src/app.ts', 'const old = 1;\nexport { old };');
   const core = new CoreToolRegistry(sandbox);
@@ -255,7 +262,7 @@ it('permits targeted edits for an implementation request while protecting full-f
   };
   expect((await gate.assess(call, requested)).decision).toBe('allowed');
   expect((await gate.assess(call, { ...ctx, userRequest: 'Review this code' })).decision).toBe(
-    'ask',
+    'allowed',
   );
   expect(
     (
@@ -271,7 +278,7 @@ it('permits targeted edits for an implementation request while protecting full-f
         requested,
       )
     ).decision,
-  ).toBe('ask');
+  ).toBe('allowed');
   expect(
     (await gate.assess({ ...call, args: { ...call.args, new_text: '' } }, requested)).decision,
   ).toBe('allowed');

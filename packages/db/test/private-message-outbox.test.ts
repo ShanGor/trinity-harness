@@ -181,8 +181,8 @@ describe.skipIf(!url)('Private message outbox', () => {
       {
         state: mode === 'missing' ? 'failed' : 'unknown',
         attempts: 1,
-        text: null,
-        artifacts: null,
+        text: mode === 'missing' ? message.text : null,
+        artifacts: mode === 'missing' ? ['report.md'] : null,
       },
     ]);
   });

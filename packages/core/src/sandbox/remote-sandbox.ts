@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { workspaceArchiveScript } from './workspace-archive-script.js';
 import { workspaceDocumentScript } from './workspace-document-script.js';
+import { workspaceRevisionScript } from './workspace-revision-script.js';
+import { workspaceDeleteScript } from './workspace-delete-script.js';
 import {
+  workspaceRevisionRequestSchema,
+  workspaceRevisionResultSchema,
+  type WorkspaceRevisionRequest,
+  type WorkspaceRevisionResult,
   workspaceDocumentRequestSchema,
   workspaceDocumentSchema,
   type WorkspaceDocumentRequest,
@@ -52,23 +58,31 @@ function options(opts?: ExecOptions): {
   };
 }
 export class RemoteSandbox implements SandboxPort {
+  private workspaceFence?: number;
+
   constructor(
     private readonly rpc: GuestRequestPort,
     private readonly sessionId: string,
     private readonly signal?: AbortSignal,
   ) {}
+  setWorkspaceFence(fence: number): void {
+    this.workspaceFence = fence;
+  }
   withSignal(signal?: AbortSignal): SandboxPort {
-    return new RemoteSandbox(
+    const sandbox = new RemoteSandbox(
       this.rpc,
       this.sessionId,
       this.signal && signal ? AbortSignal.any([this.signal, signal]) : (this.signal ?? signal),
     );
+    if (this.workspaceFence !== undefined) sandbox.setWorkspaceFence(this.workspaceFence);
+    return sandbox;
   }
   private call(op: GuestOperation, signal?: AbortSignal): Promise<GuestValue> {
     return this.rpc.call(
       this.sessionId,
       op,
       this.signal && signal ? AbortSignal.any([this.signal, signal]) : (this.signal ?? signal),
+      this.workspaceFence,
     );
   }
   async exec(command: string, opts?: ExecOptions): Promise<ExecResult> {
@@ -150,7 +164,18 @@ export class RemoteSandbox implements SandboxPort {
     result(await this.call({ kind: 'write', path, content }), 'ok');
   }
   async removeFile(path: string): Promise<void> {
-    result(await this.call({ kind: 'remove', path }), 'ok');
+    const result = await this.execArgv(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        workspaceDeleteScript,
+        JSON.stringify({ operation: 'delete', path }),
+      ],
+      { maxOutputBytes: 64 * 1024, timeoutMs: 30_000 },
+    );
+    if (result.exitCode !== 0 || result.outputOverflow)
+      throw new Error(result.stderr || 'Workspace file deletion failed');
   }
   async editFile(path: string, oldText: string, newText: string): Promise<EditFileResult> {
     const response = result(await this.call({ kind: 'edit', path, oldText, newText }), 'edit');
@@ -177,6 +202,26 @@ export class RemoteSandbox implements SandboxPort {
       throw new Error('Workspace entry unavailable');
     return JSON.parse(response.stdout);
   }
+  async workspaceRevision(
+    request: WorkspaceRevisionRequest,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceRevisionResult> {
+    workspaceRevisionRequestSchema.parse(request);
+    const result = await this.execArgv(
+      'node',
+      [
+        '--input-type=module',
+        '-e',
+        workspaceRevisionScript,
+        ...(JSON.stringify(request).match(/[\s\S]{1,4000}/gu) ?? []),
+      ],
+      { maxOutputBytes: 2 * 1024 * 1024, timeoutMs: 120_000, signal },
+    );
+    if (result.exitCode !== 0 || result.outputOverflow)
+      throw new Error(result.stderr || 'Workspace revision operation failed');
+    return workspaceRevisionResultSchema.parse(JSON.parse(result.stdout));
+  }
+
   async workspaceDocument(
     request: WorkspaceDocumentRequest,
     signal?: AbortSignal,

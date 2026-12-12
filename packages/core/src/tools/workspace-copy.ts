@@ -16,7 +16,7 @@ export function workspaceCopyPaths(command: string): [string, string] | undefine
         path.startsWith('-') ||
         path.startsWith('/') ||
         posix.normalize(path) !== path ||
-        path.split('/').some((part) => part === '..' || part === '.') ||
+        path.split('/').some((part) => part === '..' || part === '.' || part === 'model-context') ||
         Array.from(path).some((char) => char.charCodeAt(0) < 32),
     )
   )

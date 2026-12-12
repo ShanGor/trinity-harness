@@ -73,7 +73,25 @@ it.each([false, true])(
       () => final(),
     );
     const emitted: unknown[] = [];
-    const loop = new CoreAgentLoop({ llm, tools, store, model: 'fake', workspaceRoot: '/ws' });
+    const loop = new CoreAgentLoop({
+      workspaceExecution: async (run) => run(),
+      workspaceFinalization: async () => {
+        expect((await store.load('s')).at(-1)?.type).toBe('turn/finalizing');
+      },
+      publishArtifacts: async (input) => {
+        expect(input.paths).toEqual([path]);
+        const events = await store.load('s');
+        expect(events.some((e) => e.type === 'message/assistant' && e.phase === 'final')).toBe(
+          true,
+        );
+        expect(events.some((e) => e.type === 'turn/end')).toBe(false);
+      },
+      llm,
+      tools,
+      store,
+      model: 'fake',
+      workspaceRoot: '/ws',
+    });
     expect(
       await loop.run('s', '生成 HTML 报告', { emit: (e) => emitted.push(e) }, { promptSeq: 1 }),
     ).toMatchObject({ reason: 'completed' });
@@ -106,6 +124,7 @@ it('retains explicit candidate artifacts across verification repair and a replac
     () => final(),
   );
   const loop = new CoreAgentLoop({
+    workspaceFinalization: async () => undefined,
     llm,
     tools,
     store,

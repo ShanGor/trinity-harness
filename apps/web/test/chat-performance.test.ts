@@ -33,6 +33,7 @@ const fake = vi.hoisted(() => ({
     workspacePath: 'uploads/source.ts',
   })),
   sendPrompt: vi.fn(async () => undefined),
+  shareBack: vi.fn(async () => undefined),
   reviseMessage: vi.fn(async () => undefined),
   removeMessage: vi.fn(async () => undefined),
   stopAndWait: vi.fn(async () => undefined),
@@ -128,6 +129,7 @@ vi.mock('@trinity-harness/client-acp', () => ({
     getTimeline = fake.getTimeline;
     uploadAttachment = fake.uploadAttachment;
     sendPrompt = fake.sendPrompt;
+    shareBack = fake.shareBack;
     reviseMessage = fake.reviseMessage;
     removeMessage = fake.removeMessage;
     messageDeliveries = async () => [];
@@ -221,6 +223,7 @@ beforeEach(async () => {
   fake.createSession.mockReset().mockResolvedValue('new-session');
   fake.uploadAttachment.mockClear();
   fake.sendPrompt.mockClear();
+  fake.shareBack.mockClear();
   fake.reviseMessage.mockReset().mockResolvedValue(undefined);
   fake.removeMessage.mockReset().mockResolvedValue(undefined);
   fake.stopAndWait.mockReset().mockResolvedValue(undefined);
@@ -1159,6 +1162,85 @@ describe('chat typing and streaming performance', () => {
     await click(container.querySelector('[aria-label="Session settings"]'));
     await click(container.querySelectorAll('.history-title')[1]!);
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('creates a related conversation from a history item without opening it first', async () => {
+    await click(container.querySelector('.history-title'));
+    expect(container.querySelector('#conversation-actions')?.textContent).not.toContain(
+      'Create related conversation',
+    );
+    fake.getTimeline.mockReset().mockResolvedValue({
+      events: [
+        {
+          type: 'message/committed',
+          sessionId: 's1',
+          message: {
+            id: '00000000-0000-4000-8000-000000000011',
+            role: 'user',
+            content: 'Use this as the related brief',
+          },
+        },
+      ],
+      lastSeq: 1,
+      nextBefore: null,
+    });
+    await click(container.querySelector('[aria-label="Actions for Conversation 1"]'));
+    const create = [
+      ...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]'),
+    ].find((item) => item.textContent === 'Create related conversation');
+    await click(create ?? null);
+    expect(fake.getTimeline).toHaveBeenCalledWith('s1', undefined);
+    expect(container.querySelector('textarea')?.value).toBe('Use this as the related brief');
+    await click(container.querySelector('.ant-sender-actions-btn'));
+    expect(fake.createSession).toHaveBeenCalledWith(
+      'Use this as the related brief',
+      'workspace-write',
+      undefined,
+      expect.objectContaining({ originSessionId: 's1' }),
+    );
+  });
+
+  it('shares the latest completed answer from a history item without switching conversations', async () => {
+    await click(container.querySelector('.history-title'));
+    await emit({
+      type: 'message/committed',
+      sessionId: 's0',
+      message: {
+        id: '00000000-0000-4000-8000-000000000012',
+        role: 'assistant',
+        phase: 'final',
+        content: 'Active answer',
+      },
+    });
+    expect(container.querySelector('#conversation-actions')?.textContent).not.toContain(
+      'Share answer link',
+    );
+    fake.getTimeline.mockReset().mockResolvedValue({
+      events: [
+        {
+          type: 'message/committed',
+          sessionId: 's1',
+          message: {
+            id: '00000000-0000-4000-8000-000000000013',
+            role: 'assistant',
+            phase: 'final',
+            content: 'Answer from history',
+          },
+        },
+      ],
+      lastSeq: 1,
+      nextBefore: null,
+    });
+    await click(container.querySelector('[aria-label="Actions for Conversation 1"]'));
+    const share = [
+      ...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) [role="menuitem"]'),
+    ].find((item) => item.textContent === 'Share answer link');
+    await click(share ?? null);
+    expect(fake.getTimeline).toHaveBeenCalledWith('s1', undefined);
+    expect(fake.shareBack).toHaveBeenCalledWith('s1', '00000000-0000-4000-8000-000000000013');
+    expect(container.querySelector('.history-title[aria-current="true"]')?.textContent).toBe(
+      'Conversation 0',
+    );
   });
 
   it('starts with history collapsed on phones and lets the user restore it', async () => {

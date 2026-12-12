@@ -16,7 +16,15 @@ export const workspaceArtifactsSchema = z
   .refine((paths) => new Set(paths).size === paths.length);
 
 export const workspaceArtifactVersionsSchema = z
-  .array(z.object({ path: workspacePathSchema, version: z.string().regex(/^[a-f0-9]{64}$/) }))
+  .array(
+    z.object({
+      path: workspacePathSchema,
+      version: z.string().regex(/^[a-f0-9]{64}$/),
+      artifactId: z.uuid().optional(),
+      lineageId: z.uuid().optional(),
+      artifactVersion: z.number().int().positive().optional(),
+    }),
+  )
   .max(4);
 export type WorkspaceArtifactVersions = z.infer<typeof workspaceArtifactVersionsSchema>;
 
@@ -34,7 +42,9 @@ export const sendMessageParametersSchema = z
     sendAt: z.iso.datetime().optional(),
     deferApproval: z.literal(true).optional(),
     artifacts: privateMessageArtifactsSchema
-      .describe('Up to four workspace document paths. Delivery uses the latest files.')
+      .describe(
+        'Up to four workspace document paths. Admission pins immutable artifact revisions for delivery and retries.',
+      )
       .optional(),
     text: z
       .string()
@@ -54,7 +64,7 @@ export function privateMessageApprovalSummary(
 ): string {
   const when = message.sendAt ? ` at ${message.sendAt}` : '';
   const files = message.artifacts?.length
-    ? `\n\nAttach the latest files at delivery:\n${message.artifacts.map((path) => `- ${path}`).join('\n')}`
+    ? `\n\nAttach immutable revisions of these workspace files; retries retain the same versions:\n${message.artifacts.map((path) => `- ${path}`).join('\n')}`
     : '';
   const response = message.responsePromptId
     ? `\n\nAttach the committed report from response request ${message.responsePromptId}.`
@@ -140,6 +150,12 @@ export interface PrivateMessageArtifact {
   filename: string;
   document: Blob;
 }
+
+export type PreparePrivateMessageArtifacts = (
+  source: PrivateMessageSource,
+  paths: readonly string[],
+  expectedVersions?: readonly { path: string; version: string }[],
+) => Promise<WorkspaceArtifactVersions>;
 
 export type ReadPrivateMessageArtifacts = (
   source: Pick<PrivateMessageSource, 'sessionId' | 'tenantId' | 'userId'> & {

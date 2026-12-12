@@ -26,7 +26,8 @@ export class FakeSandbox implements SandboxPort {
     return bytes;
   }
   async removeFile(path: string): Promise<void> {
-    this.binaryFiles.delete(path);
+    if (!this.binaryFiles.delete(path) && !this.files.delete(path))
+      throw new Error(`ENOENT: ${path}`);
   }
   execHandler: (command: string) => ExecResult = (command) => ({
     stdout: '',

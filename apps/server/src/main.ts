@@ -15,7 +15,11 @@ import {
 } from '@trinity-harness/memory';
 import { AiSdkEmbeddingGateway } from '@trinity-harness/core';
 import { PgMemoryEvolutionStore, PgEpisodeVectorStore } from '@trinity-harness/db';
-import type { PersonalContextPort, SemanticRecallPort } from '@trinity-harness/contracts';
+import type {
+  PersonalContextPort,
+  PrivateMessageSource,
+  SemanticRecallPort,
+} from '@trinity-harness/contracts';
 import { createCalendarPush } from '@trinity-harness/core';
 import { createCalendarTool } from '@trinity-harness/core';
 import { PgCalendarStore } from '@trinity-harness/db';
@@ -46,6 +50,7 @@ import {
 import { PersonalContext } from '@trinity-harness/core';
 import { PgMemoryStore, PgConversationIndex } from '@trinity-harness/db';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -73,8 +78,14 @@ import {
   SkillRuntime,
   resolveWebResearchSessionPreference,
   editFileTool,
+  deleteFileTool,
+  WorkspaceRevisionService,
+  workspaceOperationId,
+  ArtifactRevisionService,
+  createRevisionTool,
   globTool,
   LocalBlobStore,
+  S3BlobStore,
   LocalSandbox,
   LspService,
   makeDiagnosticsAugment,
@@ -99,6 +110,8 @@ import {
   PgWebResearchBindingStore,
   PgWebResearchRateLimiter,
   PgUserStore,
+  PgWorkspaceRevisionStore,
+  PgArtifactRevisionStore,
   PgLlmConfigurationStore,
   PgLlmProviderOperations,
 } from '@trinity-harness/db';
@@ -179,12 +192,16 @@ async function main(): Promise<void> {
   const assemblyFor = (root: string, sessionId: string): RootAssembly => {
     if (env.EXECUTION_DRIVER === 'firecracker' && !guestRouter)
       throw new Error('Guest execution routing unavailable');
-    const key = guestRouter ? sessionId : root;
+    const key = sessionId;
     let assembly = assemblies.get(key);
     if (!assembly) {
       const sandbox: SandboxPort = guestRouter
         ? new RemoteSandbox(guestRouter, sessionId)
-        : new LocalSandbox(root, { envMode: env.SANDBOX_ENV_MODE });
+        : new LocalSandbox(root, {
+            envMode: env.SANDBOX_ENV_MODE,
+            scratchRoot: path.join(env.SCRATCH_ROOT, sessionId),
+            scratchQuotaBytes: env.SCRATCH_QUOTA_BYTES,
+          });
       const catalog = guestRouter ? new RemoteSkillCatalog(guestRouter, sessionId) : skillCatalog;
       const sessionLsp =
         guestRouter && env.LSP_ENABLED
@@ -195,6 +212,25 @@ async function main(): Promise<void> {
             })
           : lsp;
       const registry = new CoreToolRegistry(sandbox);
+      if (workspaceRevisions && workspaceCatalog)
+        registry.register(
+          createRevisionTool({
+            revisions: workspaceRevisions,
+            sessionId,
+            resolve: async () => {
+              const meta = await auth?.metas.get(sessionId);
+              if (!meta) throw new Error('Workspace owner unavailable');
+              const catalog = await workspaceCatalog!.ensure({
+                tenantId: meta.tenantId,
+                workspaceUri: root,
+              });
+              return {
+                workspace: { tenantId: meta.tenantId, workspaceUri: root },
+                workspaceId: catalog.id,
+              };
+            },
+          }),
+        );
       const skills = new SkillRuntime(catalog, store, {
         browserCdpEndpoint: env.BROWSER_CDP_ENDPOINT,
         managedBrowser: env.BROWSER_DRIVER === 'zendriver',
@@ -243,7 +279,14 @@ async function main(): Promise<void> {
             : undefined,
         }),
       );
-      for (const tool of [readFileTool, writeFileTool, editFileTool, globTool, bashTool]) {
+      for (const tool of [
+        readFileTool,
+        writeFileTool,
+        editFileTool,
+        deleteFileTool,
+        globTool,
+        bashTool,
+      ]) {
         registry.register(tool);
       }
       registry.register(createReadBlobTool(blobStore, attachmentReader, store));
@@ -309,6 +352,7 @@ async function main(): Promise<void> {
               readFileTool,
               writeFileTool,
               editFileTool,
+              deleteFileTool,
               globTool,
               bashTool,
               createReadBlobTool(blobStore, attachmentReader, store),
@@ -402,7 +446,22 @@ async function main(): Promise<void> {
 
   // M4: blob store backs attachments (upload endpoint) and spilled results.
   // Shares the workspace disk with the agent-worker (single-node topology).
-  const blobStore = new LocalBlobStore(path.join(env.WORKSPACE_ROOT, '.trinity', 'blobs'));
+  if (env.S3_BUCKET && (!env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY))
+    throw new Error('S3 credentials are required when S3_BUCKET is configured');
+  const blobStore = env.S3_BUCKET
+    ? new S3BlobStore({
+        bucket: env.S3_BUCKET,
+        region: env.S3_REGION ?? 'us-east-1',
+        endpoint: env.S3_ENDPOINT,
+        prefix: env.S3_PREFIX,
+        maxBytes: Math.max(env.WORKSPACE_MAX_FILE_BYTES, 128 * 1024 * 1024),
+        credentials: {
+          accessKeyId: env.S3_ACCESS_KEY_ID!,
+          secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+          sessionToken: env.S3_SESSION_TOKEN,
+        },
+      })
+    : new LocalBlobStore(path.join(env.WORKSPACE_ROOT, '.trinity', 'blobs'));
   let attachmentCatalog: AttachmentCatalog = new MemoryAttachmentCatalog();
   const attachmentReader: AttachmentReader = {
     get: (sessionId, uri) =>
@@ -554,6 +613,102 @@ async function main(): Promise<void> {
     }
     return new CoreAgentLoop({
       ...m4LoopExtras(workspaceRoot, sessionId, companionRegistry),
+      workspaceExecution:
+        !isCompanion && workspaceRevisions && workspaceCatalog && owner
+          ? async (run, execution) => {
+              const identity = { tenantId: owner.tenantId, workspaceUri: workspaceRoot };
+              const catalog = await workspaceCatalog!.ensure(identity);
+              const admitted = execution.promptSeq
+                ? (
+                    await store.loadRange(sessionId, {
+                      afterSeq: execution.promptSeq - 1,
+                      toSeq: execution.promptSeq,
+                    })
+                  )[0]?.event
+                : undefined;
+              const promptId =
+                admitted?.type === 'message/user'
+                  ? admitted.eventId
+                  : admitted?.type === 'prompt/queued'
+                    ? admitted.promptId
+                    : undefined;
+              if (!promptId) throw new Error('Committed prompt identity unavailable');
+              const sandbox = assemblyFor(workspaceRoot, sessionId).sandbox;
+              return workspaceRevisions!.exclusive(catalog.id, async () => {
+                await workspaceRevisions!.beginExecution({
+                  workspace: identity,
+                  sandbox,
+                  attemptId: execution.attemptId,
+                  sessionId,
+                  promptId,
+                });
+                try {
+                  const outcome = await run();
+                  const revision = await workspaceCatalog!.findByOperation(
+                    catalog.id,
+                    execution.attemptId,
+                  );
+                  await workspaceRevisions!.finishExecution(
+                    catalog.id,
+                    execution.attemptId,
+                    outcome.waitingForApproval === true && !revision ? 'released' : 'completed',
+                  );
+                  return outcome;
+                } catch (error) {
+                  await workspaceRevisions!.finishExecution(
+                    catalog.id,
+                    execution.attemptId,
+                    'completed',
+                  );
+                  throw error;
+                }
+              });
+            }
+          : undefined,
+      publishArtifacts:
+        !isCompanion && artifactRevisions && owner
+          ? async (input) => {
+              await artifactRevisions!.publish({
+                workspace: { tenantId: owner.tenantId, workspaceUri: workspaceRoot },
+                sandbox: assemblyFor(workspaceRoot, sessionId).sandbox,
+                operationId: input.operationId,
+                source: {
+                  kind: 'publish',
+                  checkpoint: 'final_response',
+                  sessionId,
+                  promptId: input.promptId,
+                },
+                files: input.paths.map((path) => ({
+                  path,
+                  version: input.versions.find((item) => item.path === path)?.version,
+                })),
+                signal: input.signal,
+              });
+            }
+          : undefined,
+      workspaceFinalization:
+        !isCompanion && workspaceRevisions && workspaceCatalog && owner
+          ? async (input) => {
+              const identity = { tenantId: owner.tenantId, workspaceUri: workspaceRoot };
+              await workspaceCatalog!.ensure(identity);
+              const revision = await workspaceRevisions!.commit({
+                workspace: identity,
+                sandbox: assemblyFor(workspaceRoot, sessionId).sandbox,
+                source: {
+                  kind: 'turn',
+                  sessionId,
+                  promptId: input.promptId,
+                  reason: input.outcome,
+                },
+                operationId: input.operationId,
+                signal: input.signal,
+              });
+              if (revision.state === 'failed')
+                throw Object.assign(new Error('Workspace revision commit failed'), {
+                  code: revision.failureCode ?? 'WORKSPACE_REVISION_FAILED',
+                });
+            }
+          : undefined,
       context,
       // Inline mode keeps turns in-process; diagnostics injection mirrors the
       // worker assembly (docs/design.md §9).
@@ -566,6 +721,10 @@ async function main(): Promise<void> {
 
   const readinessProbes: Array<() => Promise<unknown>> = [];
   let messageOutbox: PgPrivateMessageOutbox | undefined;
+  let workspaceCatalog: PgWorkspaceRevisionStore | undefined;
+  let workspaceRevisions: WorkspaceRevisionService | undefined;
+  let artifactCatalog: PgArtifactRevisionStore | undefined;
+  let artifactRevisions: ArtifactRevisionService | undefined;
   let manualMessages: PgMessageForwarding | undefined;
   let capabilityChanges: PgCapabilityChanges | undefined;
   let queue: RedisTurnQueue | undefined;
@@ -596,6 +755,7 @@ async function main(): Promise<void> {
   let mediaTokens: MediaTokenPort | undefined;
   let mediaGateway: MediaGatewayPort | undefined;
   let teams: PgTeamStore | undefined;
+  let workspaceLockPool: ReturnType<typeof createPool> | undefined;
   let runPool: ReturnType<typeof createPool> | undefined;
   let sessionRuns: PgSessionRuns | undefined;
   let schedules: PgScheduleStore | undefined;
@@ -610,6 +770,9 @@ async function main(): Promise<void> {
   let personalContext: PersonalContextPort | undefined;
   let memoryEvolution: PgMemoryEvolutionStore | undefined;
   let semanticRecall: SemanticRecallPort | undefined;
+  const storageAbort = new AbortController();
+  let storageTimer: NodeJS.Timeout | undefined;
+  let storageRun: Promise<void> | undefined;
 
   if (databaseUrl) {
     const pool = createPool(databaseUrl);
@@ -625,6 +788,7 @@ async function main(): Promise<void> {
     }
     messageOutbox = new PgPrivateMessageOutbox(db);
     readinessProbes.push(() => pool.query('select 1'));
+    workspaceLockPool = createPool(databaseUrl);
     runPool = createPool(databaseUrl);
     attachmentCatalog = new PgAttachmentCatalog(db, runPool);
     manualMessages = new PgMessageForwarding(
@@ -678,6 +842,77 @@ async function main(): Promise<void> {
       // Turns run on the agent-worker; this process only enqueues.
       createLoop = undefined;
     }
+    workspaceCatalog = new PgWorkspaceRevisionStore(db, createDb(workspaceLockPool));
+    artifactCatalog = new PgArtifactRevisionStore(db);
+    workspaceRevisions = new WorkspaceRevisionService(
+      workspaceCatalog,
+      artifactCatalog,
+      blobStore,
+      {
+        revisionLimit: env.WORKSPACE_REVISION_LIMIT,
+        quotaBytes: env.WORKSPACE_QUOTA_BYTES,
+        maxFileBytes: env.WORKSPACE_MAX_FILE_BYTES,
+        maxEntries: env.WORKSPACE_MAX_ENTRIES,
+        maxDepth: env.WORKSPACE_MAX_DEPTH,
+        topology: blobStore.topology ?? 'single-node',
+        scratchConfigured: true,
+      },
+      store,
+    );
+    artifactRevisions = new ArtifactRevisionService(
+      artifactCatalog,
+      workspaceCatalog,
+      workspaceRevisions,
+      blobStore,
+      env.ARTIFACT_DELETED_RETENTION,
+      Math.min(env.WORKSPACE_MAX_FILE_BYTES, 5 * 1024 * 1024),
+      store,
+    );
+    const prepareMessageArtifacts = async (
+      source: PrivateMessageSource,
+      paths: readonly string[],
+      expectedVersions?: readonly { path: string; version: string }[],
+    ) => {
+      const meta = await metas.get(source.sessionId);
+      if (!meta?.workspaceUri) throw new Error('Workspace unavailable');
+      const manual = source.callId.startsWith('manual:');
+      const published = await artifactRevisions!.publish({
+        workspace: { tenantId: source.tenantId, workspaceUri: meta.workspaceUri },
+        sandbox: assemblyFor(meta.workspaceUri, source.sessionId).sandbox,
+        operationId: manual
+          ? source.callId.slice('manual:'.length)
+          : workspaceOperationId(`send:${source.sessionId}:${source.promptId}:${source.callId}`),
+        source: {
+          kind: 'publish',
+          checkpoint: manual ? 'manual_send' : 'send_message',
+          sessionId: source.sessionId,
+          promptId: source.promptId,
+        },
+        files: paths.map((path) => ({
+          path,
+          version: expectedVersions?.find((item) => item.path === path)?.version,
+        })),
+      });
+      return published.map((item) => ({
+        path: item.sourcePath,
+        version: item.hash,
+        artifactId: item.id,
+        lineageId: item.lineageId,
+        artifactVersion: item.version,
+      }));
+    };
+    messageOutbox = new PgPrivateMessageOutbox(
+      db,
+      undefined,
+      undefined,
+      undefined,
+      prepareMessageArtifacts,
+    );
+    manualMessages = new PgMessageForwarding(
+      db,
+      new AttachmentService(blobStore, attachmentCatalog, store),
+      prepareMessageArtifacts,
+    );
     if (env.SPEECH_ASR_URL && mediaTokens) {
       mediaGateway = new WeriftMediaGateway({ asrUrl: env.SPEECH_ASR_URL });
     }
@@ -702,6 +937,37 @@ async function main(): Promise<void> {
         env.FIRECRACKER_NODES,
         env.NODE_RUNTIME_TOKEN!,
         env.WORKSPACE_ROOT,
+        fetch,
+        {
+          currentWorkspaceFence: async (identity) =>
+            (await workspaceCatalog!.ensure(identity)).executionFence,
+          materialize: async ({ sessionId, tenantId, workspaceUri, rpc, signal }) => {
+            if (!workspaceRevisions) throw new Error('Workspace revision service unavailable');
+            return workspaceRevisions.materialize({
+              workspace: { tenantId, workspaceUri },
+              sandbox: new RemoteSandbox(rpc, sessionId),
+              sessionId,
+              signal,
+            });
+          },
+          onLocalOnlyLoss: async (sessionId): Promise<void> => {
+            await store.append(sessionId, [
+              {
+                type: 'message/assistant',
+                eventId: randomUUID(),
+                at: new Date().toISOString(),
+                phase: 'progress',
+                surfaceOp: 'append',
+                content: [
+                  {
+                    kind: 'text',
+                    text: 'The replacement VM recovered the latest durable workspace revision. Newer local-only changes were not recoverable from the lost source disk.',
+                  },
+                ],
+              },
+            ]);
+          },
+        },
       );
     }
     memory = new PgMemoryStore(db);
@@ -834,7 +1100,14 @@ async function main(): Promise<void> {
       defaultPolicy,
       blobs: blobStore,
       attachmentCatalog,
-      workspaceSandbox: (sessionId, root) => assemblyFor(root, sessionId).sandbox,
+      workspaceSandbox: (sessionId, root) =>
+        guestRouter
+          ? new RemoteSandbox(guestRouter, sessionId)
+          : assemblyFor(root, sessionId).sandbox,
+      workspaceRevisions,
+      workspaceCatalog,
+      artifactRevisions,
+      artifactCatalog,
       browserInteraction: browserRuntime ?? undefined,
       browserPreview:
         browserRuntime ??
@@ -889,6 +1162,46 @@ async function main(): Promise<void> {
     { logger: true },
   );
 
+  const reconcileStorage = (): Promise<void> => {
+    storageRun ??= (async () => {
+      if (!workspaceCatalog || !workspaceRevisions || !artifactRevisions) return;
+      const due = await workspaceCatalog.dueStorageWork(new Date(), 32);
+      for (const revision of due) {
+        storageAbort.signal.throwIfAborted();
+        const catalog = await workspaceCatalog.get(revision.workspaceId);
+        const sessionId = revision.source.sessionId;
+        if (!catalog) continue;
+        if (!sessionId) {
+          await workspaceCatalog.scheduleOffload(
+            revision.id,
+            new Date('9999-12-31T23:59:59.999Z'),
+            'WORKSPACE_OFFLOAD_ROUTE_UNAVAILABLE',
+          );
+          continue;
+        }
+        await workspaceRevisions.offload(
+          revision.workspaceId,
+          revision.id,
+          assemblyFor(catalog.workspaceUri, sessionId).sandbox,
+          storageAbort.signal,
+        );
+      }
+      await artifactRevisions.collectDeleted(new Date(), 100);
+    })()
+      .catch(() => {
+        if (!storageAbort.signal.aborted)
+          console.error('[server] workspace storage reconciliation unavailable');
+      })
+      .finally(() => {
+        storageRun = undefined;
+      });
+    return storageRun;
+  };
+  if (databaseUrl && !queue) {
+    await reconcileStorage();
+    storageTimer = setInterval(() => void reconcileStorage(), 5000);
+    storageTimer.unref();
+  }
   await app.listen({ port: env.PORT, host: env.HOST });
   app.log.info(
     `trinity-harness server listening on http://${env.HOST}:${env.PORT} ` +
@@ -897,6 +1210,9 @@ async function main(): Promise<void> {
 
   // M5 graceful drain (docs/design.md §16): stop accepting, drain in-flight.
   const shutdown = async (): Promise<void> => {
+    if (storageTimer) clearInterval(storageTimer);
+    storageAbort.abort();
+    await storageRun;
     await app.close();
     await promptDispatcher?.dispose();
     await Promise.all(
@@ -904,6 +1220,7 @@ async function main(): Promise<void> {
         (service) => service?.dispose(),
       ),
     );
+    await workspaceLockPool?.end();
     await runPool?.end();
     await telemetry?.shutdown();
     process.exit(0);

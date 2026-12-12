@@ -268,3 +268,36 @@ it('carries Unicode continuation through guest schemas and rejects stale file ve
     await f.runtime.dispose();
   }
 });
+
+it('drains in-flight writes without rolling back a newer workspace fence', async () => {
+  const f = fixture();
+  let start!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const release = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const write = vi.spyOn(f.sandbox, 'writeFile').mockImplementationOnce(async () => {
+    start();
+    await release;
+  });
+  const run = (workspaceFence: number) =>
+    f.call({ kind: 'write', path: 'a', content: String(workspaceFence) }, { workspaceFence });
+  try {
+    const first = run(1);
+    await started;
+    const second = expect(run(2)).rejects.toThrow();
+    const third = run(3);
+    await expect(run(1)).rejects.toThrow('Stale');
+    expect(write).toHaveBeenCalledTimes(1);
+    finish();
+    await Promise.all([first, second, third]);
+    expect(f.sandbox.files.get('a')).toBe('3');
+    await expect(run(2)).rejects.toThrow('Stale');
+  } finally {
+    finish();
+    await f.runtime.dispose();
+  }
+});

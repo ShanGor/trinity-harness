@@ -57,12 +57,16 @@ describe('deferred tool loop', () => {
           sessionRole: 'task',
         },
       ]);
-      const policy = parsePermissionPolicy('workspace-write');
+      const policy = {
+        ...parsePermissionPolicy('workspace-write'),
+        tools: { write_file: 'ask' as const },
+      };
       const options = {
         model: 'fake/model',
         store,
         tools,
         workspaceRoot: '/ws',
+        workspaceFinalization: async () => undefined,
         deferredTools: port,
       };
       const run = (llm: FakeLLM, promptSeq?: number) =>

@@ -24,14 +24,21 @@ export interface PutOptions {
 }
 
 export interface BlobStore {
+  /** Deployment durability topology, exposed without endpoint/credential details. */
+  readonly topology?: 'single-node' | 'shared';
   /** Stores `data` under a generated (or supplied) key. */
-  put(key: string | undefined, data: Uint8Array, opts: PutOptions): Promise<BlobMeta>;
+  put(
+    key: string | undefined,
+    data: Uint8Array,
+    opts: PutOptions,
+    signal?: AbortSignal,
+  ): Promise<BlobMeta>;
   /** Atomically publishes immutable bytes; returns only after existing bytes are verified. */
-  putImmutable?(key: string, data: Uint8Array): Promise<void>;
+  putImmutable?(key: string, data: Uint8Array, signal?: AbortSignal): Promise<void>;
   /** Resolves a `blob://` URI (or bare key); null when missing. */
-  get(uri: string): Promise<Uint8Array | null>;
-  getMeta(uri: string): Promise<BlobMeta | null>;
-  delete(uri: string): Promise<void>;
+  get(uri: string, signal?: AbortSignal): Promise<Uint8Array | null>;
+  getMeta(uri: string, signal?: AbortSignal): Promise<BlobMeta | null>;
+  delete(uri: string, signal?: AbortSignal): Promise<void>;
 }
 
 /** Strips the `blob://` scheme; pass-through for bare keys. */

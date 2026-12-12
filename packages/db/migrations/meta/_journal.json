@@ -344,6 +344,27 @@
       "when": 1796826177544,
       "tag": "0048_aberrant_hellfire_club",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796951155978,
+      "tag": "0049_daffy_mephistopheles",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797053048224,
+      "tag": "0050_shocking_lady_vermin",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797060989233,
+      "tag": "0051_windy_lady_deathstrike",
+      "breakpoints": true
     }
   ]
 }

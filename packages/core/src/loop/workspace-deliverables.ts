@@ -37,7 +37,7 @@ export function workspaceDeliverables(
     if (event.type === 'tool/call') {
       const path = (event.args as { path?: unknown } | null)?.path;
       if (
-        ['read_file', 'write_file', 'edit_file'].includes(event.name) &&
+        ['read_file', 'write_file', 'edit_file', 'delete_file'].includes(event.name) &&
         typeof path === 'string' &&
         workspaceArtifactsSchema.safeParse([path]).success &&
         !isSensitiveFilePath(path)
@@ -49,8 +49,14 @@ export function workspaceDeliverables(
     if (!call) continue;
     calls.delete(event.callId);
     const value = event.value as { path?: unknown; spilled?: unknown; version?: unknown } | null;
+    if (!event.isError && call.name === 'delete_file' && value?.path === call.path) {
+      confirmed.delete(call.path);
+      versions.delete(call.path);
+      continue;
+    }
     if (
       !event.isError &&
+      call.name !== 'delete_file' &&
       (value?.path === call.path ||
         (call.name === 'read_file' && typeof value?.spilled === 'string'))
     ) {

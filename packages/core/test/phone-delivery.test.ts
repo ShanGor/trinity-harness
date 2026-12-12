@@ -141,6 +141,7 @@ describe('phone delivery', () => {
     );
     const createLoop = (): CoreAgentLoop =>
       new CoreAgentLoop({
+        workspaceFinalization: async () => undefined,
         llm,
         model: 'fake',
         store,

@@ -101,6 +101,35 @@ export const promptAcceptedSchema = z.object({
 
 export const serverEventSchema = z.discriminatedUnion('type', [
   z.object({
+    type: z.literal('workspace/revision'),
+    sessionId: z.string(),
+    workspaceId: z.uuid(),
+    revisionId: z.uuid(),
+    state: z.enum(['committed', 'durable', 'failed', 'restored']),
+  }),
+  z.object({
+    type: z.literal('artifact/revision'),
+    sessionId: z.string(),
+    workspaceId: z.uuid(),
+    lineageId: z.uuid().optional(),
+    artifactId: z.uuid().optional(),
+    artifacts: z
+      .array(
+        z
+          .object({
+            artifactId: z.uuid(),
+            lineageId: z.uuid(),
+            artifactVersion: z.number().int().positive(),
+            path: z.string().min(1).max(180),
+            version: z.string().regex(/^[a-f0-9]{64}$/),
+          })
+          .strict(),
+      )
+      .max(4)
+      .optional(),
+    state: z.enum(['published', 'deleted', 'undeleted']),
+  }),
+  z.object({
     type: z.literal('message/delivery'),
     sessionId: z.string(),
     delivery: deliveryViewSchema,

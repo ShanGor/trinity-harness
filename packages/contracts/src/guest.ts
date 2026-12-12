@@ -52,7 +52,7 @@ export const guestOperationSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('exec'),
       command: text,
-      args: z.array(z.string().max(8192)).max(256).optional(),
+      args: z.array(z.string().max(65_536)).max(256).optional(),
       maxOutputBytes: z
         .number()
         .int()
@@ -124,6 +124,7 @@ export const guestEnvelopeSchema = z
     requestId: z.uuid(),
     environmentId: z.uuid(),
     generation: z.uuid(),
+    workspaceFence: z.number().int().positive().optional(),
     sessionId: z.uuid(),
     workspace: file.refine(
       (value) =>
@@ -196,7 +197,12 @@ export const guestResponseSchema = z
   .object({ requestId: z.uuid(), generation: z.uuid(), value: guestValueSchema })
   .strict();
 export interface GuestRequestPort {
-  call(sessionId: string, operation: GuestOperation, signal?: AbortSignal): Promise<GuestValue>;
+  call(
+    sessionId: string,
+    operation: GuestOperation,
+    signal?: AbortSignal,
+    workspaceFence?: number,
+  ): Promise<GuestValue>;
 }
 export interface GuestRelayPort {
   call(

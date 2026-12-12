@@ -65,6 +65,7 @@ it('creates and presents Telegram files with runtime-owned task state', async ()
     ],
   );
   const loop = new CoreAgentLoop({
+    workspaceFinalization: async () => undefined,
     llm,
     model: 'test',
     store,

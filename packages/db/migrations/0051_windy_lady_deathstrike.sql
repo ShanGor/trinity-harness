@@ -1,0 +1,2 @@
+ALTER TABLE "workspace_revisions" DROP CONSTRAINT "workspace_revision_state";--> statement-breakpoint
+ALTER TABLE "workspace_revisions" ADD CONSTRAINT "workspace_revision_state" CHECK ("workspace_revisions"."state" in ('committing','local_committed','durable','failed','evicting','evicted'));
